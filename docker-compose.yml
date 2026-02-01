@@ -1,0 +1,93 @@
+name: doongzi-backend
+
+# 공통 환경변수 설정
+x-common-env: &common-env
+  env_file:
+    - .env
+
+services:
+  # [1] Database
+  db:
+    image: postgres:15-alpine
+    container_name: doongzi-db
+    restart: always
+    environment:
+      POSTGRES_USER: ${DB_USER}
+      POSTGRES_PASSWORD: ${DB_PASSWORD}
+      POSTGRES_DB: ${DB_NAME}
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USER} -d ${DB_NAME}"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+    deploy:
+      resources:
+        limits:
+          cpus: '1.0'
+          memory: 512M
+
+  # [2] Redis
+  redis:
+    image: redis:7-alpine
+    container_name: doongzi-redis
+    restart: always
+    ports:
+      - "6379:6379"
+    command: redis-server --requirepass "${REDIS_PASSWORD}"
+    healthcheck:
+      test: ["CMD", "redis-cli", "-a", "${REDIS_PASSWORD}", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+    deploy:
+      resources:
+        limits:
+          cpus: '0.5'
+          memory: 256M
+
+  # [3] FastAPI App
+  app:
+    build: .
+    container_name: doongzi-api
+    # 코드 수정 시 자동 재시작 (--reload)
+    command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
+    ports:
+      - "8000:8000"
+    <<: *common-env
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    deploy:
+      resources:
+        limits:
+          cpus: '1.5'
+          memory: 1G
+
+  # [4] Celery Worker
+  worker:
+    build: .
+    container_name: doongzi-worker
+    # Worker 실행
+    command: celery -A app.core.celery_app worker --loglevel=info
+    <<: *common-env
+    depends_on:
+      redis:
+        condition: service_healthy
+      app:
+        condition: service_started
+    deploy:
+      resources:
+        limits:
+          cpus: '2.0'
+          memory: 2G
+        reservations:
+          memory: 1G
+
+volumes:
+  postgres_data:
