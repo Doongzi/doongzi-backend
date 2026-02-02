@@ -13,27 +13,30 @@ jobs:
     steps:
     - uses: actions/checkout@v4
 
-    - name: Set up Python 3.11
-      uses: actions/setup-python@v5
+    - name: Install uv
+      uses: astral-sh/setup-uv@v4
       with:
-        python-version: "3.11"
-        cache: 'poetry'
+        enable-cache: true
     
-    - name: Install Poetry
-      run: |
-        curl -sSL https://install.python-poetry.org | python3 -
-        echo "$HOME/.local/bin" >> $GITHUB_PATH
+    - name: Set up Python 3.12
+      run: uv python install 3.12
 
     - name: Install dependencies
-      run: |
-        poetry install --no-interaction
-
-    - name: Lint and fix with Ruff
-      run: |
-        poetry run ruff check . --fix
-        poetry run ruff format .
+      run: uv sync
 
     - name: Run tests
       run: |
-        poetry run pytest -v
+        uv run pytest -v
         # -v: verbose 모드로 테스트 결과 상세 출력
+
+    - name: Lint and fix with Ruff
+      run: |
+        uv run ruff check . --fix
+        uv run ruff format .
+
+    - name: Commit changes
+      uses: stefanzweifel/git-auto-commit-action@v5
+      with:
+        commit_message: "style: auto-fix ruff issues"
+        commit_user_name: "github-actions[bot]"
+        commit_user_email: "github-actions[bot]@users.noreply.github.com"
