@@ -1,0 +1,39 @@
+name: CI
+
+on:
+  push:
+    branches: ["main", "dev", "TD-54-CI-설정"]
+  pull_request:
+    branches: ["main"]
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+
+    steps:
+    - uses: actions/checkout@v4
+
+    - name: Set up Python 3.11
+      uses: actions/setup-python@v5
+      with:
+        python-version: "3.11"
+        cache: 'poetry'
+    
+    - name: Install Poetry
+      run: |
+        curl -sSL https://install.python-poetry.org | python3 -
+        echo "$HOME/.local/bin" >> $GITHUB_PATH
+
+    - name: Install dependencies
+      run: |
+        poetry install --no-interaction
+
+    - name: Lint and fix with Ruff
+      run: |
+        poetry run ruff check . --fix
+        poetry run ruff format .
+
+    - name: Run tests
+      run: |
+        poetry run pytest -v
+        # -v: verbose 모드로 테스트 결과 상세 출력
