@@ -3,8 +3,8 @@
 # ---------------------------------------------------
 FROM python:3.12-slim AS builder
 
-# 1. uv 설치 (가장 권장되는 방식: 공식 이미지에서 바이너리만 복사)
-COPY --from=ghcr.io/astral-sh/uv:latest /uv /bin/uv
+# 1. uv 설치 (공식 이미지에서 바이너리 복사, 버전 고정)
+COPY --from=ghcr.io/astral-sh/uv:0.9.9 /uv /bin/uv
 
 WORKDIR /app
 
@@ -24,9 +24,12 @@ RUN uv sync --frozen --no-dev --no-install-project
 # ---------------------------------------------------
 FROM python:3.12-slim AS runner
 
+# 1. uv 설치
+COPY --from=ghcr.io/astral-sh/uv:0.9.9 /uv /bin/uv
+
 WORKDIR /app
 
-# 1. 사용자 권한 분리 (보안)
+# 2. 사용자 권한 분리 (보안)
 # -r: 시스템 사용자 생성 (홈 디렉토리 X, 낮은 UID)
 # 보안상 컨테이너를 루트로 실행하지 않기 위함
 RUN groupadd -r appuser && useradd -r -g appuser appuser
