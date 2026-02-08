@@ -1,0 +1,77 @@
+services:
+  app:
+    restart: always
+    # [Security] Dockerfile에서 생성한 'appuser'로 실행
+    user: appuser
+    # API 포트만 유일하게 노출
+    ports:
+      - "8000:8000"
+    
+    # [Secret] 비밀번호 파일 마운트
+    secrets:
+      - source: db_password
+        target: db_password
+        uid: '1000' # appuser의 UID
+        mode: 0400  # 읽기 전용
+      # (옵션) S3 Secret Key가 필요하다면 여기서 추가
+      # - source: aws_secret_key
+      #   target: aws_secret_key
+      #   ...
+    
+    environment:
+      - ENV_MODE=prod
+      # [RDS] AWS 엔드포인트
+      - POSTGRES_HOST=${POSTGRES_HOST} 
+      - POSTGRES_PORT=5432
+      - POSTGRES_USER=${POSTGRES_USER}
+      - POSTGRES_DB=${POSTGRES_DB}
+      
+      # [ElastiCache] AWS 엔드포인트
+      - REDIS_HOST=${REDIS_HOST}
+      
+      # [S3] AWS 설정 (IAM Role 사용 권장)
+      - AWS_REGION=ap-northeast-2
+      - S3_BUCKET_NAME=${S3_BUCKET_NAME}
+      # IAM Role 미사용 시 아래 키 필요 (Secrets로 관리 추천)
+      # - AWS_ACCESS_KEY_ID=${AWS_ACCESS_KEY_ID}
+      # - AWS_SECRET_ACCESS_KEY_FILE=/run/secrets/aws_secret_key
+      
+    deploy:
+      resources:
+        # 최소 보장(Reservations) 및 최대 제한(Limits) 설정
+        reservations:
+          cpus: '0.5'
+          memory: 512M
+        limits:
+          cpus: '1.5'
+          memory: 1G
+
+  worker:
+    restart: always
+    user: appuser
+    secrets:
+      - source: db_password
+        target: db_password
+        uid: '1000'
+        mode: 0400
+    environment:
+      - ENV_MODE=prod
+      - POSTGRES_HOST=${POSTGRES_HOST}
+      - REDIS_HOST=${REDIS_HOST}
+      - S3_BUCKET_NAME=${S3_BUCKET_NAME}
+    deploy:
+      resources:
+        reservations:
+          cpus: '0.5'
+          memory: 1G
+        limits:
+          cpus: '2.0' # AI 작업 등 부하가 클 수 있으므로 넉넉하게
+          memory: 2G
+
+# [Secret 정의] 호스트의 secrets 폴더 파일을 매핑
+secrets:
+  db_password:
+    file: ../secrets/db_password.txt
+	# (옵션) S3 키 파일
+  # aws_secret_key:
+  #   file: ../secrets/aws_secret_key.txt

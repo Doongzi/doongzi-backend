@@ -1,0 +1,50 @@
+# ---------------------------------------------------
+# [Stage 1] Builder: uv로 의존성 설치
+# ---------------------------------------------------
+FROM python:3.12-slim AS builder
+
+# 1. uv 설치 (가장 권장되는 방식: 공식 이미지에서 바이너리만 복사)
+COPY --from=ghcr.io/astral-sh/uv:latest /uv /bin/uv
+
+WORKDIR /app
+
+# 2. 의존성 파일 복사 (requirements.txt 대신!)
+COPY pyproject.toml uv.lock ./
+
+# 3. 라이브러리 설치
+# --frozen: uv.lock 파일과 일치하는지 엄격하게 확인
+# --no-dev: [핵심] 개발용 패키지(pytest, ruff 등)는 설치 안 함 -> 운영 환경 최적화
+# --compile: 실행 속도 향상을 위해 바이트코드 컴파일
+ENV UV_COMPILE_BYTECODE=1
+RUN uv sync --frozen --no-dev --no-install-project
+
+
+# ---------------------------------------------------
+# [Stage 2] Runner: 실제 실행 이미지
+# ---------------------------------------------------
+FROM python:3.12-slim AS runner
+
+WORKDIR /app
+
+# 1. 사용자 권한 분리 (보안)
+# -r: 시스템 사용자 생성 (홈 디렉토리 X, 낮은 UID)
+# 보안상 컨테이너를 루트로 실행하지 않기 위함
+RUN groupadd -r appuser && useradd -r -g appuser appuser
+
+# 2. 파일 소유권 변경
+# Builder에서 만든 가상환경(.venv)을 가져오되, 소유자는 'appuser'로 변경
+COPY --from=builder --chown=appuser:appuser /app/.venv /app/.venv
+
+# 3. 환경변수 설정 (가상환경의 bin 폴더를 PATH 맨 앞에 등록)
+ENV PATH="/app/.venv/bin:$PATH"
+
+# 4. 소스코드 복사
+COPY --chown=appuser:appuser . .
+
+# (선택사항) 만약 앱이 파일을 써야하는 폴더(로그, 업로드)가 있다면 미리 생성 및 권한 부여
+# RUN mkdir -p /app/logs && chown -R appuser:appuser /app/logs
+
+# 5. 실행
+USER appuser
+# uv나 python 명령어가 아니라, 가상환경 내의 uvicorn 바이너리를 직접 실행
+CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
