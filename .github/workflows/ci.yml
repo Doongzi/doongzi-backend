@@ -6,9 +6,6 @@ on:
   pull_request:
     branches: ["main"]
 
-permissions:
-  contents: write
-
 jobs:
   test:
     runs-on: ubuntu-22.04
@@ -31,14 +28,7 @@ jobs:
       run: |
         uv run pytest -v
 
-    - name: Lint and fix with Ruff
+    - name: Lint with Ruff
       run: |
-        uv run ruff check . --fix
-        uv run ruff format .
-
-    - name: Commit changes
-      uses: stefanzweifel/git-auto-commit-action@v5
-      with:
-        commit_message: "style: auto-fix ruff issues"
-        commit_user_name: "github-actions[bot]"
-        commit_user_email: "github-actions[bot]@users.noreply.github.com"
+        uv run ruff check .
+        uv run ruff format . --check
