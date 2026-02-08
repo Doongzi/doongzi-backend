@@ -1,5 +1,5 @@
 services:
-	# [Dev Only] 로컬 DB 생성
+  # [Dev Only] 로컬 DB 생성
   db:
     image: postgres:15-alpine
     container_name: doongzi-db
@@ -65,7 +65,7 @@ services:
     environment:
       - ENV_MODE=dev
       - POSTGRES_PASSWORD=${POSTGRES_PASSWORD} # Worker도 DB/Redis 접속 정보 필요
-  depends_on:
+    depends_on:
       redis:
         condition: service_healthy
 

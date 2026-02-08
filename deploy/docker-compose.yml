@@ -1,5 +1,3 @@
-version: '3.8'
-
 # [네트워크] 외부와 격리된 백엔드 전용 네트워크
 networks:
   backend-net:
