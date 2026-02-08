@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: ["main", "dev", "TD-54-CI-설정"]
+    branches: ["main", "dev"]
   pull_request:
     branches: ["main", "dev"]
 
