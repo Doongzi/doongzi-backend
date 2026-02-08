@@ -18,8 +18,14 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@v4
         with:
+          version: "0.9.9"
           enable-cache: true
           python-version: "3.12"
+
+      - name: Lint and Format check with Ruff
+        run: |
+          uv run ruff check . --output-format=github
+          uv run ruff format . --check
 
       - name: Install dependencies
         run: uv sync --frozen
@@ -27,11 +33,6 @@ jobs:
       - name: Run tests
         run: uv run pytest -v
 
-      - name: Lint and Format check with Ruff
-        run: |
-          uv run ruff check . --output-format=github
-          uv run ruff format . --check
-          
   docker-build-test:
     runs-on: ubuntu-22.04
     needs: quality-check
