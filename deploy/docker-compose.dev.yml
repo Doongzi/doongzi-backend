@@ -1,0 +1,74 @@
+services:
+  # [Dev Only] 로컬 DB 생성
+  db:
+    image: postgres:15-alpine
+    container_name: doongzi-db
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    networks:
+      - backend-net
+    ports:
+      - "5432:5432"
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres}"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+      
+  # [Dev Only] 로컬 Redis 생성
+  redis:
+    image: redis:7-alpine
+    container_name: doongzi-redis
+    networks:
+      - backend-net
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+  app:
+    # [핵심] 소스코드 마운트 (수정 시 즉시 반영)
+    volumes:
+      - ../:/app        # 로컬 코드를 컨테이너에 연결
+      - /app/.venv      # 로컬 .venv와 컨테이너 .venv 섞임 방지 (익명 볼륨)
+    # [uv] 개발 모드 실행 (--reload)
+    command: uv run uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
+    ports:
+      - "8000:8000"
+    environment:
+      - ENV_MODE=dev
+      - POSTGRES_HOST=db  # 컨테이너 이름
+      - POSTGRES_PORT=5432
+      - POSTGRES_USER=${POSTGRES_USER}
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD}
+      - POSTGRES_DB=${POSTGRES_DB}
+    # [Dev Only] 로컬 컨테이너가 뜰 때까지 대기
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  worker:
+    volumes:
+      - ../:/app
+      - /app/.venv
+    # [uv] 워커 실행 (코드 수정 반영을 위해 watch 옵션 사용 가능)
+    command: uv run celery -A app.core.celery_app worker --loglevel=info
+    environment:
+      - ENV_MODE=dev
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD} # Worker도 DB/Redis 접속 정보 필요
+    depends_on:
+      redis:
+        condition: service_healthy
+
+volumes:
+  postgres_data:
+  

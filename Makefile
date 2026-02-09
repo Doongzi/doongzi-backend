@@ -1,0 +1,51 @@
+# [가짜 타겟 선언]
+# 폴더에 'test'나 'install'이라는 파일이 생겨도 명령어(make test)가 실행되도록 보장
+.PHONY: install run test lint up up-prod down clean logs
+
+# 파일 경로 변수
+COMPOSE_DIR  := deploy
+COMPOSE_BASE := -f $(COMPOSE_DIR)/docker-compose.yml
+COMPOSE_DEV  := -f $(COMPOSE_DIR)/docker-compose.dev.yml
+COMPOSE_PROD := -f $(COMPOSE_DIR)/docker-compose.prod.yml
+
+# ---------------------------------------------
+# 1. 로컬 환경 (Python native) - Docker 안 쓸 때
+# ---------------------------------------------
+# 의존성 설치 (개발용 포함)
+install:
+	uv sync
+
+# 서버 실행 (로컬)
+run:
+	uv run uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
+
+# 테스트 및 린트 (로컬)
+test:
+	uv run pytest
+lint:
+	uv run ruff check . --fix
+	uv run ruff format .
+
+# ---------------------------------------------
+# 2. 도커 환경 (Docker Compose)
+# ---------------------------------------------
+# 개발 환경 실행 (Dev)
+up:
+	docker compose --env-file .env $(COMPOSE_BASE) $(COMPOSE_DEV) up -d --build
+
+# 운영 환경 실행 (Prod)
+up-prod:
+	docker compose --env-file .env.prod $(COMPOSE_BASE) $(COMPOSE_PROD) up -d --build
+
+# 종료
+down:
+	docker compose down
+	
+# 청소 (컨테이너, 볼륨, 이미지 찌꺼기 제거)
+# 개발하다가 DB 꼬였을 때 'make clean' 하면 초기화됨!
+clean:
+	docker compose down -v
+	docker system prune -f
+
+logs:
+	docker compose logs -f

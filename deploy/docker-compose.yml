@@ -1,0 +1,23 @@
+# [네트워크] 외부와 격리된 백엔드 전용 네트워크
+networks:
+  backend-net:
+    driver: bridge
+
+services:
+  # [App] - 공통 설정만 남김
+  app:
+    container_name: doongzi-api
+    build:
+      context: ..              # 루트 폴더(doongzi-backend) 기준
+      dockerfile: deploy/Dockerfile
+    networks:
+      - backend-net
+
+  # [Worker] - 공통 설정만 남김
+  worker:
+    container_name: doongzi-worker
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    networks:
+      - backend-net
