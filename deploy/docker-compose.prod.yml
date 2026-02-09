@@ -72,6 +72,6 @@ services:
 secrets:
   db_password:
     file: ../secrets/db_password.txt
-	# (옵션) S3 키 파일
+  # (옵션) S3 키 파일
   # aws_secret_key:
   #   file: ../secrets/aws_secret_key.txt
