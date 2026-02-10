@@ -10,8 +10,10 @@ dependencies = [
     "fastapi==0.128.0",
     "pyjwt>=2.11.0",
     "redis==7.1.0",
+    "selenium>=4.40.0",
     "sqlalchemy==2.0.46",
     "uvicorn==0.40.0",
+    "webdriver-manager>=4.0.2",
 ]
 
 [dependency-groups]
