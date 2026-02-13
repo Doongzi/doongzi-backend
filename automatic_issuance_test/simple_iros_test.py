@@ -1,18 +1,26 @@
+import logging
 import os
-import time
 import shutil
+import time
+
 from dotenv import load_dotenv
 from selenium import webdriver
-
-load_dotenv()
+from selenium.common.exceptions import (
+    NoAlertPresentException,
+    NoSuchElementException,
+    TimeoutException,
+    WebDriverException,
+)
 from selenium.webdriver.chrome.options import Options
+from selenium.webdriver.chrome.service import Service
+from selenium.webdriver.common.action_chains import ActionChains
 from selenium.webdriver.common.by import By
 from selenium.webdriver.common.keys import Keys
-from selenium.webdriver.support.ui import WebDriverWait
 from selenium.webdriver.support import expected_conditions as EC
-from selenium.webdriver.common.action_chains import ActionChains
+from selenium.webdriver.support.ui import WebDriverWait
 from webdriver_manager.chrome import ChromeDriverManager
-from selenium.webdriver.chrome.service import Service
+
+load_dotenv()
 
 class SimpleIrosBot:
     def __init__(self, headless=True):
@@ -21,9 +29,28 @@ class SimpleIrosBot:
         self.session_dir = f"debug_outputs/simple_run_{self.timestamp}"
         os.makedirs(self.session_dir, exist_ok=True)
 
+        # 로거 설정
+        self.logger = logging.getLogger(f"IrosBot_{self.timestamp}")
+        self.logger.setLevel(logging.INFO)
+
+        # 파일 핸들러 - 세션별 로그 파일
+        log_file = os.path.join(self.session_dir, "automation.log")
+        file_handler = logging.FileHandler(log_file, encoding='utf-8')
+        file_handler.setLevel(logging.INFO)
+
+        # 포맷 설정
+        formatter = logging.Formatter(
+            '%(asctime)s - %(name)s - %(levelname)s - %(message)s',
+            datefmt='%Y-%m-%d %H:%M:%S'
+        )
+        file_handler.setFormatter(formatter)
+        self.logger.addHandler(file_handler)
+
+        self.logger.info(f"세션 시작: {self.session_dir}")
+
         # 코드 스냅샷 저장
         shutil.copy(__file__, os.path.join(self.session_dir, "code_snapshot.py"))
-        
+
         options = Options()
         if headless:
             options.add_argument('--headless=new')
@@ -43,6 +70,7 @@ class SimpleIrosBot:
         self.driver.save_screenshot(f"{base_path}.png")
         with open(f"{base_path}.html", "w", encoding="utf-8") as f:
             f.write(self.driver.page_source)
+        self.logger.info(f"스크린샷 저장: {step_name}")
         print(f"  [OK] {step_name} 저장")
 
     def smart_click(self, element, element_name):
@@ -56,11 +84,14 @@ class SimpleIrosBot:
         for strategy_name, action in strategies:
             try:
                 action(element)
+                self.logger.info(f"클릭 성공: {element_name} -> {strategy_name}")
                 print(f"  [SUCCESS_STRATEGY] {element_name} -> {strategy_name} 성공")
                 return True
-            except:
+            except Exception as e:
+                self.logger.debug(f"클릭 전략 실패: {element_name} -> {strategy_name}: {str(e)}")
                 continue
-            
+
+        self.logger.error(f"모든 클릭 전략 실패: {element_name}")
         print(f"  [FAIL] {element_name} 모든 클릭 전략 실패")
         return False
 
@@ -69,8 +100,14 @@ class SimpleIrosBot:
         name = element_name or f"텍스트 '{text}'"
         try:
             element = self.wait.until(EC.presence_of_element_located((By.XPATH, f"//{tag}[contains(text(), '{text}')]")))
+            self.logger.info(f"텍스트 요소 발견: {name}")
             return self.smart_click(element, name)
+        except TimeoutException:
+            self.logger.error(f"텍스트 요소 찾기 실패(타임아웃): {name}")
+            print(f"  [FAIL]{name} 찾기 실패")
+            return False
         except Exception as e:
+            self.logger.error(f"텍스트 요소 찾기 실패: {name} - {str(e)}")
             print(f"  [FAIL]{name} 찾기 실패")
             return False
 
@@ -79,8 +116,14 @@ class SimpleIrosBot:
         name = element_name or f"ID '{element_id}'"
         try:
             element = self.wait.until(EC.presence_of_element_located((By.ID, element_id)))
+            self.logger.info(f"ID 요소 발견: {name}")
             return self.smart_click(element, name)
+        except TimeoutException:
+            self.logger.error(f"ID 요소 찾기 실패(타임아웃): {name}")
+            print(f"  [FAIL]{name} 찾기 실패")
+            return False
         except Exception as e:
+            self.logger.error(f"ID 요소 찾기 실패: {name} - {str(e)}")
             print(f"  [FAIL]{name} 찾기 실패")
             return False
 
@@ -89,7 +132,7 @@ class SimpleIrosBot:
         try:
             self.wait.until(EC.invisibility_of_element_located((By.ID, "___processbar2")))
             return True
-        except:
+        except Exception:
             return True
 
     def preprocess_address(self, address):
@@ -100,6 +143,8 @@ class SimpleIrosBot:
         #  -> "서울특별시 중구 동호로33길 15, 6층604호"
         # 주소 API 넣게 되면 전처리 로직 삭제 가능성 있음
         cleaned = re.sub(r'\s*\([^)]*\)', '', address)
+        self.logger.info(f"주소 전처리 - 원본: {address}")
+        self.logger.info(f"주소 전처리 - 결과: {cleaned}")
         print(f"  [ADDRESS] 원본: {address}")
         print(f"  [ADDRESS] 전처리 후: {cleaned}")
         return cleaned.strip()
@@ -115,26 +160,47 @@ class SimpleIrosBot:
 
     def run_step(self, step_num, step_name, action_fn, verify_fn=None, verify_msg=""):
         """단계 실행 + 항상 스크린샷 저장. 실패 시 False 반환"""
+        self.logger.info(f"=== Step {step_num} 시작: {step_name} ===")
         print(f"\n[{step_num}] {step_name}")
         try:
             action_fn()
+        except TimeoutException as e:
+            self.logger.error(f"Step {step_num} 타임아웃: {step_name} - {str(e)}")
+            print(f"  [EXCEPTION] {step_name}: {e}")
+            self.save_screenshot(f"FAIL_step{step_num}_{step_name}")
+            return False
+        except NoSuchElementException as e:
+            self.logger.error(f"Step {step_num} 요소 없음: {step_name} - {str(e)}")
+            print(f"  [EXCEPTION] {step_name}: {e}")
+            self.save_screenshot(f"FAIL_step{step_num}_{step_name}")
+            return False
+        except WebDriverException as e:
+            self.logger.error(f"Step {step_num} WebDriver 오류: {step_name} - {str(e)}")
+            print(f"  [EXCEPTION] {step_name}: {e}")
+            self.save_screenshot(f"FAIL_step{step_num}_{step_name}")
+            return False
         except Exception as e:
+            self.logger.error(f"Step {step_num} 예외 발생: {step_name} - {str(e)}")
             print(f"  [EXCEPTION] {step_name}: {e}")
             self.save_screenshot(f"FAIL_step{step_num}_{step_name}")
             return False
 
         if verify_fn:
             if not verify_fn():
+                self.logger.error(f"Step {step_num} 검증 실패: {verify_msg}")
                 print(f"  [VERIFY FAIL] {verify_msg}")
                 self.save_screenshot(f"FAIL_step{step_num}_{step_name}")
                 return False
+            self.logger.info(f"Step {step_num} 검증 성공: {verify_msg}")
             print(f"  [VERIFY OK] {verify_msg}")
 
+        self.logger.info(f"Step {step_num} 완료: {step_name}")
         self.save_screenshot(f"step{step_num}_{step_name}")
         return True
 
     def process_to_payment(self, address="서울특별시 종로구 숭인동 296-19 삼전솔하임2차 6층601호"):
         """주소 입력부터 결제 버튼 클릭 직후까지 수행"""
+        self.logger.info(f"===== process_to_payment 시작 - 주소: {address} =====")
         print(f"\n{'='*60}\nIROS 결제 단계 진입 프로세스 시작\n{'='*60}")
 
         # 1단계: 메인 페이지 접속
@@ -295,6 +361,7 @@ class SimpleIrosBot:
             "결제대상 확인 페이지 진입 확인"):
             return False
 
+        self.logger.info("===== process_to_payment 성공 완료 =====")
         print("\n[SUCCESS] 결제 직전까지 완료 (결제대상 확인 페이지)")
         return True
 
@@ -320,6 +387,8 @@ class PaymentHandler:
         self.bot = bot
         self.driver = bot.driver
         self.wait = bot.wait
+        self.logger = bot.logger
+        self.logger.info("PaymentHandler 초기화 완료")
 
     def find_visible(self, xpath):
         """xpath에 매칭되는 요소 중 visible한 첫 번째 반환, 없으면 None"""
@@ -342,21 +411,26 @@ class PaymentHandler:
 
     def login(self, phone=None, password=None):
         """비회원 로그인 수행. 인자 없으면 환경변수에서 읽음"""
+        self.logger.info("로그인 프로세스 시작")
         phone = phone or os.environ.get("IROS_PHONE_NUMBER")
         password = password or os.environ.get("IROS_TEMPORARY_PASSWORD")
 
         if not phone or not password:
+            self.logger.error(f"환경변수 미설정 - IROS_PHONE_NUMBER: {'있음' if phone else '없음'}, IROS_TEMPORARY_PASSWORD: {'있음' if password else '없음'}")
             print(f"  [FAIL] 환경변수 미설정 - IROS_PHONE_NUMBER: {'있음' if phone else '없음'}, IROS_TEMPORARY_PASSWORD: {'있음' if password else '없음'}")
             return False
+        self.logger.info(f"환경변수 로드 완료 - 전화번호: {phone[:3]}****{phone[-4:]}")
         print(f"  [OK] 환경변수 로드 완료 - 전화번호: {phone[:3]}****{phone[-4:]}")
 
         # 전화번호 입력
         phone_input = self.find_visible(
             "//input[contains(@id, 'popup_nmbr_telnum') and contains(@id, '___input')]")
         if not phone_input:
+            self.logger.error("전화번호 필드를 찾을 수 없음")
             print("  [FAIL] 전화번호 필드를 찾을 수 없음")
             self.bot.save_screenshot("FAIL_login_phone_input")
             return False
+        self.logger.info(f"전화번호 필드 발견 - ID: {phone_input.get_attribute('id')}")
         print(f"  [DEBUG] 전화번호 필드 ID: {phone_input.get_attribute('id')}")
         phone_input.click()
         time.sleep(0.3)
@@ -371,9 +445,11 @@ class PaymentHandler:
             pw_fields = self.driver.find_elements(By.XPATH, "//input[contains(@id, 'popup_nmbr_pw')]")
             pw_input = pw_fields[0] if pw_fields else None
         if not pw_input:
+            self.logger.error("비밀번호 필드를 찾을 수 없음")
             print("  [FAIL] 비밀번호 필드를 찾을 수 없음")
             self.bot.save_screenshot("FAIL_login_pw_input")
             return False
+        self.logger.info(f"비밀번호 필드 발견 - ID: {pw_input.get_attribute('id')}")
         print(f"  [DEBUG] 비밀번호 필드 ID: {pw_input.get_attribute('id')}, type: {pw_input.get_attribute('type')}")
         pw_input.click()
         time.sleep(0.3)
@@ -388,9 +464,11 @@ class PaymentHandler:
         login_btn = self.find_visible(
             "//input[contains(@id, 'btn_popup_nmbr_login')]")
         if not login_btn:
+            self.logger.error("비회원 로그인 버튼을 찾을 수 없음")
             print("  [FAIL] 비회원 로그인 버튼을 찾을 수 없음")
             self.bot.save_screenshot("FAIL_login_btn")
             return False
+        self.logger.info(f"로그인 버튼 클릭 - ID: {login_btn.get_attribute('id')}")
         print(f"  [DEBUG] 로그인 버튼 ID: {login_btn.get_attribute('id')}")
         self.bot.smart_click(login_btn, "비회원 로그인 버튼")
         time.sleep(3)
@@ -402,7 +480,7 @@ class PaymentHandler:
             print(f"  [ALERT] {alert_text}")
             alert.accept()
             time.sleep(2)
-        except:
+        except Exception:
             pass
 
         self.bot.save_screenshot("login_after_submit")
@@ -412,6 +490,7 @@ class PaymentHandler:
         error_popup = self.find_visible("//*[contains(., '일치하지 않습니다')]")
 
         if confirm_popup:
+            self.logger.info("비회원 로그인 정보 확인 팝업 감지")
             print("  [OK] 비회원 로그인 정보 확인 팝업 감지")
             # btn_confirm2 = 확인 버튼 (btn_confirm1 = 취소일 수 있음)
             confirm_btn = self.find_visible("//a[contains(@id, 'btn_confirm2')]") \
@@ -424,6 +503,7 @@ class PaymentHandler:
                 print("  [WARN] 확인 버튼을 찾을 수 없음")
             self.bot.save_screenshot("login_confirmed")
         elif error_popup:
+            self.logger.error(f"로그인 실패 팝업: {error_popup.text}")
             print(f"  [FAIL] 로그인 실패 팝업: {error_popup.text}")
             confirm_btn = self.find_visible("//a[contains(@id, 'btn_confirm')]")
             if confirm_btn:
@@ -433,15 +513,18 @@ class PaymentHandler:
 
         # 로그인 모달이 사라졌으면 성공
         if not self.is_login_modal_open():
+            self.logger.info("비회원 로그인 성공!")
             print("  [OK] 비회원 로그인 성공!")
             return True
 
+        self.logger.error("로그인 실패 - 모달이 여전히 열려있음")
         print("  [FAIL] 로그인 실패 - 모달이 여전히 열려있음")
         self.bot.save_screenshot("FAIL_login_modal_still_open")
         return False
 
     def process_payment(self):
         """결제 버튼 클릭 후 로그인 분기 → 결제 완료 (step10~)"""
+        self.logger.info("===== process_payment 시작 =====")
         print(f"\n{'='*60}\n결제 프로세스 시작\n{'='*60}")
 
         # 10단계: 결제 버튼 클릭
@@ -453,7 +536,7 @@ class PaymentHandler:
                 print(f"  [ALERT] {alert.text}")
                 alert.accept()
                 time.sleep(3)
-            except:
+            except Exception:
                 pass
             time.sleep(2)
         if not self.bot.run_step(10, "payment_click", step10):
@@ -536,7 +619,7 @@ class PaymentHandler:
                 print(f"  [ALERT] {alert.text}")
                 alert.accept()
                 time.sleep(3)
-            except:
+            except Exception:
                 pass
             # WebSquare 확인 팝업 처리 ("수수료 결제를 요청하시겠습니까?")
             confirm = self.find_visible("//*[contains(., '요청하시겠습니까') or contains(., '결제하시겠습니까') or contains(., '결제를 진행')]")
@@ -569,11 +652,13 @@ class PaymentHandler:
         if not self.bot.run_step(17, "close_payment_popup", step17):
             return False
 
+        self.logger.info("===== process_payment 성공 완료 =====")
         print("\n[SUCCESS] 결제 프로세스 완료")
         return True
 
     def process_issue(self):
         """결제 완료 후 열람/발급 → 다운로드/저장 (step18~)"""
+        self.logger.info("===== process_issue 시작 =====")
         print(f"\n{'='*60}\n열람/발급 프로세스 시작\n{'='*60}")
 
         # 18단계: 미열람 항목 선택
@@ -610,7 +695,7 @@ class PaymentHandler:
                 print(f"  [ALERT] {alert.text}")
                 alert.accept()
                 time.sleep(3)
-            except:
+            except Exception:
                 pass
 
         if not self.bot.run_step(19, "click_issue_button", step19):
@@ -641,18 +726,22 @@ class PaymentHandler:
         if not self.bot.run_step(20, "download_pdf", step20):
             return False
 
+        self.logger.info("===== process_issue 성공 완료 =====")
         print("\n[SUCCESS] 열람/발급 프로세스 완료")
         return True
 
     def enter_prepaid_and_pay(self):
         """선불전자지급수단 코드/비밀번호 입력 후 결제 (step14~)"""
+        self.logger.info("enter_prepaid_and_pay 시작")
         code1 = os.environ.get("PAYMENT_CODE_1")
         code2 = os.environ.get("PAYMENT_CODE_2")
         pw = os.environ.get("PREPAYMENT_PASSWORD")
 
         if not all([code1, code2, pw]):
+            self.logger.error(f"결제 환경변수 미설정 - CODE_1: {'있음' if code1 else '없음'}, CODE_2: {'있음' if code2 else '없음'}, PASSWORD: {'있음' if pw else '없음'}")
             print(f"  [FAIL] 환경변수 미설정 - CODE_1: {'있음' if code1 else '없음'}, CODE_2: {'있음' if code2 else '없음'}, PASSWORD: {'있음' if pw else '없음'}")
             return False
+        self.logger.info(f"결제 환경변수 로드 완료 - 코드1: {code1[:4]}****, 코드2: {code2[:4]}****")
         print(f"  [OK] 결제 환경변수 로드 완료 - 코드1: {code1[:4]}****, 코드2: {code2[:4]}****")
 
         # step13 HTML에서 input 필드 탐색 (디버깅용)
@@ -677,11 +766,15 @@ class PaymentHandler:
 
             if len(code_inputs) >= 2:
                 print(f"  [OK] 코드 입력 필드 {len(code_inputs)}개 발견")
-                code_inputs[0].click(); time.sleep(0.3)
-                code_inputs[0].clear(); code_inputs[0].send_keys(code1)
+                code_inputs[0].click()
+                time.sleep(0.3)
+                code_inputs[0].clear()
+                code_inputs[0].send_keys(code1)
                 print(f"  [OK] 코드1 입력 완료 - value 길이: {len(code_inputs[0].get_attribute('value'))}")
-                code_inputs[1].click(); time.sleep(0.3)
-                code_inputs[1].clear(); code_inputs[1].send_keys(code2)
+                code_inputs[1].click()
+                time.sleep(0.3)
+                code_inputs[1].clear()
+                code_inputs[1].send_keys(code2)
                 print(f"  [OK] 코드2 입력 완료 - value 길이: {len(code_inputs[1].get_attribute('value'))}")
             else:
                 print(f"  [WARN] 코드 입력 필드를 placeholder/title로 못 찾음 ({len(code_inputs)}개). visible input 순서대로 시도")
@@ -689,16 +782,22 @@ class PaymentHandler:
                 text_inputs = [inp for inp in visible_inputs
                     if inp.get_attribute('type') == 'text' and inp.is_displayed()]
                 if len(text_inputs) >= 2:
-                    text_inputs[0].click(); time.sleep(0.3)
-                    text_inputs[0].clear(); text_inputs[0].send_keys(code1)
+                    text_inputs[0].click()
+                    time.sleep(0.3)
+                    text_inputs[0].clear()
+                    text_inputs[0].send_keys(code1)
                     print(f"  [OK] 코드1 입력 (fallback) - ID: {text_inputs[0].get_attribute('id')[-50:]}")
-                    text_inputs[1].click(); time.sleep(0.3)
-                    text_inputs[1].clear(); text_inputs[1].send_keys(code2)
+                    text_inputs[1].click()
+                    time.sleep(0.3)
+                    text_inputs[1].clear()
+                    text_inputs[1].send_keys(code2)
                     print(f"  [OK] 코드2 입력 (fallback) - ID: {text_inputs[1].get_attribute('id')[-50:]}")
 
             if pw_inputs:
-                pw_inputs[0].click(); time.sleep(0.3)
-                pw_inputs[0].clear(); pw_inputs[0].send_keys(pw)
+                pw_inputs[0].click()
+                time.sleep(0.3)
+                pw_inputs[0].clear()
+                pw_inputs[0].send_keys(pw)
                 print(f"  [OK] 비밀번호 입력 완료 - value 길이: {len(pw_inputs[0].get_attribute('value'))}")
 
         if not self.bot.run_step(14, "prepaid_input", step14):
@@ -712,24 +811,44 @@ if __name__ == "__main__":
     try:
         success = bot.process_to_payment()
         if success:
+            bot.logger.info("열람 신청 완료 - 결제 진행")
             print(f"\n{'='*60}\n열람 신청 완료. 결제 진행...\n{'='*60}")
             payment = PaymentHandler(bot)
             payment_success = payment.process_payment()
 
             if payment_success:
+                bot.logger.info("결제 완료 - 열람/발급 진행")
                 print(f"\n{'='*60}\n결제 완료. 열람/발급 진행...\n{'='*60}")
                 issue_success = payment.process_issue()
 
                 if issue_success:
+                    bot.logger.info("===== 전체 프로세스 성공 완료 =====")
                     print(f"\n{'='*60}\n전체 프로세스 완료!\n{'='*60}")
                 else:
+                    bot.logger.error("열람/발급 실패")
                     print("\n!!! 열람/발급 실패")
             else:
+                bot.logger.error("결제 실패")
                 print("\n!!! 결제 실패")
         else:
+            bot.logger.error("열람 신청 실패")
             print("\n!!! 열람 신청 실패")
+    except TimeoutException as e:
+        bot.logger.critical(f"치명적 오류(타임아웃): {str(e)}")
+        print(f"\n!!! 치명적 오류: {e}")
+        bot.save_screenshot("fatal_error")
+    except NoSuchElementException as e:
+        bot.logger.critical(f"치명적 오류(요소 없음): {str(e)}")
+        print(f"\n!!! 치명적 오류: {e}")
+        bot.save_screenshot("fatal_error")
+    except WebDriverException as e:
+        bot.logger.critical(f"치명적 오류(WebDriver): {str(e)}")
+        print(f"\n!!! 치명적 오류: {e}")
+        bot.save_screenshot("fatal_error")
     except Exception as e:
+        bot.logger.critical(f"치명적 오류(예상치 못한 예외): {str(e)}")
         print(f"\n!!! 치명적 오류: {e}")
         bot.save_screenshot("fatal_error")
     finally:
+        bot.logger.info("WebDriver 종료")
         bot.driver.quit()
