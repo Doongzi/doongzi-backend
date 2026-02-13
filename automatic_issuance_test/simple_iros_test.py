@@ -1,7 +1,10 @@
 import os
 import time
 import shutil
+from dotenv import load_dotenv
 from selenium import webdriver
+
+load_dotenv()
 from selenium.webdriver.chrome.options import Options
 from selenium.webdriver.common.by import By
 from selenium.webdriver.common.keys import Keys
@@ -89,6 +92,18 @@ class SimpleIrosBot:
         except:
             return True
 
+    def preprocess_address(self, address):
+        """IROS 검색용 주소 전처리 - 괄호 안 내용 제거"""
+        import re
+        # 괄호 안의 내용 제거 (법정동명, 건물명 등)
+        # 예: "서울특별시 중구 동호로33길 15, 6층604호 (오장동,오렌지카운티을지로)"
+        #  -> "서울특별시 중구 동호로33길 15, 6층604호"
+        # 주소 API 넣게 되면 전처리 로직 삭제 가능성 있음
+        cleaned = re.sub(r'\s*\([^)]*\)', '', address)
+        print(f"  [ADDRESS] 원본: {address}")
+        print(f"  [ADDRESS] 전처리 후: {cleaned}")
+        return cleaned.strip()
+
     def verify(self, step_name, check_fn, fail_msg):
         """동작 결과 검증. 실패 시 스크린샷 저장 후 False 반환"""
         if check_fn():
@@ -118,7 +133,7 @@ class SimpleIrosBot:
         self.save_screenshot(f"step{step_num}_{step_name}")
         return True
 
-    def process_to_payment(self, address="서울특별시 중구 황학동 1572 동광팰리스 제3층 304호"):
+    def process_to_payment(self, address="서울특별시 종로구 숭인동 296-19 삼전솔하임2차 6층601호"):
         """주소 입력부터 결제 버튼 클릭 직후까지 수행"""
         print(f"\n{'='*60}\nIROS 결제 단계 진입 프로세스 시작\n{'='*60}")
 
@@ -145,10 +160,12 @@ class SimpleIrosBot:
 
         # 3단계: 주소 입력 및 검색
         def step3():
+            # 주소 전처리 (괄호 안 내용 제거)
+            cleaned_address = self.preprocess_address(address)
             addr_input = self.wait.until(EC.presence_of_element_located(
                 (By.XPATH, "//input[@placeholder='지번 또는 도로명 주소 입력']")))
             addr_input.click()
-            addr_input.send_keys(address + Keys.RETURN)
+            addr_input.send_keys(cleaned_address + Keys.RETURN)
             time.sleep(5)
         def verify3():
             rows = self.driver.find_elements(By.XPATH, "//table//tbody/tr")
@@ -162,7 +179,7 @@ class SimpleIrosBot:
 
         # 4단계: 첫 번째 부동산 선택
         def step4():
-            self.driver.execute_script("window.scrollTo(0, 500);")
+            # self.driver.execute_script("window.scrollTo(0, 500);")  # 스크롤 제거 - 페이지 초기화 유발 가능성
             checkboxes = self.driver.find_elements(By.XPATH, "//table//tbody//input[@type='checkbox']")
             if checkboxes:
                 self.smart_click(checkboxes[0], "첫 번째 부동산 체크박스")
@@ -278,22 +295,7 @@ class SimpleIrosBot:
             "결제대상 확인 페이지 진입 확인"):
             return False
 
-        # 10단계: 결제 버튼 클릭
-        def step10():
-            self.click_by_id("mf_wfm_potal_main_wfm_content_btn_bpay", "결제 버튼")
-            time.sleep(3)
-            # 알림창(로그인 필요 등) 처리
-            try:
-                alert = self.driver.switch_to.alert
-                print(f"  [ALERT] 팝업: {alert.text}")
-                alert.accept()
-                time.sleep(3)
-            except:
-                pass
-        if not self.run_step(10, "after_payment", step10):
-            return False
-
-        print("\n[SUCCESS] 결제 프로세스 진입 완료")
+        print("\n[SUCCESS] 결제 직전까지 완료 (결제대상 확인 페이지)")
         return True
 
     def run_test(self):
@@ -310,6 +312,424 @@ class SimpleIrosBot:
         finally:
             self.driver.quit()
 
+class PaymentHandler:
+    """결제 버튼 클릭 후 로그인 → 결제 완료까지 처리"""
+
+    def __init__(self, bot):
+        """SimpleIrosBot 인스턴스를 받아서 driver/wait 등을 공유"""
+        self.bot = bot
+        self.driver = bot.driver
+        self.wait = bot.wait
+
+    def find_visible(self, xpath):
+        """xpath에 매칭되는 요소 중 visible한 첫 번째 반환, 없으면 None"""
+        elements = self.driver.find_elements(By.XPATH, xpath)
+        for el in elements:
+            if el.is_displayed():
+                return el
+        return None
+
+    def is_login_modal_open(self):
+        """로그인 모달이 떠있는지 확인 — visible 요소가 하나라도 있으면 True"""
+        time.sleep(1)
+        modal = self.find_visible(
+            "//input[contains(@id, 'popup_user_id') and contains(@id, '___input')]")
+        if modal:
+            print(f"  [DEBUG] 로그인 모달 감지: True (ID: {modal.get_attribute('id')})")
+            return True
+        print("  [DEBUG] 로그인 모달 없음")
+        return False
+
+    def login(self, phone=None, password=None):
+        """비회원 로그인 수행. 인자 없으면 환경변수에서 읽음"""
+        phone = phone or os.environ.get("IROS_PHONE_NUMBER")
+        password = password or os.environ.get("IROS_TEMPORARY_PASSWORD")
+
+        if not phone or not password:
+            print(f"  [FAIL] 환경변수 미설정 - IROS_PHONE_NUMBER: {'있음' if phone else '없음'}, IROS_TEMPORARY_PASSWORD: {'있음' if password else '없음'}")
+            return False
+        print(f"  [OK] 환경변수 로드 완료 - 전화번호: {phone[:3]}****{phone[-4:]}")
+
+        # 전화번호 입력
+        phone_input = self.find_visible(
+            "//input[contains(@id, 'popup_nmbr_telnum') and contains(@id, '___input')]")
+        if not phone_input:
+            print("  [FAIL] 전화번호 필드를 찾을 수 없음")
+            self.bot.save_screenshot("FAIL_login_phone_input")
+            return False
+        print(f"  [DEBUG] 전화번호 필드 ID: {phone_input.get_attribute('id')}")
+        phone_input.click()
+        time.sleep(0.3)
+        phone_input.clear()
+        phone_input.send_keys(phone)
+        actual_val = phone_input.get_attribute('value')
+        print(f"  [OK] 전화번호 입력 완료 - value: {actual_val[:3]}**** (길이: {len(actual_val)})")
+
+        # 비밀번호 입력 (숫자 4자리)
+        pw_input = self.find_visible("//input[contains(@id, 'popup_nmbr_pw')]")
+        if not pw_input:
+            pw_fields = self.driver.find_elements(By.XPATH, "//input[contains(@id, 'popup_nmbr_pw')]")
+            pw_input = pw_fields[0] if pw_fields else None
+        if not pw_input:
+            print("  [FAIL] 비밀번호 필드를 찾을 수 없음")
+            self.bot.save_screenshot("FAIL_login_pw_input")
+            return False
+        print(f"  [DEBUG] 비밀번호 필드 ID: {pw_input.get_attribute('id')}, type: {pw_input.get_attribute('type')}")
+        pw_input.click()
+        time.sleep(0.3)
+        pw_input.clear()
+        pw_input.send_keys(password)
+        actual_pw = pw_input.get_attribute('value')
+        print(f"  [OK] 비밀번호 입력 완료 - value 길이: {len(actual_pw)}")
+
+        self.bot.save_screenshot("login_after_input")
+
+        # 비회원 로그인 버튼 클릭 (btn_popup_nmbr_login)
+        login_btn = self.find_visible(
+            "//input[contains(@id, 'btn_popup_nmbr_login')]")
+        if not login_btn:
+            print("  [FAIL] 비회원 로그인 버튼을 찾을 수 없음")
+            self.bot.save_screenshot("FAIL_login_btn")
+            return False
+        print(f"  [DEBUG] 로그인 버튼 ID: {login_btn.get_attribute('id')}")
+        self.bot.smart_click(login_btn, "비회원 로그인 버튼")
+        time.sleep(3)
+
+        # 브라우저 alert 체크 (TOUCHENEX 등 보안 프로그램 alert)
+        try:
+            alert = self.driver.switch_to.alert
+            alert_text = alert.text
+            print(f"  [ALERT] {alert_text}")
+            alert.accept()
+            time.sleep(2)
+        except:
+            pass
+
+        self.bot.save_screenshot("login_after_submit")
+
+        # WebSquare DOM 팝업 처리 — 정보 확인 or 에러 팝업
+        confirm_popup = self.find_visible("//*[contains(., '숙지하시기 바랍니다')]")
+        error_popup = self.find_visible("//*[contains(., '일치하지 않습니다')]")
+
+        if confirm_popup:
+            print("  [OK] 비회원 로그인 정보 확인 팝업 감지")
+            # btn_confirm2 = 확인 버튼 (btn_confirm1 = 취소일 수 있음)
+            confirm_btn = self.find_visible("//a[contains(@id, 'btn_confirm2')]") \
+                       or self.find_visible("//a[contains(@id, 'btn_confirm')]")
+            if confirm_btn:
+                print(f"  [DEBUG] 확인 버튼 ID: {confirm_btn.get_attribute('id')}")
+                self.bot.smart_click(confirm_btn, "확인 버튼")
+                time.sleep(3)
+            else:
+                print("  [WARN] 확인 버튼을 찾을 수 없음")
+            self.bot.save_screenshot("login_confirmed")
+        elif error_popup:
+            print(f"  [FAIL] 로그인 실패 팝업: {error_popup.text}")
+            confirm_btn = self.find_visible("//a[contains(@id, 'btn_confirm')]")
+            if confirm_btn:
+                self.bot.smart_click(confirm_btn, "에러 팝업 확인 버튼")
+            self.bot.save_screenshot("FAIL_login_error")
+            return False
+
+        # 로그인 모달이 사라졌으면 성공
+        if not self.is_login_modal_open():
+            print("  [OK] 비회원 로그인 성공!")
+            return True
+
+        print("  [FAIL] 로그인 실패 - 모달이 여전히 열려있음")
+        self.bot.save_screenshot("FAIL_login_modal_still_open")
+        return False
+
+    def process_payment(self):
+        """결제 버튼 클릭 후 로그인 분기 → 결제 완료 (step10~)"""
+        print(f"\n{'='*60}\n결제 프로세스 시작\n{'='*60}")
+
+        # 10단계: 결제 버튼 클릭
+        def step10():
+            self.bot.click_by_id("mf_wfm_potal_main_wfm_content_btn_bpay", "결제 버튼")
+            time.sleep(3)
+            try:
+                alert = self.driver.switch_to.alert
+                print(f"  [ALERT] {alert.text}")
+                alert.accept()
+                time.sleep(3)
+            except:
+                pass
+            time.sleep(2)
+        if not self.bot.run_step(10, "payment_click", step10):
+            return False
+
+        # 11단계: 로그인
+        def step11():
+            if self.is_login_modal_open():
+                print("  로그인 모달 감지 → 비회원 로그인 시도")
+                if not self.login():
+                    raise Exception("로그인 실패")
+            else:
+                print("  이미 로그인 상태 → 로그인 스킵")
+        if not self.bot.run_step(11, "login", step11):
+            return False
+
+        # 12단계: 결제 페이지 진입 확인
+        def step12():
+            time.sleep(3)
+        def verify12():
+            return len(self.driver.find_elements(By.XPATH, "//*[contains(text(), '결제 요약정보')]")) > 0
+        if not self.bot.run_step(12, "payment_page", step12, verify12,
+            "결제 페이지 진입 확인"):
+            return False
+
+        # 13단계: 선불전자지급수단 탭 클릭
+        TAB_PP_ID = "mf_wfm_potal_main_wfm_content_tac_bpay_mthd_tab_tab_pp_tabHTML"
+        def step13():
+            self.bot.click_by_id(TAB_PP_ID, "선불전자지급수단 탭")
+            time.sleep(3)
+        if not self.bot.run_step(13, "prepaid_tab", step13):
+            return False
+
+        # 14단계: 코드 및 비밀번호 입력
+        if not self.enter_prepaid_and_pay():
+            return False
+
+        # 15단계: 약관 전체 동의
+        AGREE_IDS = [
+            "mf_wfm_potal_main_wfm_content_chk_whl_agree_input_0",
+            "mf_wfm_potal_main_wfm_content_chk_base_agree_input_0",
+            "mf_wfm_potal_main_wfm_content_chk_pg_trms1_agree_input_0",
+            "mf_wfm_potal_main_wfm_content_chk_pg_trms2_agree_input_0",
+            "mf_wfm_potal_main_wfm_content_chk_pg_trms3_agree_input_0",
+            "mf_wfm_potal_main_wfm_content_chk_pg_trms4_agree_input_0",
+        ]
+        def step15():
+            self.driver.execute_script("window.scrollTo(0, document.body.scrollHeight);")
+            time.sleep(1)
+            # 전체 동의 먼저 클릭
+            whl = self.driver.find_elements(By.ID, AGREE_IDS[0])
+            if whl and not whl[0].is_selected():
+                self.bot.smart_click(whl[0], "전체 동의 체크박스")
+                time.sleep(1)
+            # 개별 체크 안 된 것 보완
+            for agree_id in AGREE_IDS[1:]:
+                cb = self.driver.find_elements(By.ID, agree_id)
+                if cb and not cb[0].is_selected():
+                    self.bot.smart_click(cb[0], f"약관 동의 ({agree_id.split('_')[-2]})")
+                    time.sleep(0.3)
+        def verify15():
+            for agree_id in AGREE_IDS[1:]:
+                cb = self.driver.find_elements(By.ID, agree_id)
+                if not cb or not cb[0].is_selected():
+                    print(f"  미체크: {agree_id}")
+                    return False
+            return True
+        if not self.bot.run_step(15, "agree_all", step15, verify15,
+            "약관 전체 동의 확인"):
+            return False
+
+        # 16단계: 결제하기 버튼 클릭
+        def step16():
+            pay_btn = self.driver.find_element(By.ID, "mf_wfm_potal_main_wfm_content_btn_bpay")
+            self.bot.smart_click(pay_btn, "결제하기 버튼")
+            time.sleep(5)
+            # 알림/확인 팝업 처리
+            try:
+                alert = self.driver.switch_to.alert
+                print(f"  [ALERT] {alert.text}")
+                alert.accept()
+                time.sleep(3)
+            except:
+                pass
+            # WebSquare 확인 팝업 처리 ("수수료 결제를 요청하시겠습니까?")
+            confirm = self.find_visible("//*[contains(., '요청하시겠습니까') or contains(., '결제하시겠습니까') or contains(., '결제를 진행')]")
+            if confirm:
+                print("  [OK] 결제 확인 팝업 감지")
+                confirm_btn = self.find_visible("//a[contains(@id, 'btn_confirm2')]")
+                if confirm_btn:
+                    self.bot.smart_click(confirm_btn, "결제 확인 버튼")
+                    time.sleep(5)
+        if not self.bot.run_step(16, "pay_submit", step16):
+            return False
+
+        # 17단계: 결제 완료 팝업 확인 버튼 클릭
+        def step17():
+            time.sleep(5)
+            print("  [INFO] 결제 완료 팝업 확인 버튼 탐색 시작")
+
+            # 팝업 확인 버튼은 <input type="button" value="확인"> 형태
+            # ID 패턴: *_wframe_btn_cfrm
+            confirm_btn = self.find_visible("//input[@type='button' and contains(@id, '_wframe_btn_cfrm') and @value='확인']")
+
+            if confirm_btn:
+                btn_id = confirm_btn.get_attribute('id')
+                print(f"  [OK] 결제 완료 확인 버튼 발견 - ID: {btn_id}")
+                self.bot.smart_click(confirm_btn, "결제 완료 팝업 확인 버튼")
+                time.sleep(3)
+            else:
+                print("  [WARN] 확인 버튼을 찾지 못했습니다")
+
+        if not self.bot.run_step(17, "close_payment_popup", step17):
+            return False
+
+        print("\n[SUCCESS] 결제 프로세스 완료")
+        return True
+
+    def process_issue(self):
+        """결제 완료 후 열람/발급 → 다운로드/저장 (step18~)"""
+        print(f"\n{'='*60}\n열람/발급 프로세스 시작\n{'='*60}")
+
+        # 18단계: 미열람 항목 선택
+        GRID_ID = "mf_wfm_potal_main_wfm_content_grd_nview_nissue_list"
+        CHECKBOX_ID = f"G_{GRID_ID}___checkbox_chk_sel_0"
+
+        def step18():
+            time.sleep(3)
+            # 첫 번째 미열람 항목 체크박스 클릭
+            checkbox = self.driver.find_element(By.ID, CHECKBOX_ID)
+            self.bot.smart_click(checkbox, "첫 번째 미열람 항목 체크박스")
+            time.sleep(1)
+
+        def verify18():
+            cb = self.driver.find_elements(By.ID, CHECKBOX_ID)
+            if cb and cb[0].is_selected():
+                return True
+            # checked 속성도 확인
+            if cb and cb[0].get_attribute("checked"):
+                return True
+            return False
+
+        if not self.bot.run_step(18, "select_unviewed_item", step18, verify18,
+            "미열람 항목 선택 확인"):
+            return False
+
+        # 19단계: 열람 버튼 클릭
+        def step19():
+            self.bot.click_by_id("btn_issue", "열람 버튼")
+            time.sleep(5)
+            # alert 처리
+            try:
+                alert = self.driver.switch_to.alert
+                print(f"  [ALERT] {alert.text}")
+                alert.accept()
+                time.sleep(3)
+            except:
+                pass
+
+        if not self.bot.run_step(19, "click_issue_button", step19):
+            return False
+
+        # 20단계: 열람 팝업에서 저장 버튼 클릭
+        def step20():
+            time.sleep(3)
+            print("  [INFO] 열람 팝업 저장 버튼 탐색 시작")
+
+            # 저장 버튼은 <input type="button" value="저장"> 형태
+            # ID 패턴: *popup*_wframe_btn_download
+            save_btn = self.find_visible(
+                "//input[@type='button' and contains(@id, '_wframe_btn_download') and @value='저장']")
+
+            if save_btn:
+                btn_id = save_btn.get_attribute('id')
+                print(f"  [OK] 저장 버튼 발견 - ID: {btn_id}")
+                self.bot.smart_click(save_btn, "저장 버튼")
+                time.sleep(3)
+
+                # 다운로드 시작 후 추가 대기
+                print("  [OK] 파일 다운로드 시작")
+                time.sleep(2)
+            else:
+                print("  [WARN] 저장 버튼을 찾지 못했습니다")
+
+        if not self.bot.run_step(20, "download_pdf", step20):
+            return False
+
+        print("\n[SUCCESS] 열람/발급 프로세스 완료")
+        return True
+
+    def enter_prepaid_and_pay(self):
+        """선불전자지급수단 코드/비밀번호 입력 후 결제 (step14~)"""
+        code1 = os.environ.get("PAYMENT_CODE_1")
+        code2 = os.environ.get("PAYMENT_CODE_2")
+        pw = os.environ.get("PREPAYMENT_PASSWORD")
+
+        if not all([code1, code2, pw]):
+            print(f"  [FAIL] 환경변수 미설정 - CODE_1: {'있음' if code1 else '없음'}, CODE_2: {'있음' if code2 else '없음'}, PASSWORD: {'있음' if pw else '없음'}")
+            return False
+        print(f"  [OK] 결제 환경변수 로드 완료 - 코드1: {code1[:4]}****, 코드2: {code2[:4]}****")
+
+        # step13 HTML에서 input 필드 탐색 (디버깅용)
+        def step14():
+            # 선불전자지급수단 탭 내 input 필드 탐색
+            inputs = self.driver.find_elements(By.XPATH,
+                "//input[@type='text' or @type='password']")
+            visible_inputs = [inp for inp in inputs if inp.is_displayed()]
+            print(f"  [DEBUG] visible input 필드 수: {len(visible_inputs)}")
+            for i, inp in enumerate(visible_inputs):
+                inp_id = inp.get_attribute('id') or ''
+                inp_type = inp.get_attribute('type') or ''
+                inp_placeholder = inp.get_attribute('placeholder') or ''
+                inp_title = inp.get_attribute('title') or ''
+                print(f"  [DEBUG] input[{i}]: id={inp_id[-50:]}, type={inp_type}, placeholder={inp_placeholder}, title={inp_title}")
+
+            # 코드 입력 필드 찾기 (placeholder 또는 title로)
+            code_inputs = [inp for inp in visible_inputs
+                if any(kw in (inp.get_attribute('placeholder') or '') + (inp.get_attribute('title') or '')
+                    for kw in ['코드', '번호', '핀', 'code', 'pin'])]
+            pw_inputs = [inp for inp in visible_inputs if inp.get_attribute('type') == 'password']
+
+            if len(code_inputs) >= 2:
+                print(f"  [OK] 코드 입력 필드 {len(code_inputs)}개 발견")
+                code_inputs[0].click(); time.sleep(0.3)
+                code_inputs[0].clear(); code_inputs[0].send_keys(code1)
+                print(f"  [OK] 코드1 입력 완료 - value 길이: {len(code_inputs[0].get_attribute('value'))}")
+                code_inputs[1].click(); time.sleep(0.3)
+                code_inputs[1].clear(); code_inputs[1].send_keys(code2)
+                print(f"  [OK] 코드2 입력 완료 - value 길이: {len(code_inputs[1].get_attribute('value'))}")
+            else:
+                print(f"  [WARN] 코드 입력 필드를 placeholder/title로 못 찾음 ({len(code_inputs)}개). visible input 순서대로 시도")
+                # 결제 탭 영역의 visible text input 중 password가 아닌 것들
+                text_inputs = [inp for inp in visible_inputs
+                    if inp.get_attribute('type') == 'text' and inp.is_displayed()]
+                if len(text_inputs) >= 2:
+                    text_inputs[0].click(); time.sleep(0.3)
+                    text_inputs[0].clear(); text_inputs[0].send_keys(code1)
+                    print(f"  [OK] 코드1 입력 (fallback) - ID: {text_inputs[0].get_attribute('id')[-50:]}")
+                    text_inputs[1].click(); time.sleep(0.3)
+                    text_inputs[1].clear(); text_inputs[1].send_keys(code2)
+                    print(f"  [OK] 코드2 입력 (fallback) - ID: {text_inputs[1].get_attribute('id')[-50:]}")
+
+            if pw_inputs:
+                pw_inputs[0].click(); time.sleep(0.3)
+                pw_inputs[0].clear(); pw_inputs[0].send_keys(pw)
+                print(f"  [OK] 비밀번호 입력 완료 - value 길이: {len(pw_inputs[0].get_attribute('value'))}")
+
+        if not self.bot.run_step(14, "prepaid_input", step14):
+            return False
+
+        return True
+
+
 if __name__ == "__main__":
     bot = SimpleIrosBot(headless=True)
-    bot.run_test()
+    try:
+        success = bot.process_to_payment()
+        if success:
+            print(f"\n{'='*60}\n열람 신청 완료. 결제 진행...\n{'='*60}")
+            payment = PaymentHandler(bot)
+            payment_success = payment.process_payment()
+
+            if payment_success:
+                print(f"\n{'='*60}\n결제 완료. 열람/발급 진행...\n{'='*60}")
+                issue_success = payment.process_issue()
+
+                if issue_success:
+                    print(f"\n{'='*60}\n전체 프로세스 완료!\n{'='*60}")
+                else:
+                    print("\n!!! 열람/발급 실패")
+            else:
+                print("\n!!! 결제 실패")
+        else:
+            print("\n!!! 열람 신청 실패")
+    except Exception as e:
+        print(f"\n!!! 치명적 오류: {e}")
+        bot.save_screenshot("fatal_error")
+    finally:
+        bot.driver.quit()
