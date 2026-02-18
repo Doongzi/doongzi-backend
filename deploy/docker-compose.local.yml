@@ -1,5 +1,5 @@
 services:
-  # [Dev Only] 로컬 DB 생성
+  # 로컬 PostgreSQL 컨테이너
   db:
     image: postgres:15-alpine
     container_name: doongzi-db
@@ -18,8 +18,8 @@ services:
       interval: 5s
       timeout: 5s
       retries: 5
-      
-  # [Dev Only] 로컬 Redis 생성
+
+  # 로컬 Redis 컨테이너
   redis:
     image: redis:7-alpine
     container_name: doongzi-redis
@@ -34,22 +34,29 @@ services:
       retries: 5
 
   app:
-    # [핵심] 소스코드 마운트 (수정 시 즉시 반영)
     volumes:
-      - ../:/app        # 로컬 코드를 컨테이너에 연결
-      - /app/.venv      # 로컬 .venv와 컨테이너 .venv 섞임 방지 (익명 볼륨)
-    # [uv] 개발 모드 실행 (--reload)
+      - ../:/app          # 로컬 코드를 컨테이너에 연결 (hot reload)
+      - venv_data:/app/.venv  # named volume: 패키지 캐시 유지 (재시작해도 재설치 안 함)
     command: uv run uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
     ports:
       - "8000:8000"
     environment:
-      - ENV_MODE=dev
-      - POSTGRES_HOST=db  # 컨테이너 이름
+      - ENV_MODE=local
+      # [uv] appuser는 홈 디렉토리가 없으므로 /tmp 사용
+      - UV_CACHE_DIR=/tmp/uv-cache
+      # [DB] 컨테이너 이름으로 고정
+      - POSTGRES_HOST=db
       - POSTGRES_PORT=5432
       - POSTGRES_USER=${POSTGRES_USER}
       - POSTGRES_PASSWORD=${POSTGRES_PASSWORD}
       - POSTGRES_DB=${POSTGRES_DB}
-    # [Dev Only] 로컬 컨테이너가 뜰 때까지 대기
+      # [Redis] 컨테이너 이름으로 고정
+      - REDIS_HOST=redis
+      # [S3] AWS 자격증명은 로컬 환경변수에서 가져옴
+      - AWS_REGION=ap-northeast-2
+      - AWS_ACCESS_KEY_ID=${AWS_ACCESS_KEY_ID}
+      - AWS_SECRET_ACCESS_KEY=${AWS_SECRET_ACCESS_KEY}
+      - S3_BUCKET_NAME=${S3_BUCKET_NAME}
     depends_on:
       db:
         condition: service_healthy
@@ -59,16 +66,25 @@ services:
   worker:
     volumes:
       - ../:/app
-      - /app/.venv
-    # [uv] 워커 실행 (코드 수정 반영을 위해 watch 옵션 사용 가능)
+      - venv_data:/app/.venv
     command: uv run celery -A app.core.celery_app worker --loglevel=info
     environment:
-      - ENV_MODE=dev
-      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD} # Worker도 DB/Redis 접속 정보 필요
+      - ENV_MODE=local
+      - UV_CACHE_DIR=/tmp/uv-cache
+      - POSTGRES_HOST=db
+      - POSTGRES_PORT=5432
+      - POSTGRES_USER=${POSTGRES_USER}
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD}
+      - POSTGRES_DB=${POSTGRES_DB}
+      - REDIS_HOST=redis
+      - AWS_REGION=ap-northeast-2
+      - AWS_ACCESS_KEY_ID=${AWS_ACCESS_KEY_ID}
+      - AWS_SECRET_ACCESS_KEY=${AWS_SECRET_ACCESS_KEY}
+      - S3_BUCKET_NAME=${S3_BUCKET_NAME}
     depends_on:
       redis:
         condition: service_healthy
 
 volumes:
   postgres_data:
-  
+  venv_data:    # app/worker 간 .venv 공유 + 재시작해도 패키지 유지
