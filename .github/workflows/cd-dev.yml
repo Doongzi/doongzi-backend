@@ -1,17 +1,23 @@
 name: CD - Dev
 
 on:
-  push:
-    branches: ["dev", "TD-108-로컬-db-s-3-환경"]
+  workflow_run:
+    workflows: ["CI"]
+    types: [completed]
+    branches: ["dev"]
 
 permissions:
   contents: read
 
 jobs:
   deploy:
+    # CI가 성공했을 때만 배포
+    if: ${{ github.event.workflow_run.conclusion == 'success' }}
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
 
       - name: Set short SHA
         run: echo "SHORT_SHA=${GITHUB_SHA::7}" >> $GITHUB_ENV
