@@ -4,7 +4,7 @@ on:
   workflow_run:
     workflows: ["CI"]
     types: [completed]
-    branches: ["dev"]
+    branches: ["dev", "TD-108-로컬-db-s-3-환경"]
 
 permissions:
   contents: read
