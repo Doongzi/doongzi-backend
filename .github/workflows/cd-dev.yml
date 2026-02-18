@@ -2,7 +2,7 @@ name: CD - Dev
 
 on:
   push:
-    branches: ["dev", "TD-70-인프라-세팅"]
+    branches: ["dev", "TD-108-로컬-db-s-3-환경"]
 
 permissions:
   contents: read
