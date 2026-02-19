@@ -1,0 +1,37 @@
+import enum
+
+class ProviderEnum(str, enum.Enum):
+    LOCAL = "LOCAL"
+    GOOGLE = "GOOGLE"
+    KAKAO = "KAKAO"
+    NAVER = "NAVER"
+
+class IssueTypeEnum(str, enum.Enum):
+    BUG = ("BUG", "오류 보고")
+    QNA = ("QNA", "질문")
+    FEATURE = ("FEATURE", "기능 요청")
+    OTHER = ("OTHER", "기타")
+
+class StageEnum(str, enum.Enum):
+    PRE = ("PRE", "계약 전")
+    CONTRACT = ("CONTRACT", "계약 중")
+    POST = ("POST", "계약 후")
+
+class PriorityEnum(enum.IntEnum):
+    REQUIRED = 1     # 필수
+    RECOMMENDED = 2  # 권장
+    OPTIONAL = 3     # 선택
+
+class PropertyTypeEnum(str, enum.Enum):
+    APARTMENT = ("APARTMENT", "아파트")
+    OFFICETEL = ("OFFICETEL", "오피스텔")
+    VILLA = ("VILLA", "연립다세대")
+    DETACHED = ("DETACHED", "단독")
+    MULTI_FAMILY = ("MULTI_FAMILY", "다가구")
+
+    def __new__(cls, value, name_ko):
+        obj = str.__new__(cls, value)
+        obj._value_ = value
+        obj.name_ko = name_ko
+        return obj
+
