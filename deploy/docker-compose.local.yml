@@ -6,7 +6,7 @@ services:
     volumes:
       - postgres_data:/var/lib/postgresql/data
     networks:
-      - backend-net
+      - appnet
     ports:
       - "5432:5432"
     environment:
@@ -24,7 +24,7 @@ services:
     image: redis:7-alpine
     container_name: doongzi-redis
     networks:
-      - backend-net
+      - appnet
     ports:
       - "6379:6379"
     healthcheck:
@@ -38,6 +38,8 @@ services:
       - ../:/app          # 로컬 코드를 컨테이너에 연결 (hot reload)
       - venv_data:/app/.venv  # named volume: 패키지 캐시 유지 (재시작해도 재설치 안 함)
     command: uv run uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
+    networks:
+      - appnet
     ports:
       - "8000:8000"
     environment:
@@ -68,6 +70,8 @@ services:
       - ../:/app
       - venv_data:/app/.venv
     command: uv run celery -A app.core.celery_app worker --loglevel=info
+    networks:
+      - appnet
     environment:
       - ENV_MODE=local
       - UV_CACHE_DIR=/tmp/uv-cache
