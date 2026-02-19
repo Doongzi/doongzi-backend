@@ -239,3 +239,6 @@ redis_data/
 !package.json
 !tsconfig.json
 !app/**/*.json
+
+# custom logs
+**/debug_outputs/
