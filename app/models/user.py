@@ -5,7 +5,6 @@ import uuid
 from .enums import ProviderEnum, IssueTypeEnum
 from .base import TimestampMixin, Base
 
-
 class User(Base, TimestampMixin):
     __tablename__ = "user"
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
@@ -16,14 +15,11 @@ class User(Base, TimestampMixin):
     social_id = Column(String(255), nullable=True)
     profile_url = Column(String(255), nullable=True)
 
-
 class Issue(Base):
     __tablename__ = "issue"
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     # 회원 탈퇴 시 이슈는 삭제하지 않고 user_id만 NULL로 변경하도록 SET NULL로 설정
-    user_id = Column(
-        UUID(as_uuid=True), ForeignKey("user.id", on_delete="SET NULL"), nullable=True
-    )
+    user_id = Column(UUID(as_uuid=True), ForeignKey("user.id", on_delete="SET NULL"), nullable=True)
 
     type = Column(Enum(IssueTypeEnum, native_enum=False), nullable=False)
     title = Column(String(255), nullable=False)

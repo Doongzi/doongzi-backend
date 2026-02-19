@@ -1,12 +1,10 @@
 import enum
 
-
 class ProviderEnum(str, enum.Enum):
     LOCAL = "LOCAL"
     GOOGLE = "GOOGLE"
     KAKAO = "KAKAO"
     NAVER = "NAVER"
-
 
 class IssueTypeEnum(str, enum.Enum):
     BUG = ("BUG", "오류 보고")
@@ -14,18 +12,15 @@ class IssueTypeEnum(str, enum.Enum):
     FEATURE = ("FEATURE", "기능 요청")
     OTHER = ("OTHER", "기타")
 
-
 class StageEnum(str, enum.Enum):
     PRE = ("PRE", "계약 전")
     CONTRACT = ("CONTRACT", "계약 중")
     POST = ("POST", "계약 후")
 
-
 class PriorityEnum(enum.IntEnum):
-    REQUIRED = 1  # 필수
+    REQUIRED = 1     # 필수
     RECOMMENDED = 2  # 권장
-    OPTIONAL = 3  # 선택
-
+    OPTIONAL = 3     # 선택
 
 class PropertyTypeEnum(str, enum.Enum):
     APARTMENT = ("APARTMENT", "아파트")
@@ -40,8 +35,3 @@ class PropertyTypeEnum(str, enum.Enum):
         obj.name_ko = name_ko
         return obj
 
-
-class DocumentTypeEnum(str, enum.Enum):
-    REGISTRY = ("REGISTRY", "등기부등본")
-    LEDGER = ("LEDGER", "건축물대장")
-    CONTRACT = ("CONTRACT", "임대차계약서")
