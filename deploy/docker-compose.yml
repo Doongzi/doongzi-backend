@@ -1,7 +1,7 @@
-# [네트워크] 외부와 격리된 백엔드 전용 네트워크
+# [네트워크] 프론트엔드와 공유하는 외부 네트워크(최초 1회 서버에서 docker network create appnet 실행 필요)
 networks:
-  backend-net:
-    driver: bridge
+  appnet:
+    external: true
 
 services:
   # [App] - 공통 설정만 남김
@@ -11,7 +11,7 @@ services:
       context: ..              # 루트 폴더(doongzi-backend) 기준
       dockerfile: deploy/Dockerfile
     networks:
-      - backend-net
+      - appnet
 
   # [Worker] - 공통 설정만 남김
   worker:
@@ -20,4 +20,4 @@ services:
       context: ..
       dockerfile: deploy/Dockerfile
     networks:
-      - backend-net
+      - appnet

@@ -1,12 +1,12 @@
 # [가짜 타겟 선언]
-# 폴더에 'test'나 'install'이라는 파일이 생겨도 명령어(make test)가 실행되도록 보장
-.PHONY: install run test lint up up-prod down clean logs
+# 폴더에 동명의 파일이 생겨도 명령어(make test)가 실행되도록 보장
+.PHONY: install run test lint up-local up-dev up-prod down clean logs
 
 # 파일 경로 변수
-COMPOSE_DIR  := deploy
-COMPOSE_BASE := -f $(COMPOSE_DIR)/docker-compose.yml
-COMPOSE_DEV  := -f $(COMPOSE_DIR)/docker-compose.dev.yml
-COMPOSE_PROD := -f $(COMPOSE_DIR)/docker-compose.prod.yml
+COMPOSE_DIR   := deploy
+COMPOSE_BASE  := -f $(COMPOSE_DIR)/docker-compose.yml
+COMPOSE_LOCAL := -f $(COMPOSE_DIR)/docker-compose.local.yml
+COMPOSE_CLOUD := -f $(COMPOSE_DIR)/docker-compose.cloud.yml
 
 # ---------------------------------------------
 # 1. 로컬 환경 (Python native) - Docker 안 쓸 때
@@ -27,20 +27,24 @@ lint:
 	uv run ruff format .
 
 # ---------------------------------------------
-# 2. 도커 환경 (Docker Compose)
+# 2. Docker 환경 (Docker Compose)
 # ---------------------------------------------
-# 개발 환경 실행 (Dev)
+# 로컬 개발 (DB/Redis 컨테이너 + S3)
 up:
-	docker compose --env-file .env $(COMPOSE_BASE) $(COMPOSE_DEV) up -d --build
+	docker compose --env-file .env.local $(COMPOSE_BASE) $(COMPOSE_LOCAL) up -d --build
 
-# 운영 환경 실행 (Prod)
+# dev 서버 배포 (RDS + ElastiCache + S3)
+up-dev:
+	docker compose --env-file .env.dev $(COMPOSE_BASE) $(COMPOSE_CLOUD) up -d --build
+
+# prod 서버 배포 (RDS + ElastiCache + S3)
 up-prod:
-	docker compose --env-file .env.prod $(COMPOSE_BASE) $(COMPOSE_PROD) up -d --build
+	docker compose --env-file .env.prod $(COMPOSE_BASE) $(COMPOSE_CLOUD) up -d --build
 
 # 종료
 down:
 	docker compose down
-	
+
 # 청소 (컨테이너, 볼륨, 이미지 찌꺼기 제거)
 # 개발하다가 DB 꼬였을 때 'make clean' 하면 초기화됨!
 clean:
