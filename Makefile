@@ -15,10 +15,6 @@ COMPOSE_CLOUD := -f $(COMPOSE_DIR)/docker-compose.cloud.yml
 install:
 	uv sync
 
-# 서버 실행 (로컬)
-run:
-	uv run uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
-
 # 테스트 및 린트 (로컬)
 test:
 	uv run pytest
