@@ -2,9 +2,9 @@ name: CI
 
 on:
   push:
-    branches: ["main", "dev", "TD-108-로컬-db-s-3-환경"]
+    branches: ["main", "dev"]
   pull_request:
-    branches: ["main", "dev", "TD-108-로컬-db-s-3-환경"]
+    branches: ["main", "dev"]
 
 permissions:
   contents: read
