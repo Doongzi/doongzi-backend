@@ -1,4 +1,3 @@
-from functools import lru_cache
 from typing import Dict
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
@@ -21,7 +20,6 @@ app.add_middleware(
 )
 
 
-@lru_cache()
 def get_settings() -> Settings:
     """
     애플리케이션 설정을 반환하는 함수입니다.
@@ -37,9 +35,9 @@ def get_settings() -> Settings:
 
     Description:
         - FastAPI의 Depends()를 통해 의존성 주입 시 사용하기 위한 설정 반환 함수입니다.
-        - @lru_cache를 사용하여 매번 파일을 읽지 않고 메모리에 캐싱된 인스턴스를 반환하여 성능을 최적화합니다.
+        - config.py에서 초기화된 전역 settings 객체를 반환합니다.
     """
-    return Settings()
+    return settings
 
 
 # Health Check API (서버 및 로드밸런서 상태 확인용)
