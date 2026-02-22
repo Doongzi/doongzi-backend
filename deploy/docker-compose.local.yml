@@ -1,0 +1,94 @@
+services:
+  # 로컬 PostgreSQL 컨테이너
+  db:
+    image: postgres:15-alpine
+    container_name: doongzi-db
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    networks:
+      - appnet
+    ports:
+      - "5432:5432"
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres}"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  # 로컬 Redis 컨테이너
+  redis:
+    image: redis:7-alpine
+    container_name: doongzi-redis
+    networks:
+      - appnet
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+  app:
+    volumes:
+      - ../:/app          # 로컬 코드를 컨테이너에 연결 (hot reload)
+      - venv_data:/app/.venv  # named volume: 패키지 캐시 유지 (재시작해도 재설치 안 함)
+    command: uv run uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
+    networks:
+      - appnet
+    ports:
+      - "8000:8000"
+    environment:
+      - ENV_MODE=local
+      # [uv] appuser는 홈 디렉토리가 없으므로 /tmp 사용
+      - UV_CACHE_DIR=/tmp/uv-cache
+      # [DB] 컨테이너 이름으로 고정
+      - POSTGRES_HOST=db
+      - POSTGRES_PORT=5432
+      - POSTGRES_USER=${POSTGRES_USER}
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD}
+      - POSTGRES_DB=${POSTGRES_DB}
+      # [Redis] 컨테이너 이름으로 고정
+      - REDIS_HOST=redis
+      # [S3] AWS 자격증명은 로컬 환경변수에서 가져옴
+      - AWS_REGION=ap-northeast-2
+      - AWS_ACCESS_KEY_ID=${AWS_ACCESS_KEY_ID}
+      - AWS_SECRET_ACCESS_KEY=${AWS_SECRET_ACCESS_KEY}
+      - S3_BUCKET_NAME=${S3_BUCKET_NAME}
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  worker:
+    volumes:
+      - ../:/app
+      - venv_data:/app/.venv
+    command: uv run celery -A app.core.celery_app worker --loglevel=info
+    networks:
+      - appnet
+    environment:
+      - ENV_MODE=local
+      - UV_CACHE_DIR=/tmp/uv-cache
+      - POSTGRES_HOST=db
+      - POSTGRES_PORT=5432
+      - POSTGRES_USER=${POSTGRES_USER}
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD}
+      - POSTGRES_DB=${POSTGRES_DB}
+      - REDIS_HOST=redis
+      - AWS_REGION=ap-northeast-2
+      - AWS_ACCESS_KEY_ID=${AWS_ACCESS_KEY_ID}
+      - AWS_SECRET_ACCESS_KEY=${AWS_SECRET_ACCESS_KEY}
+      - S3_BUCKET_NAME=${S3_BUCKET_NAME}
+    depends_on:
+      redis:
+        condition: service_healthy
+
+volumes:
+  postgres_data:
+  venv_data:    # app/worker 간 .venv 공유 + 재시작해도 패키지 유지
