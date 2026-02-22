@@ -5,11 +5,13 @@ from .enums import (
     StageEnum,
     PriorityEnum,
     PropertyTypeEnum,
+    DocumentTypeEnum,
 )
 
 from .user import User, Issue
 from .nest import Nest, PropertyType, TypeItemMapping
 from .checklist import ChecklistItem, ChecklistStatus
+from .analysis import File, LLMReport
 
 __all__ = [
     "Base",
@@ -19,6 +21,7 @@ __all__ = [
     "StageEnum",
     "PriorityEnum",
     "PropertyTypeEnum",
+    "DocumentTypeEnum",
     # Models
     "User",
     "Issue",
@@ -27,4 +30,6 @@ __all__ = [
     "TypeItemMapping",
     "ChecklistItem",
     "ChecklistStatus",
+    "File",
+    "LLMReport",
 ]
