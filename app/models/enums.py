@@ -8,14 +8,22 @@ class ProviderEnum(str, enum.Enum):
     NAVER = "NAVER"
 
 
-class IssueTypeEnum(str, enum.Enum):
+class KoreanEnum(str, enum.Enum):
+    def __new__(cls, value, name_ko):
+        obj = str.__new__(cls, value)
+        obj._value_ = value
+        obj.name_ko = name_ko
+        return obj
+
+
+class IssueTypeEnum(KoreanEnum):
     BUG = ("BUG", "오류 보고")
     QNA = ("QNA", "질문")
     FEATURE = ("FEATURE", "기능 요청")
     OTHER = ("OTHER", "기타")
 
 
-class StageEnum(str, enum.Enum):
+class StageEnum(KoreanEnum):
     PRE = ("PRE", "계약 전")
     CONTRACT = ("CONTRACT", "계약 중")
     POST = ("POST", "계약 후")
@@ -27,21 +35,15 @@ class PriorityEnum(enum.IntEnum):
     OPTIONAL = 3  # 선택
 
 
-class PropertyTypeEnum(str, enum.Enum):
+class PropertyTypeEnum(KoreanEnum):
     APARTMENT = ("APARTMENT", "아파트")
     OFFICETEL = ("OFFICETEL", "오피스텔")
     VILLA = ("VILLA", "연립다세대")
     DETACHED = ("DETACHED", "단독")
     MULTI_FAMILY = ("MULTI_FAMILY", "다가구")
 
-    def __new__(cls, value, name_ko):
-        obj = str.__new__(cls, value)
-        obj._value_ = value
-        obj.name_ko = name_ko
-        return obj
 
-
-class DocumentTypeEnum(str, enum.Enum):
+class DocumentTypeEnum(KoreanEnum):
     REGISTRY = ("REGISTRY", "등기부등본")
     LEDGER = ("LEDGER", "건축물대장")
     CONTRACT = ("CONTRACT", "임대차계약서")
