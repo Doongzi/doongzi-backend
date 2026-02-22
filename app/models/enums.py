@@ -39,3 +39,9 @@ class PropertyTypeEnum(str, enum.Enum):
         obj._value_ = value
         obj.name_ko = name_ko
         return obj
+
+
+class DocumentTypeEnum(str, enum.Enum):
+    REGISTRY = ("REGISTRY", "등기부등본")
+    LEDGER = ("LEDGER", "건축물대장")
+    CONTRACT = ("CONTRACT", "임대차계약서")
