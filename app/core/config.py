@@ -83,12 +83,57 @@ class Settings(BaseSettings):
         """
         return f"postgresql+asyncpg://{self.POSTGRES_USER}:{self.POSTGRES_PASSWORD}@{self.POSTGRES_HOST}:{self.POSTGRES_PORT}/{self.POSTGRES_DB}"
 
+    @property
+    def redis_broker_url(self) -> str:
+        """
+        Celery 브로커용 Redis URL 문자열을 생성합니다.
+
+        Input:
+            없음
+
+        Output:
+            str: Celery 브로커 접속용 Redis URL (DB 0번 사용)
+
+        Exception:
+            없음
+
+        Description:
+            - FastAPI가 Celery 태스크를 밀어넣는 채널입니다.
+            - Redis DB 0번을 브로커 전용으로 사용합니다.
+        """
+        return f"redis://{self.REDIS_HOST}:{self.REDIS_PORT}/0"
+
+    @property
+    def redis_backend_url(self) -> str:
+        """
+        Celery 결과 저장용 Redis URL 문자열을 생성합니다.
+
+        Input:
+            없음
+
+        Output:
+            str: Celery 결과 백엔드 접속용 Redis URL (DB 1번 사용)
+
+        Exception:
+            없음
+
+        Description:
+            - Celery Worker가 태스크 실행 결과를 저장하는 채널입니다.
+            - FastAPI가 task_id로 폴링하여 결과를 조회합니다.
+            - 브로커(DB 0)와 분리하여 관리합니다.
+        """
+        return f"redis://{self.REDIS_HOST}:{self.REDIS_PORT}/1"
+
     # .env 파일에서 설정을 읽어올 수 있도록 Pydantic 설정
     model_config = SettingsConfigDict(
         env_file=env_filename,
         env_file_encoding="utf-8",
         case_sensitive=True,
         extra="ignore",
+        # cloud 환경에서 Docker secrets 파일을 읽는 경로
+        # 파일명이 필드명과 일치해야 함 (예: /run/secrets/POSTGRES_PASSWORD)
+        # 로컬에서는 해당 디렉토리가 없으면 무시됨
+        secrets_dir="/run/secrets",
     )
 
 
