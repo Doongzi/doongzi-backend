@@ -120,7 +120,7 @@ services:
           cpus: '0.5'
           memory: 1G
         limits:
-          cpus: '2.0' # 
+          cpus: '2.0'
           memory: 2G
 
 # [Secret 정의] 호스트의 secrets/ 폴더 파일을 매핑
