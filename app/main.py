@@ -1,7 +1,10 @@
 from typing import Dict
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from app.core import Settings, settings
+from app.core.config import get_settings
+
+# 서버 실행 시 환경 설정을 로드하여 전역 변수로 보관
+settings = get_settings()
 
 # FastAPI 앱 인스턴스 생성
 app = FastAPI(
@@ -18,26 +21,6 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
-
-
-def get_settings() -> Settings:
-    """
-    애플리케이션 설정을 반환하는 함수입니다.
-
-    Input:
-        없음
-
-    Output:
-        Settings: 애플리케이션 설정 객체
-
-    Exception:
-        없음
-
-    Description:
-        - FastAPI의 Depends()를 통해 의존성 주입 시 사용하기 위한 설정 반환 함수입니다.
-        - config.py에서 초기화된 전역 settings 객체를 반환합니다.
-    """
-    return settings
 
 
 # Health Check API (서버 및 로드밸런서 상태 확인용)

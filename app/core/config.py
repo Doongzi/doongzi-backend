@@ -1,5 +1,8 @@
 import os
+from functools import lru_cache
 from typing import Optional
+
+from pydantic import PostgresDsn, computed_field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # OS 환경변수에서 현재 운영 환경을 읽어와서 .env 파일 결정
@@ -64,24 +67,34 @@ class Settings(BaseSettings):
     # [건축물대장 발급 자동화]
     BUILDING_REGISTER_SERVICE_KEY: str
 
+    @computed_field
     @property
-    def database_url(self) -> str:
+    def database_url(self) -> PostgresDsn:
         """
-        데이터베이스 연결을 위한 비동기(asyncpg) URL 문자열을 생성합니다.
+        데이터베이스 접속을 위한 비동기 URL 문자열을 안전하게 생성합니다.
 
         Input:
             없음
 
         Output:
-            str: SQLAlchemy 비동기 접속용 URL 반환
+            PostgresDsn: 안전하게 조립 및 검증된 PostgreSQL 접속 URL 객체
 
         Exception:
             없음
 
         Description:
-            - 환경변수로 주입받은 POSTGRES_* 접속 정보들을 조합하여 DSN을 반환합니다.
+            - 환경변수로 주입받은 데이터베이스 접속 정보들을 조합하여 연결 주소를 반환합니다.
+            - PostgresDsn.build를 활용하여 비밀번호 등에 포함된 특수문자를 자동으로 안전하게 인코딩합니다.
+            - 비동기 데이터베이스 드라이버인 asyncpg를 사용하도록 scheme이 고정되어 있습니다.
         """
-        return f"postgresql+asyncpg://{self.POSTGRES_USER}:{self.POSTGRES_PASSWORD}@{self.POSTGRES_HOST}:{self.POSTGRES_PORT}/{self.POSTGRES_DB}"
+        return PostgresDsn.build(
+            scheme="postgresql+asyncpg",
+            username=self.POSTGRES_USER,
+            password=self.POSTGRES_PASSWORD,
+            host=self.POSTGRES_HOST,
+            port=self.POSTGRES_PORT,
+            path=self.POSTGRES_DB,
+        )
 
     # .env 파일에서 설정을 읽어올 수 있도록 Pydantic 설정
     model_config = SettingsConfigDict(
@@ -92,5 +105,23 @@ class Settings(BaseSettings):
     )
 
 
-# 전역에서 settings 객체를 import 해서 사용할 수 있도록 인스턴스 생성
-settings = Settings()
+@lru_cache()
+def get_settings() -> Settings:
+    """
+    애플리케이션 환경 설정 객체를 반환하는 캐싱 함수입니다.
+
+    Input:
+        없음
+
+    Output:
+        Settings: 애플리케이션 전역 환경 설정 인스턴스
+
+    Exception:
+        없음
+
+    Description:
+        - FastAPI의 Depends()를 통해 API 라우터나 서비스 로직에 환경 설정을 주입할 때 사용합니다.
+        - @lru_cache가 적용되어 앱 기동 후 최초 1회만 인스턴스를 생성하며, 이후 호출 시에는 디스크 I/O 없이 메모리에 캐싱된 객체를 즉시 반환하여 성능 저하를 방지합니다.
+        - 테스트 환경에서 app.dependency_overrides를 이용해 설정값을 쉽게 교체(Mocking)할 수 있는 구조를 제공합니다.
+    """
+    return Settings()

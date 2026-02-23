@@ -1,6 +1,6 @@
-from .config import Settings, settings
+from .config import Settings, get_settings
 
 __all__ = [
     "Settings",
-    "settings",
+    "get_settings",
 ]
