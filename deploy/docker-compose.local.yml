@@ -59,6 +59,14 @@ services:
       - AWS_ACCESS_KEY_ID=${AWS_ACCESS_KEY_ID}
       - AWS_SECRET_ACCESS_KEY=${AWS_SECRET_ACCESS_KEY}
       - S3_BUCKET_NAME=${S3_BUCKET_NAME}
+      # [외부 API / 스크래핑]
+      - JUSO_API_KEY=${JUSO_API_KEY}
+      - IROS_PHONE_NUMBER=${IROS_PHONE_NUMBER}
+      - IROS_TEMPORARY_PASSWORD=${IROS_TEMPORARY_PASSWORD}
+      - PAYMENT_CODE_1=${PAYMENT_CODE_1}
+      - PAYMENT_CODE_2=${PAYMENT_CODE_2}
+      - PREPAYMENT_PASSWORD=${PREPAYMENT_PASSWORD}
+      - BUILDING_REGISTER_SERVICE_KEY=${BUILDING_REGISTER_SERVICE_KEY}
     depends_on:
       db:
         condition: service_healthy
@@ -69,7 +77,7 @@ services:
     volumes:
       - ../:/app
       - venv_data:/app/.venv
-    command: uv run celery -A app.core.celery_app worker --loglevel=info
+    command: uv run --no-dev celery -A app.core.celery_app worker --loglevel=info
     networks:
       - appnet
     environment:
@@ -85,6 +93,14 @@ services:
       - AWS_ACCESS_KEY_ID=${AWS_ACCESS_KEY_ID}
       - AWS_SECRET_ACCESS_KEY=${AWS_SECRET_ACCESS_KEY}
       - S3_BUCKET_NAME=${S3_BUCKET_NAME}
+      # [외부 API / 스크래핑]
+      - JUSO_API_KEY=${JUSO_API_KEY}
+      - IROS_PHONE_NUMBER=${IROS_PHONE_NUMBER}
+      - IROS_TEMPORARY_PASSWORD=${IROS_TEMPORARY_PASSWORD}
+      - PAYMENT_CODE_1=${PAYMENT_CODE_1}
+      - PAYMENT_CODE_2=${PAYMENT_CODE_2}
+      - PREPAYMENT_PASSWORD=${PREPAYMENT_PASSWORD}
+      - BUILDING_REGISTER_SERVICE_KEY=${BUILDING_REGISTER_SERVICE_KEY}
     depends_on:
       redis:
         condition: service_healthy
@@ -92,3 +108,7 @@ services:
 volumes:
   postgres_data:
   venv_data:    # app/worker 간 .venv 공유 + 재시작해도 패키지 유지
+
+networks:
+  appnet:
+    external: false  # base의 external: true 오버라이드 → compose가 자체 생성
