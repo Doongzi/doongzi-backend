@@ -39,13 +39,13 @@ up-prod:
 
 # 종료
 down:
-	docker compose down
+	docker compose $(COMPOSE_BASE) $(COMPOSE_LOCAL) down
 
 # 청소 (컨테이너, 볼륨, 이미지 찌꺼기 제거)
 # 개발하다가 DB 꼬였을 때 'make clean' 하면 초기화됨!
 clean:
-	docker compose down -v
+	docker compose $(COMPOSE_BASE) $(COMPOSE_LOCAL) down -v
 	docker system prune -f
 
 logs:
-	docker compose logs -f
+	docker compose --env-file .env.local $(COMPOSE_BASE) $(COMPOSE_LOCAL) logs -f
