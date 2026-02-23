@@ -30,9 +30,9 @@ COPY --from=ghcr.io/astral-sh/uv:0.9.9 /uv /bin/uv
 WORKDIR /app
 
 # 2. 사용자 권한 분리 (보안)
-# -r: 시스템 사용자 생성 (홈 디렉토리 X, 낮은 UID)
+# -g -u: 그룹(GID), 사용자(UID) 생성
 # 보안상 컨테이너를 루트로 실행하지 않기 위함
-RUN groupadd -r appuser && useradd -r -g appuser appuser
+RUN groupadd -g 1000 appuser && useradd -u 1000 -g appuser -M -s /sbin/nologin appuser
 
 # 3. 파일 소유권 변경
 # Builder에서 만든 가상환경(.venv)을 가져오되, 소유자는 'appuser'로 변경

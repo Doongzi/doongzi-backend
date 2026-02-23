@@ -1,5 +1,7 @@
 import os
 from typing import Optional
+
+from pydantic import PostgresDsn, computed_field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # OS 환경변수에서 현재 운영 환경을 읽어와서 .env 파일 결정
@@ -64,24 +66,77 @@ class Settings(BaseSettings):
     # [건축물대장 발급 자동화]
     BUILDING_REGISTER_SERVICE_KEY: str
 
+    @computed_field
     @property
-    def database_url(self) -> str:
+    def database_url(self) -> PostgresDsn:
         """
-        데이터베이스 연결을 위한 비동기(asyncpg) URL 문자열을 생성합니다.
+        데이터베이스 접속을 위한 비동기 URL 문자열을 안전하게 생성합니다.
 
         Input:
             없음
 
         Output:
-            str: SQLAlchemy 비동기 접속용 URL 반환
+            PostgresDsn: 안전하게 조립 및 검증된 PostgreSQL 접속 URL 객체
 
         Exception:
             없음
 
         Description:
-            - 환경변수로 주입받은 POSTGRES_* 접속 정보들을 조합하여 DSN을 반환합니다.
+            - 환경변수로 주입받은 데이터베이스 접속 정보들을 조합하여 연결 주소를 반환합니다.
+            - PostgresDsn.build를 활용하여 비밀번호 등에 포함된 특수문자를 자동으로 안전하게 인코딩합니다.
+            - 비동기 데이터베이스 드라이버인 asyncpg를 사용하도록 scheme이 고정되어 있습니다.
         """
-        return f"postgresql+asyncpg://{self.POSTGRES_USER}:{self.POSTGRES_PASSWORD}@{self.POSTGRES_HOST}:{self.POSTGRES_PORT}/{self.POSTGRES_DB}"
+        return PostgresDsn.build(
+            scheme="postgresql+asyncpg",
+            username=self.POSTGRES_USER,
+            password=self.POSTGRES_PASSWORD,
+            host=self.POSTGRES_HOST,
+            port=self.POSTGRES_PORT,
+            path=self.POSTGRES_DB,
+        )
+
+    @computed_field
+    @property
+    def redis_broker_url(self) -> str:
+        """
+        Celery 브로커용 Redis URL 문자열을 생성합니다.
+
+        Input:
+            없음
+
+        Output:
+            str: Celery 브로커 접속용 Redis URL (DB 0번 사용)
+
+        Exception:
+            없음
+
+        Description:
+            - FastAPI가 Celery 태스크를 밀어넣는 채널입니다.
+            - Redis DB 0번을 브로커 전용으로 사용합니다.
+        """
+        return f"redis://{self.REDIS_HOST}:{self.REDIS_PORT}/0"
+
+    @computed_field
+    @property
+    def redis_backend_url(self) -> str:
+        """
+        Celery 결과 저장용 Redis URL 문자열을 생성합니다.
+
+        Input:
+            없음
+
+        Output:
+            str: Celery 결과 백엔드 접속용 Redis URL (DB 1번 사용)
+
+        Exception:
+            없음
+
+        Description:
+            - Celery Worker가 태스크 실행 결과를 저장하는 채널입니다.
+            - FastAPI가 task_id로 폴링하여 결과를 조회합니다.
+            - 브로커(DB 0)와 분리하여 관리합니다.
+        """
+        return f"redis://{self.REDIS_HOST}:{self.REDIS_PORT}/1"
 
     # .env 파일에서 설정을 읽어올 수 있도록 Pydantic 설정
     model_config = SettingsConfigDict(
@@ -89,6 +144,10 @@ class Settings(BaseSettings):
         env_file_encoding="utf-8",
         case_sensitive=True,
         extra="ignore",
+        # cloud 환경에서 Docker secrets 파일을 읽는 경로
+        # 파일명이 필드명과 일치해야 함 (예: /run/secrets/POSTGRES_PASSWORD)
+        # 로컬에서는 해당 디렉토리가 없으면 무시됨
+        secrets_dir="/run/secrets",
     )
 
 
