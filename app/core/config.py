@@ -1,5 +1,7 @@
 import os
 from typing import Optional
+
+from pydantic import PostgresDsn, computed_field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # OS 환경변수에서 현재 운영 환경을 읽어와서 .env 파일 결정
@@ -64,25 +66,36 @@ class Settings(BaseSettings):
     # [건축물대장 발급 자동화]
     BUILDING_REGISTER_SERVICE_KEY: str
 
+    @computed_field
     @property
-    def database_url(self) -> str:
+    def database_url(self) -> PostgresDsn:
         """
-        데이터베이스 연결을 위한 비동기(asyncpg) URL 문자열을 생성합니다.
+        데이터베이스 접속을 위한 비동기 URL 문자열을 안전하게 생성합니다.
 
         Input:
             없음
 
         Output:
-            str: SQLAlchemy 비동기 접속용 URL 반환
+            PostgresDsn: 안전하게 조립 및 검증된 PostgreSQL 접속 URL 객체
 
         Exception:
             없음
 
         Description:
-            - 환경변수로 주입받은 POSTGRES_* 접속 정보들을 조합하여 DSN을 반환합니다.
+            - 환경변수로 주입받은 데이터베이스 접속 정보들을 조합하여 연결 주소를 반환합니다.
+            - PostgresDsn.build를 활용하여 비밀번호 등에 포함된 특수문자를 자동으로 안전하게 인코딩합니다.
+            - 비동기 데이터베이스 드라이버인 asyncpg를 사용하도록 scheme이 고정되어 있습니다.
         """
-        return f"postgresql+asyncpg://{self.POSTGRES_USER}:{self.POSTGRES_PASSWORD}@{self.POSTGRES_HOST}:{self.POSTGRES_PORT}/{self.POSTGRES_DB}"
+        return PostgresDsn.build(
+            scheme="postgresql+asyncpg",
+            username=self.POSTGRES_USER,
+            password=self.POSTGRES_PASSWORD,
+            host=self.POSTGRES_HOST,
+            port=self.POSTGRES_PORT,
+            path=self.POSTGRES_DB,
+        )
 
+    @computed_field
     @property
     def redis_broker_url(self) -> str:
         """
@@ -103,6 +116,7 @@ class Settings(BaseSettings):
         """
         return f"redis://{self.REDIS_HOST}:{self.REDIS_PORT}/0"
 
+    @computed_field
     @property
     def redis_backend_url(self) -> str:
         """
