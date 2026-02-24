@@ -53,6 +53,7 @@ services:
       # [ElastiCache] AWS 엔드포인트
       - REDIS_HOST=${REDIS_HOST}
       - REDIS_PORT=${REDIS_PORT:-6379}
+      - REDIS_TLS=true
       # [S3] EC2에서는 IAM Role로 인증
       - AWS_REGION=ap-northeast-2
       - S3_BUCKET_NAME=${S3_BUCKET_NAME}
@@ -112,6 +113,7 @@ services:
       - POSTGRES_DB=${POSTGRES_DB}
       - REDIS_HOST=${REDIS_HOST}
       - REDIS_PORT=${REDIS_PORT:-6379}
+      - REDIS_TLS=true
       - AWS_REGION=ap-northeast-2
       - S3_BUCKET_NAME=${S3_BUCKET_NAME}
     deploy:
