@@ -196,6 +196,24 @@ def upgrade() -> None:
     )
     # ### end Alembic commands ###
 
+    # PropertyType 초기 데이터 삽입
+    property_type_table = sa.table(
+        "property_type",
+        sa.column("id", sa.Integer),
+        sa.column("code", sa.String),
+        sa.column("name", sa.String),
+    )
+    op.bulk_insert(
+        property_type_table,
+        [
+            {"code": "APARTMENT", "name": "아파트"},
+            {"code": "OFFICETEL", "name": "오피스텔"},
+            {"code": "VILLA", "name": "빌라/다세대"},
+            {"code": "DETACHED", "name": "단독주택"},
+            {"code": "MULTI_FAMILY", "name": "다가구주택"},
+        ]
+    )
+
 
 def downgrade() -> None:
     """Downgrade schema."""

@@ -24,15 +24,6 @@ class PropertyType(Base):
     )
     name: Mapped[str] = mapped_column(String(20))
 
-    @classmethod
-    def seed(cls, session):
-        """초기 데이터를 DB에 밀어넣을 때 사용하는 헬퍼 메서드"""
-        for e in PropertyTypeEnum:
-            exists = session.query(cls).filter_by(code=e).first()
-            if not exists:
-                session.add(cls(code=e, name=e.name_ko))
-        session.commit()
-
 
 class Nest(Base, TimestampMixin):
     __tablename__ = "nest"
