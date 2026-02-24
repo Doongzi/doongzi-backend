@@ -9,7 +9,6 @@ from alembic import context
 
 from app.core.config import get_settings
 from app.models.base import Base
-import app.models
 
 # Alembic 환경 설정
 config = context.config
@@ -97,7 +96,7 @@ async def run_async_migrations() -> None:
     """
     configuration = config.get_section(config.config_ini_section, {})
     configuration["sqlalchemy.url"] = str(settings.database_url)
-    
+
     connectable = async_engine_from_config(
         configuration,
         prefix="sqlalchemy.",
