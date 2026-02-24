@@ -6,6 +6,7 @@ from .enums import (
     PriorityEnum,
     PropertyTypeEnum,
     DocumentTypeEnum,
+    RiskLevelEnum,
 )
 
 from .user import User, Issue
