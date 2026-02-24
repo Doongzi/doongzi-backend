@@ -52,6 +52,8 @@ class Settings(BaseSettings):
     # [Redis]
     REDIS_HOST: str = "redis"
     REDIS_PORT: int = 6379
+    # ElastiCache(클라우드)는 TLS 필수 → rediss://, 로컬 컨테이너는 redis://
+    REDIS_TLS: bool = False
 
     # [도로명주소 API]
     JUSO_API_KEY: str
@@ -113,8 +115,10 @@ class Settings(BaseSettings):
         Description:
             - FastAPI가 Celery 태스크를 밀어넣는 채널입니다.
             - Redis DB 0번을 브로커 전용으로 사용합니다.
+            - REDIS_TLS=True이면 rediss://(TLS), False이면 redis:// 사용.
         """
-        return f"redis://{self.REDIS_HOST}:{self.REDIS_PORT}/0"
+        scheme = "rediss" if self.REDIS_TLS else "redis"
+        return f"{scheme}://{self.REDIS_HOST}:{self.REDIS_PORT}/0"
 
     @computed_field
     @property
@@ -135,8 +139,10 @@ class Settings(BaseSettings):
             - Celery Worker가 태스크 실행 결과를 저장하는 채널입니다.
             - FastAPI가 task_id로 폴링하여 결과를 조회합니다.
             - 브로커(DB 0)와 분리하여 관리합니다.
+            - REDIS_TLS=True이면 rediss://(TLS), False이면 redis:// 사용.
         """
-        return f"redis://{self.REDIS_HOST}:{self.REDIS_PORT}/1"
+        scheme = "rediss" if self.REDIS_TLS else "redis"
+        return f"{scheme}://{self.REDIS_HOST}:{self.REDIS_PORT}/1"
 
     # .env 파일에서 설정을 읽어올 수 있도록 Pydantic 설정
     model_config = SettingsConfigDict(
