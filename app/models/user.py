@@ -46,7 +46,7 @@ class Issue(Base):
     )
     # 회원 탈퇴 시 이슈는 삭제하지 않고 user_id만 NULL로 변경하도록 SET NULL로 설정
     user_id: Mapped[uuid.UUID | None] = mapped_column(
-        ForeignKey("user.id", on_delete="SET NULL")
+        ForeignKey("user.id", ondelete="SET NULL")
     )
 
     type: Mapped[IssueTypeEnum] = mapped_column(Enum(IssueTypeEnum, native_enum=False))

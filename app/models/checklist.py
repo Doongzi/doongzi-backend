@@ -33,11 +33,11 @@ class ChecklistStatus(Base, TimestampMixin):
     )
     # 매물 삭제 시 해당 매물의 진행 상황 데이터도 함께 삭제하도록 CASCADE로 설정
     nest_id: Mapped[uuid.UUID] = mapped_column(
-        ForeignKey("nest.id", on_delete="CASCADE")
+        ForeignKey("nest.id", ondelete="CASCADE")
     )
     # 마스터 체크리스트 항목 삭제 시 연관된 진행 상황 데이터도 함께 삭제하도록 CASCADE로 설정
     item_id: Mapped[int] = mapped_column(
-        ForeignKey("checklist_item.id", on_delete="CASCADE")
+        ForeignKey("checklist_item.id", ondelete="CASCADE")
     )
 
     is_checked: Mapped[bool] = mapped_column(default=False)

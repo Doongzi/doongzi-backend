@@ -42,11 +42,11 @@ class Nest(Base, TimestampMixin):
     )
     # 회원 탈퇴 시 매물도 영구 삭제하도록 CASCADE로 설정
     user_id: Mapped[uuid.UUID] = mapped_column(
-        ForeignKey("user.id", on_delete="CASCADE")
+        ForeignKey("user.id", ondelete="CASCADE")
     )
     # 주택 유형 삭제는 매물에 영향을 주지 않도록 RESTRICT로 설정
     type_id: Mapped[int] = mapped_column(
-        ForeignKey("property_type.id", on_delete="RESTRICT")
+        ForeignKey("property_type.id", ondelete="RESTRICT")
     )
 
     address_road: Mapped[str] = mapped_column(String(255))
@@ -74,11 +74,11 @@ class TypeItemMapping(Base):
     id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
     # 주택 유형 삭제 시 해당 매핑 정보도 함께 삭제하도록 CASCADE로 설정
     type_id: Mapped[int] = mapped_column(
-        ForeignKey("property_type.id", on_delete="CASCADE")
+        ForeignKey("property_type.id", ondelete="CASCADE")
     )
     # 체크리스트 항목 삭제 시 해당 매핑 정보도 함께 삭제하도록 CASCADE로 설정
     item_id: Mapped[int] = mapped_column(
-        ForeignKey("checklist_item.id", on_delete="CASCADE")
+        ForeignKey("checklist_item.id", ondelete="CASCADE")
     )
 
     # 특정 매핑 정보에 속한 주택 유형 정보와 체크리스트 항목 정보 (단방향)
