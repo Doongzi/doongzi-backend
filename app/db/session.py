@@ -8,11 +8,11 @@ settings = get_settings()
 # 비동기 데이터베이스 엔진 생성
 engine = create_async_engine(
     str(settings.database_url),
-    echo=False,           # SQL 쿼리 로그 출력 여부 (개발 시 True로 변경 가능)
-    pool_size=10,         # 유지할 기본 커넥션 수
-    max_overflow=20,      # 트래픽 폭주 시 추가로 생성할 커넥션 최대치
-    pool_recycle=3600,    # 1시간마다 커넥션을 갱신하여 DB 연결 끊김 방지
-    pool_pre_ping=True,   # 쿼리 실행 전 커넥션 유효성 사전 검사 (안정성 확보)
+    echo=False,  # SQL 쿼리 로그 출력 여부 (개발 시 True로 변경 가능)
+    pool_size=10,  # 유지할 기본 커넥션 수
+    max_overflow=20,  # 트래픽 폭주 시 추가로 생성할 커넥션 최대치
+    pool_recycle=3600,  # 1시간마다 커넥션을 갱신하여 DB 연결 끊김 방지
+    pool_pre_ping=True,  # 쿼리 실행 전 커넥션 유효성 사전 검사 (안정성 확보)
 )
 
 # 비동기 세션 팩토리 생성
@@ -23,6 +23,7 @@ async_session_factory = async_sessionmaker(
     autocommit=False,
     expire_on_commit=False,
 )
+
 
 async def get_db() -> AsyncGenerator[AsyncSession, None]:
     """
