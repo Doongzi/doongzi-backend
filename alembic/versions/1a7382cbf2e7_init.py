@@ -211,7 +211,7 @@ def upgrade() -> None:
             {"code": "VILLA", "name": "빌라/다세대"},
             {"code": "DETACHED", "name": "단독주택"},
             {"code": "MULTI_FAMILY", "name": "다가구주택"},
-        ]
+        ],
     )
 
 

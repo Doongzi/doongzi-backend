@@ -21,7 +21,7 @@ class ChecklistItem(Base, TimestampMixin):
     title: Mapped[str] = mapped_column(String(100))
     content: Mapped[dict[str, Any]] = mapped_column(JSONB)
     priority: Mapped[PriorityEnum] = mapped_column(
-        Enum(PriorityEnum), default=PriorityEnum.REQUIRED
+        Enum(PriorityEnum, native_enum=False), default=PriorityEnum.REQUIRED
     )
 
 

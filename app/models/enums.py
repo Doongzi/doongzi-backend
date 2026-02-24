@@ -29,10 +29,10 @@ class StageEnum(KoreanEnum):
     POST = ("POST", "계약 후")
 
 
-class PriorityEnum(enum.IntEnum):
-    REQUIRED = 1  # 필수
-    RECOMMENDED = 2  # 권장
-    OPTIONAL = 3  # 선택
+class PriorityEnum(KoreanEnum):
+    REQUIRED = ("REQUIRED", "필수")
+    RECOMMENDED = ("RECOMMENDED", "권장")
+    OPTIONAL = ("OPTIONAL", "선택")
 
 
 class PropertyTypeEnum(KoreanEnum):
