@@ -21,7 +21,7 @@ class File(Base, TimestampMixin):
     )
     # 둥지가 삭제되어도 파일은 남아야 하므로 SET_NULL로 설정
     nest_id: Mapped[uuid.UUID | None] = mapped_column(
-        ForeignKey("nest.id", on_delete="SET NULL")
+        ForeignKey("nest.id", ondelete="SET NULL")
     )
 
     document_type: Mapped[DocumentTypeEnum] = mapped_column(
@@ -45,10 +45,10 @@ class LLMReport(Base, TimestampMixin):
     )
     # AI 학습용으로 유지하기 위해 SET NULL
     nest_id: Mapped[uuid.UUID | None] = mapped_column(
-        ForeignKey("nest.id", on_delete="SET NULL")
+        ForeignKey("nest.id", ondelete="SET NULL")
     )
     file_id: Mapped[uuid.UUID | None] = mapped_column(
-        ForeignKey("file.id", on_delete="SET NULL")
+        ForeignKey("file.id", ondelete="SET NULL")
     )
 
     input_snapshot: Mapped[dict[str, Any]] = mapped_column(JSONB)

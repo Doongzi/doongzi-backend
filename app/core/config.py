@@ -1,4 +1,5 @@
 import os
+from functools import lru_cache
 from typing import Optional
 
 from pydantic import PostgresDsn, computed_field
@@ -157,5 +158,23 @@ class Settings(BaseSettings):
     )
 
 
-# 전역에서 settings 객체를 import 해서 사용할 수 있도록 인스턴스 생성
-settings = Settings()
+@lru_cache()
+def get_settings() -> Settings:
+    """
+    애플리케이션 환경 설정 객체를 반환하는 캐싱 함수입니다.
+
+    Input:
+        없음
+
+    Output:
+        Settings: 애플리케이션 전역 환경 설정 인스턴스
+
+    Exception:
+        없음
+
+    Description:
+        - FastAPI의 Depends()를 통해 API 라우터나 서비스 로직에 환경 설정을 주입할 때 사용합니다.
+        - @lru_cache가 적용되어 앱 기동 후 최초 1회만 인스턴스를 생성하며, 이후 호출 시에는 디스크 I/O 없이 메모리에 캐싱된 객체를 즉시 반환하여 성능 저하를 방지합니다.
+        - 테스트 환경에서 app.dependency_overrides를 이용해 설정값을 쉽게 교체(Mocking)할 수 있는 구조를 제공합니다.
+    """
+    return Settings()
