@@ -1,12 +1,23 @@
 """매매가격(시세) 및 깡통전세 위험도 ORM 모델."""
 
-from sqlalchemy import BigInteger, Boolean, Column, Date, Float, ForeignKey, Index, Integer, String, Text, UniqueConstraint
+from sqlalchemy import (
+    BigInteger,
+    Boolean,
+    Column,
+    Date,
+    Float,
+    ForeignKey,
+    Index,
+    Integer,
+    String,
+    Text,
+    UniqueConstraint,
+)
 
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 import uuid
 
 from .base import Base, TimestampMixin
-from .enums import RiskLevelEnum
 
 
 # ────────────────────────────────────────────
@@ -55,7 +66,9 @@ class TradePrice(Base, TimestampMixin):
     # ── 물건 상세 ──
     exclusive_area = Column(Float, nullable=True, comment="전용면적 (㎡)")
     land_share = Column(Float, nullable=True, comment="대지지분 (㎡) — 연립다세대용")
-    total_floor_area = Column(Float, nullable=True, comment="건물 전체 연면적 (㎡) — 단독다가구용")
+    total_floor_area = Column(
+        Float, nullable=True, comment="건물 전체 연면적 (㎡) — 단독다가구용"
+    )
     land_area = Column(Float, nullable=True, comment="대지면적 (㎡) — 단독다가구용")
     floor = Column(Integer, nullable=True, comment="층 — 아파트, 오피스텔")
     dong = Column(String(20), nullable=True, comment="동 — 아파트")
@@ -70,20 +83,29 @@ class TradePrice(Base, TimestampMixin):
     # ── 부가 정보 ──
     building_age = Column(Integer, nullable=True, comment="노후도 (연)")
     data_source = Column(
-        String(20), nullable=False, server_default="api",
+        String(20),
+        nullable=False,
+        server_default="api",
         comment="데이터 출처: api, manual, migration",
     )
 
     __table_args__ = (
         # 동일 물건 동일 날짜 중복 삽입 방지
         UniqueConstraint(
-            "housing_type", "pnu_code", "building_name",
-            "dong", "ho", "exclusive_area", "trade_date",
+            "housing_type",
+            "pnu_code",
+            "building_name",
+            "dong",
+            "ho",
+            "exclusive_area",
+            "trade_date",
             name="uq_trade_price_unique",
         ),
         # 주소 기반 조회 인덱스
         Index("idx_trade_price_pnu", "pnu_code"),
-        Index("idx_trade_price_address", "sido", "sigungu", "bjdong", "bonbun", "bubun"),
+        Index(
+            "idx_trade_price_address", "sido", "sigungu", "bjdong", "bonbun", "bubun"
+        ),
         Index("idx_trade_price_date", trade_date.desc()),
         Index("idx_trade_price_nest", "nest_id", postgresql_where=nest_id.isnot(None)),
         Index("idx_trade_price_type_date", "housing_type", trade_date.desc()),
@@ -137,25 +159,31 @@ class UnderwaterRiskReport(Base, TimestampMixin):
 
     # ── 시세 산출 결과 참조 ──
     estimated_price = Column(BigInteger, nullable=False, comment="산출 시세 (원)")
-    price_source = Column(String(20), nullable=False, comment="시세 소스 (kb, rtech, ...)")
+    price_source = Column(
+        String(20), nullable=False, comment="시세 소스 (kb, rtech, ...)"
+    )
     price_rank_used = Column(Integer, nullable=False, comment="사용된 Rank (1~6)")
 
     # ── 깡통전세 판정 ──
     gap_amount = Column(BigInteger, nullable=False, comment="시세 - 보증금 (원)")
     gap_ratio = Column(Float, nullable=False, comment="(시세 - 보증금) / 시세 × 100")
     risk_level = Column(
-        String(10), nullable=False,
+        String(10),
+        nullable=False,
         comment="SAFE, CAUTION, DANGER, CRITICAL",
     )
     risk_description = Column(Text, nullable=True, comment="판정 근거 설명")
 
     # ── 보증보험 가입 요건 판정 ──
     insurance_eligible = Column(
-        Boolean, nullable=False, server_default="false",
+        Boolean,
+        nullable=False,
+        server_default="false",
         comment="보증보험 가입 요건 충족 여부",
     )
     insurance_ineligible_reasons = Column(
-        JSONB, nullable=True,
+        JSONB,
+        nullable=True,
         comment='미충족 사유: [{"code": "...", "message": "..."}]',
     )
 

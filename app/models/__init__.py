@@ -33,4 +33,5 @@ __all__ = [
     "ChecklistStatus",
     "File",
     "LLMReport",
+    "RiskLevelEnum",
 ]
