@@ -15,10 +15,6 @@ COMPOSE_CLOUD := -f $(COMPOSE_DIR)/docker-compose.cloud.yml
 install:
 	uv sync
 
-# 서버 실행 (로컬)
-run:
-	uv run uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
-
 # 테스트 및 린트 (로컬)
 test:
 	uv run pytest
@@ -43,13 +39,13 @@ up-prod:
 
 # 종료
 down:
-	docker compose down
+	docker compose $(COMPOSE_BASE) $(COMPOSE_LOCAL) down
 
 # 청소 (컨테이너, 볼륨, 이미지 찌꺼기 제거)
 # 개발하다가 DB 꼬였을 때 'make clean' 하면 초기화됨!
 clean:
-	docker compose down -v
+	docker compose $(COMPOSE_BASE) $(COMPOSE_LOCAL) down -v
 	docker system prune -f
 
 logs:
-	docker compose logs -f
+	docker compose --env-file .env.local $(COMPOSE_BASE) $(COMPOSE_LOCAL) logs -f
