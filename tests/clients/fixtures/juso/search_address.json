@@ -1,0 +1,27 @@
+{
+  "results": {
+    "common": {
+      "errorCode": "0",
+      "errorMessage": "정상",
+      "totalCount": "1"
+    },
+    "juso": [
+      {
+        "roadAddr": "서울특별시 강남구 테헤란로 212",
+        "jibunAddr": "서울특별시 강남구 역삼동 718-2",
+        "admCd": "1168010100",
+        "rnMgtSn": "116804163350",
+        "udrtYn": "0",
+        "buldMnnm": "212",
+        "buldSlno": "0",
+        "siNm": "서울특별시",
+        "sggNm": "강남구",
+        "emdNm": "역삼동",
+        "lnbrMnnm": "718",
+        "lnbrSlno": "2",
+        "bdNm": "멀티캠퍼스",
+        "mtYn": "0"
+      }
+    ]
+  }
+}
