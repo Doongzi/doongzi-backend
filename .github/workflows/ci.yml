@@ -31,6 +31,8 @@ jobs:
         run: uv sync --frozen
 
       - name: Setup test environment
+        env:  
+          JUSO_API_KEY: ${{ secrets.JUSO_API_KEY }}
         run: cp .env.example .env.local
 
       - name: Run tests
