@@ -23,5 +23,12 @@ dependencies = [
 [dependency-groups]
 dev = [
     "pytest>=9.0.2",
+    "pytest-asyncio>=0.25.0",
     "ruff>=0.14.14",
+]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+markers = [
+    "integration: 실제 외부 API 호출 (네트워크 필요)",
 ]
