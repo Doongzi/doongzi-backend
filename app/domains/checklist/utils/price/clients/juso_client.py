@@ -23,14 +23,12 @@ logger = logging.getLogger("price.juso")
 # ────────────────────────────────────────────
 
 JUSO_SEARCH_URL = "https://business.juso.go.kr/addrlink/addrLinkApi.do"
-JUSO_COORD_URL = "https://business.juso.go.kr/addrlink/addrCoordApi.do"
 
 
 class JusoClient:
     """행정안전부 주소 검색 API 클라이언트.
 
-    - 도로명주소 검색 API: 자유 형식 주소 → 표준 도로명/지번 주소
-    - 좌표제공 API: 표준 주소 → PNU, 법정동코드, 시군구코드 등
+    - 도로명주소 검색 API: 자유 형식 주소 → 표준 도로명/지번 주소, PNU, 법정동코드, 시군구코드 등
     """
 
     def __init__(self, http_client: httpx.AsyncClient, api_key: str) -> None:
@@ -56,17 +54,8 @@ class JusoClient:
         # Step 1: 도로명주소 검색
         search_result = await self._search_address(keyword)
 
-        # Step 2: 좌표/코드 조회
-        coord_result = await self._get_coord_info(
-            search_result["admCd"],
-            search_result["rnMgtSn"],
-            search_result["udrtYn"],
-            search_result["buldMnnm"],
-            search_result["buldSlno"],
-        )
-
-        # Step 3: ResolvedAddress 조립
-        return self._build_resolved_address(search_result, coord_result, dong, ho)
+        # Step 2: ResolvedAddress 조립
+        return self._build_resolved_address(search_result, dong, ho)
 
     async def _search_address(self, keyword: str) -> dict:
         """도로명주소 검색 API 호출.
@@ -114,49 +103,9 @@ class JusoClient:
         logger.info("주소 검색 성공: %s → %s", keyword, result.get("roadAddr"))
         return result
 
-    async def _get_coord_info(
-        self,
-        adm_cd: str,
-        rn_mgt_sn: str,
-        udrt_yn: str,
-        buld_mnnm: str,
-        buld_slno: str,
-    ) -> dict:
-        """좌표제공(상세정보) API 호출.
-
-        Returns:
-            Juso 좌표 API 응답의 첫 번째 결과 dict
-        """
-        params = {
-            "confmKey": self.api_key,
-            "admCd": adm_cd,
-            "rnMgtSn": rn_mgt_sn,
-            "udrtYn": udrt_yn,
-            "buldMnnm": buld_mnnm,
-            "buldSlno": buld_slno,
-            "resultType": "json",
-        }
-
-        try:
-            resp = await self.http_client.get(
-                JUSO_COORD_URL,
-                params=params,
-                timeout=JUSO_API_TIMEOUT,
-            )
-            resp.raise_for_status()
-        except httpx.HTTPError as e:
-            logger.warning("Juso 좌표 API 호출 실패: %s", e)
-            return {}
-
-        data = resp.json()
-        results = data.get("results", {})
-        juso_list = results.get("juso", [])
-        return juso_list[0] if juso_list else {}
-
     def _build_resolved_address(
         self,
         search: dict,
-        coord: dict,
         dong: str | None,
         ho: str | None,
     ) -> ResolvedAddress:
@@ -175,19 +124,20 @@ class JusoClient:
         pnu_code = f"{bjdong_code}{is_mountain}{bonbun.zfill(4)}{bubun.zfill(4)}"
 
         return ResolvedAddress(
-            road_address=search.get("roadAddr", ""),
-            jibun_address=search.get("jibunAddr", ""),
-            pnu_code=pnu_code,
-            bjdong_code=bjdong_code,
-            sigungu_code=sigungu_code,
-            sido=search.get("siNm", ""),
-            sigungu=search.get("sggNm", ""),
-            bjdong=search.get("emdNm", ""),
-            bonbun=bonbun,
-            bubun=bubun,
-            building_name=search.get("bdNm") or None,
-            dong=dong,
-            ho=ho,
+            road_address=search.get("roadAddr", ""),  # 전체 도로명주소
+            jibun_address=search.get("jibunAddr", ""),  # 전체 지번주소
+            pnu_code=pnu_code,  # 생성한 19자리 PNU 코드
+            bjdong_code=bjdong_code,  # 10자리 법정동코드
+            sigungu_code=sigungu_code,  # 5자리 시군구코드
+            sido=search.get("siNm", ""),  # 시도명
+            sigungu=search.get("sggNm", ""),  # 시군구명
+            bjdong=search.get("emdNm", ""),  # 읍면동명
+            bonbun=bonbun,  # 지번 본번
+            bubun=bubun,  # 지번 부번
+            building_name=search.get("bdNm")
+            or None,  # 건물명 (빈 문자열이면 None으로 처리)
+            dong=dong,  # 사용자 입력 '동'
+            ho=ho,  # 사용자 입력 '호'
         )
 
     async def health_check(self) -> bool:

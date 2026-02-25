@@ -17,15 +17,13 @@ from app.domains.checklist.utils.price.clients.juso_client import JusoClient
 # ────────────────────────────────────────────
 
 
-def _juso_handler(search_data: dict, coord_data: dict):
+def _juso_handler(search_data: dict):
     """Juso API 응답 시뮬레이션."""
 
     def handler(request: httpx.Request) -> httpx.Response:
         url = str(request.url)
         if "addrLinkApi" in url:
             return httpx.Response(200, json=search_data)
-        elif "addrCoordApi" in url:
-            return httpx.Response(200, json=coord_data)
         return httpx.Response(404)
 
     return handler
@@ -41,7 +39,7 @@ class TestSearchAddress:
     async def test_search_address_success(self):
         """주소 검색 성공 → 첫 번째 결과 반환."""
         search_data = load_json_fixture("juso", "search_address")
-        http = make_mock_client(_juso_handler(search_data, {}))
+        http = make_mock_client(_juso_handler(search_data))
         client = JusoClient(http, api_key="test-key")
 
         result = await client._search_address("서울 강남구 테헤란로 212")
@@ -61,7 +59,7 @@ class TestSearchAddress:
                 "juso": [],
             }
         }
-        http = make_mock_client(_juso_handler(error_data, {}))
+        http = make_mock_client(_juso_handler(error_data))
         client = JusoClient(http, api_key="test-key")
 
         with pytest.raises(AddressResolutionError, match="잘못된 요청"):
@@ -78,41 +76,11 @@ class TestSearchAddress:
                 "juso": [],
             }
         }
-        http = make_mock_client(_juso_handler(no_result, {}))
+        http = make_mock_client(_juso_handler(no_result))
         client = JusoClient(http, api_key="test-key")
 
         with pytest.raises(AddressResolutionError, match="검색 결과 없음"):
             await client._search_address("존재하지않는주소 1234")
-
-
-class TestGetCoordInfo:
-    @pytest.mark.asyncio
-    async def test_get_coord_info_success(self):
-        coord_data = load_json_fixture("juso", "coord_info")
-        http = make_mock_client(_juso_handler({}, coord_data))
-        client = JusoClient(http, api_key="test-key")
-
-        result = await client._get_coord_info(
-            "1168010100", "116804163350", "0", "212", "0"
-        )
-
-        assert result.get("entX") == "127.040278"
-
-    @pytest.mark.asyncio
-    async def test_get_coord_info_http_error(self):
-        """좌표 API 실패 → 빈 dict."""
-
-        def fail(r):
-            raise httpx.ConnectError("refused")
-
-        http = make_mock_client(fail)
-        client = JusoClient(http, api_key="test-key")
-
-        result = await client._get_coord_info(
-            "1168010100", "116804163350", "0", "212", "0"
-        )
-
-        assert result == {}
 
 
 class TestBuildResolvedAddress:
@@ -138,9 +106,9 @@ class TestBuildResolvedAddress:
             "emdNm": "역삼동",
             "bdNm": "멀티캠퍼스",
         }
-        coord = {}
 
-        result = self.client._build_resolved_address(search, coord, "101", "301")
+        # coord 파라미터 제거됨
+        result = self.client._build_resolved_address(search, "101", "301")
 
         # PNU: 1168010100 + 1(비산) + 0718 + 0002 = 1168010100107180002
         assert result.pnu_code == "1168010100107180002"
@@ -161,7 +129,8 @@ class TestBuildResolvedAddress:
             "mtYn": "1",  # 산
         }
 
-        result = self.client._build_resolved_address(search, {}, None, None)
+        # coord 빈 딕셔너리 제거됨
+        result = self.client._build_resolved_address(search, None, None)
 
         # PNU: 1168010100 + 2(산) + 0001 + 0000
         assert result.pnu_code[10] == "2"
@@ -175,7 +144,7 @@ class TestBuildResolvedAddress:
             "mtYn": "0",
         }
 
-        result = self.client._build_resolved_address(search, {}, None, None)
+        result = self.client._build_resolved_address(search, None, None)
 
         assert result.sigungu_code == "11680"
 
@@ -185,8 +154,9 @@ class TestResolveFullFlow:
     async def test_resolve_success(self):
         """resolve() 전체 흐름."""
         search_data = load_json_fixture("juso", "search_address")
-        coord_data = load_json_fixture("juso", "coord_info")
-        http = make_mock_client(_juso_handler(search_data, coord_data))
+
+        # coord_data 관련 픽스처 로딩 및 주입 제거됨
+        http = make_mock_client(_juso_handler(search_data))
         client = JusoClient(http, api_key="test-key")
 
         result = await client.resolve("서울 강남구 테헤란로 212", dong="101", ho="301")
