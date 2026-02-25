@@ -122,7 +122,6 @@ def load_api_key() -> str:
 # ────────────────────────────────────────────
 
 JUSO_SEARCH_URL = "https://business.juso.go.kr/addrlink/addrLinkApi.do"
-JUSO_COORD_URL = "https://business.juso.go.kr/addrlink/addrCoordApi.do"
 JUSO_API_TIMEOUT = 10.0
 
 
@@ -140,14 +139,7 @@ class JusoClientForTest:
         ho: str | None = None,
     ) -> ResolvedAddress:
         search_result = await self._search_address(keyword)
-        coord_result = await self._get_coord_info(
-            search_result["admCd"],
-            search_result["rnMgtSn"],
-            search_result["udrtYn"],
-            search_result["buldMnnm"],
-            search_result["buldSlno"],
-        )
-        return self._build_resolved_address(search_result, coord_result, dong, ho)
+        return self._build_resolved_address(search_result, dong, ho)
 
     async def _search_address(self, keyword: str) -> dict:
         params = {
@@ -182,43 +174,9 @@ class JusoClientForTest:
 
         return juso_list[0]
 
-    async def _get_coord_info(
-        self,
-        adm_cd: str,
-        rn_mgt_sn: str,
-        udrt_yn: str,
-        buld_mnnm: str,
-        buld_slno: str,
-    ) -> dict:
-        params = {
-            "confmKey": self.api_key,
-            "admCd": adm_cd,
-            "rnMgtSn": rn_mgt_sn,
-            "udrtYn": udrt_yn,
-            "buldMnnm": buld_mnnm,
-            "buldSlno": buld_slno,
-            "resultType": "json",
-        }
-
-        try:
-            resp = await self.http_client.get(
-                JUSO_COORD_URL,
-                params=params,
-                timeout=JUSO_API_TIMEOUT,
-            )
-            resp.raise_for_status()
-        except httpx.HTTPError:
-            return {}
-
-        data = resp.json()
-        results = data.get("results", {})
-        juso_list = results.get("juso", [])
-        return juso_list[0] if juso_list else {}
-
     def _build_resolved_address(
         self,
         search: dict,
-        coord: dict,
         dong: str | None,
         ho: str | None,
     ) -> ResolvedAddress:
@@ -467,52 +425,6 @@ class TestJusoApiResponseStructure:
 
         assert "results" in data
         assert "juso" in results
-
-    @pytest.mark.asyncio
-    async def test_coord_api_response_keys(self, api_key):
-        """좌표 API 응답 키 확인."""
-        # 먼저 검색하여 필요한 파라미터 획득
-        async with httpx.AsyncClient() as http:
-            search_resp = await http.get(
-                JUSO_SEARCH_URL,
-                params={
-                    "confmKey": api_key,
-                    "keyword": "서울 강남구 테헤란로 212",
-                    "resultType": "json",
-                    "countPerPage": "1",
-                    "currentPage": "1",
-                },
-                timeout=10.0,
-            )
-            search_data = search_resp.json()
-            juso = search_data["results"]["juso"][0]
-
-            # 좌표 API 호출
-            coord_resp = await http.get(
-                JUSO_COORD_URL,
-                params={
-                    "confmKey": api_key,
-                    "admCd": juso["admCd"],
-                    "rnMgtSn": juso["rnMgtSn"],
-                    "udrtYn": juso["udrtYn"],
-                    "buldMnnm": juso["buldMnnm"],
-                    "buldSlno": juso["buldSlno"],
-                    "resultType": "json",
-                },
-                timeout=10.0,
-            )
-            data = coord_resp.json()
-
-        print("\n[좌표 API 응답 구조]")
-        print(f"  최상위 키: {list(data.keys())}")
-
-        results = data.get("results", {})
-        juso_list = results.get("juso", [])
-        if juso_list:
-            print(f"  juso[0] 키: {list(juso_list[0].keys())}")
-            print("\n  juso[0] 상세:")
-            for k, v in juso_list[0].items():
-                print(f"    {k}: {v}")
 
 
 # ────────────────────────────────────────────
