@@ -24,6 +24,7 @@ logger = logging.getLogger("price.juso")
 
 JUSO_SEARCH_URL = "https://business.juso.go.kr/addrlink/addrLinkApi.do"
 
+
 class JusoClient:
     """행정안전부 주소 검색 API 클라이언트.
 
@@ -102,7 +103,6 @@ class JusoClient:
         logger.info("주소 검색 성공: %s → %s", keyword, result.get("roadAddr"))
         return result
 
-
     def _build_resolved_address(
         self,
         search: dict,
@@ -124,19 +124,20 @@ class JusoClient:
         pnu_code = f"{bjdong_code}{is_mountain}{bonbun.zfill(4)}{bubun.zfill(4)}"
 
         return ResolvedAddress(
-            road_address=search.get("roadAddr", ""),     # 전체 도로명주소
-            jibun_address=search.get("jibunAddr", ""),   # 전체 지번주소
-            pnu_code=pnu_code,                           # 생성한 19자리 PNU 코드
-            bjdong_code=bjdong_code,                     # 10자리 법정동코드
-            sigungu_code=sigungu_code,                   # 5자리 시군구코드
-            sido=search.get("siNm", ""),                 # 시도명
-            sigungu=search.get("sggNm", ""),             # 시군구명
-            bjdong=search.get("emdNm", ""),              # 읍면동명
-            bonbun=bonbun,                               # 지번 본번
-            bubun=bubun,                                 # 지번 부번
-            building_name=search.get("bdNm") or None,    # 건물명 (빈 문자열이면 None으로 처리)
-            dong=dong,                                   # 사용자 입력 '동'
-            ho=ho,                                       # 사용자 입력 '호'
+            road_address=search.get("roadAddr", ""),  # 전체 도로명주소
+            jibun_address=search.get("jibunAddr", ""),  # 전체 지번주소
+            pnu_code=pnu_code,  # 생성한 19자리 PNU 코드
+            bjdong_code=bjdong_code,  # 10자리 법정동코드
+            sigungu_code=sigungu_code,  # 5자리 시군구코드
+            sido=search.get("siNm", ""),  # 시도명
+            sigungu=search.get("sggNm", ""),  # 시군구명
+            bjdong=search.get("emdNm", ""),  # 읍면동명
+            bonbun=bonbun,  # 지번 본번
+            bubun=bubun,  # 지번 부번
+            building_name=search.get("bdNm")
+            or None,  # 건물명 (빈 문자열이면 None으로 처리)
+            dong=dong,  # 사용자 입력 '동'
+            ho=ho,  # 사용자 입력 '호'
         )
 
     async def health_check(self) -> bool:
