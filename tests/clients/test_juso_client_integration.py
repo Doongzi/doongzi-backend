@@ -99,7 +99,13 @@ def load_api_key() -> str:
 
     # 2. .env 파일 확인 (price 폴더)
     env_path = (
-        PROJECT_ROOT / "app" / "domains" / "checklist" / "utils" / "price" / ".env.local"
+        PROJECT_ROOT
+        / "app"
+        / "domains"
+        / "checklist"
+        / "utils"
+        / "price"
+        / ".env.local"
     )
     if env_path.exists():
         for line in env_path.read_text(encoding="utf-8").splitlines():
