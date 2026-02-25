@@ -99,7 +99,7 @@ def load_api_key() -> str:
 
     # 2. .env 파일 확인 (price 폴더)
     env_path = (
-        PROJECT_ROOT / "app" / "domains" / "checklist" / "utils" / "price" / ".env"
+        PROJECT_ROOT / "app" / "domains" / "checklist" / "utils" / "price" / ".env.local"
     )
     if env_path.exists():
         for line in env_path.read_text(encoding="utf-8").splitlines():
@@ -107,7 +107,7 @@ def load_api_key() -> str:
                 return line.split("=", 1)[1].strip()
 
     # 3. 루트 .env 파일 확인
-    root_env = PROJECT_ROOT / ".env"
+    root_env = PROJECT_ROOT / ".env.local"
     if root_env.exists():
         for line in root_env.read_text(encoding="utf-8").splitlines():
             if line.startswith("JUSO_API_KEY="):
