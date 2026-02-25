@@ -2,6 +2,7 @@
 
 실제 Juso API를 호출하여 클라이언트 동작을 검증한다.
 API 키가 필요하며, 네트워크 환경에서 실행해야 한다.
+.env 필요.
 
 실행 방법:
     pytest tests/clients/test_juso_client_integration.py -v -s
