@@ -1,8 +1,8 @@
 import os
 from functools import lru_cache
-from typing import Optional
+from typing import List, Optional, Union
 
-from pydantic import PostgresDsn, computed_field
+from pydantic import PostgresDsn, computed_field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # OS 환경변수에서 현재 운영 환경을 읽어와서 .env 파일 결정
@@ -31,6 +31,11 @@ class Settings(BaseSettings):
     # 애플리케이션 기본 정보
     APP_NAME: str = "Doongzi API"
     APP_VERSION: str = "1.0.0"
+
+    # JWT 설정
+    SECRET_KEY: str
+    ALGORITHM: str = "HS256"
+    ACCESS_TOKEN_EXPIRE_MINUTES: int = 60 * 24  # 24시간
 
     # [MODE] 운영 환경 구분 (local, dev, prod)
     ENV_MODE: str = current_env
@@ -68,6 +73,20 @@ class Settings(BaseSettings):
 
     # [건축물대장 발급 자동화]
     BUILDING_REGISTER_SERVICE_KEY: str
+
+    # [CORS]
+    ALL_CORS_ORIGINS: Union[str, List[str]] = []
+
+    @field_validator("ALL_CORS_ORIGINS", mode="before")
+    @classmethod
+    def assemble_cors_origins(cls, v: Union[str, List[str]]) -> List[str]:
+        """쉼표로 구분된 문자열 환경변수를 파이썬 리스트로 변환합니다."""
+        if isinstance(v, str) and not v.startswith("["):
+            # 쉼표로 쪼개고, 혹시 모를 띄어쓰기 여백(strip)을 제거하여 리스트로 만듭니다.
+            return [i.strip() for i in v.split(",") if i.strip()]
+
+        # 이미 리스트 형태거나 JSON 문자열이면 그대로 반환합니다.
+        return v
 
     @computed_field
     @property

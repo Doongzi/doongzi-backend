@@ -31,7 +31,9 @@ jobs:
         run: uv sync --frozen
 
       - name: Run tests
-        run: uv run pytest -v
+        env:
+          JUSO_API_KEY: ${{ secrets.JUSO_API_KEY }}
+        run: cp .env.example .env.local && uv run pytest -v
 
   docker-build-test:
     runs-on: ubuntu-22.04
