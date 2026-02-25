@@ -1,5 +1,8 @@
 import os
+from functools import lru_cache
 from typing import Optional
+
+from pydantic import PostgresDsn, computed_field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # OS 환경변수에서 현재 운영 환경을 읽어와서 .env 파일 결정
@@ -50,6 +53,8 @@ class Settings(BaseSettings):
     # [Redis]
     REDIS_HOST: str = "redis"
     REDIS_PORT: int = 6379
+    # ElastiCache(클라우드)는 TLS 필수 → rediss://, 로컬 컨테이너는 redis://
+    REDIS_TLS: bool = False
 
     # [도로명주소 API]
     JUSO_API_KEY: str
@@ -64,24 +69,81 @@ class Settings(BaseSettings):
     # [건축물대장 발급 자동화]
     BUILDING_REGISTER_SERVICE_KEY: str
 
+    @computed_field
     @property
-    def database_url(self) -> str:
+    def database_url(self) -> PostgresDsn:
         """
-        데이터베이스 연결을 위한 비동기(asyncpg) URL 문자열을 생성합니다.
+        데이터베이스 접속을 위한 비동기 URL 문자열을 안전하게 생성합니다.
 
         Input:
             없음
 
         Output:
-            str: SQLAlchemy 비동기 접속용 URL 반환
+            PostgresDsn: 안전하게 조립 및 검증된 PostgreSQL 접속 URL 객체
 
         Exception:
             없음
 
         Description:
-            - 환경변수로 주입받은 POSTGRES_* 접속 정보들을 조합하여 DSN을 반환합니다.
+            - 환경변수로 주입받은 데이터베이스 접속 정보들을 조합하여 연결 주소를 반환합니다.
+            - PostgresDsn.build를 활용하여 비밀번호 등에 포함된 특수문자를 자동으로 안전하게 인코딩합니다.
+            - 비동기 데이터베이스 드라이버인 asyncpg를 사용하도록 scheme이 고정되어 있습니다.
         """
-        return f"postgresql+asyncpg://{self.POSTGRES_USER}:{self.POSTGRES_PASSWORD}@{self.POSTGRES_HOST}:{self.POSTGRES_PORT}/{self.POSTGRES_DB}"
+        return PostgresDsn.build(
+            scheme="postgresql+asyncpg",
+            username=self.POSTGRES_USER,
+            password=self.POSTGRES_PASSWORD,
+            host=self.POSTGRES_HOST,
+            port=self.POSTGRES_PORT,
+            path=self.POSTGRES_DB,
+        )
+
+    @computed_field
+    @property
+    def redis_broker_url(self) -> str:
+        """
+        Celery 브로커용 Redis URL 문자열을 생성합니다.
+
+        Input:
+            없음
+
+        Output:
+            str: Celery 브로커 접속용 Redis URL (DB 0번 사용)
+
+        Exception:
+            없음
+
+        Description:
+            - FastAPI가 Celery 태스크를 밀어넣는 채널입니다.
+            - Redis DB 0번을 브로커 전용으로 사용합니다.
+            - REDIS_TLS=True이면 rediss://(TLS), False이면 redis:// 사용.
+        """
+        scheme = "rediss" if self.REDIS_TLS else "redis"
+        return f"{scheme}://{self.REDIS_HOST}:{self.REDIS_PORT}/0"
+
+    @computed_field
+    @property
+    def redis_backend_url(self) -> str:
+        """
+        Celery 결과 저장용 Redis URL 문자열을 생성합니다.
+
+        Input:
+            없음
+
+        Output:
+            str: Celery 결과 백엔드 접속용 Redis URL (DB 1번 사용)
+
+        Exception:
+            없음
+
+        Description:
+            - Celery Worker가 태스크 실행 결과를 저장하는 채널입니다.
+            - FastAPI가 task_id로 폴링하여 결과를 조회합니다.
+            - 브로커(DB 0)와 분리하여 관리합니다.
+            - REDIS_TLS=True이면 rediss://(TLS), False이면 redis:// 사용.
+        """
+        scheme = "rediss" if self.REDIS_TLS else "redis"
+        return f"{scheme}://{self.REDIS_HOST}:{self.REDIS_PORT}/1"
 
     # .env 파일에서 설정을 읽어올 수 있도록 Pydantic 설정
     model_config = SettingsConfigDict(
@@ -89,8 +151,30 @@ class Settings(BaseSettings):
         env_file_encoding="utf-8",
         case_sensitive=True,
         extra="ignore",
+        # cloud 환경에서 Docker secrets 파일을 읽는 경로
+        # 파일명이 필드명과 일치해야 함 (예: /run/secrets/POSTGRES_PASSWORD)
+        # 로컬에서는 해당 디렉토리가 없으면 무시됨
+        secrets_dir="/run/secrets",
     )
 
 
-# 전역에서 settings 객체를 import 해서 사용할 수 있도록 인스턴스 생성
-settings = Settings()
+@lru_cache()
+def get_settings() -> Settings:
+    """
+    애플리케이션 환경 설정 객체를 반환하는 캐싱 함수입니다.
+
+    Input:
+        없음
+
+    Output:
+        Settings: 애플리케이션 전역 환경 설정 인스턴스
+
+    Exception:
+        없음
+
+    Description:
+        - FastAPI의 Depends()를 통해 API 라우터나 서비스 로직에 환경 설정을 주입할 때 사용합니다.
+        - @lru_cache가 적용되어 앱 기동 후 최초 1회만 인스턴스를 생성하며, 이후 호출 시에는 디스크 I/O 없이 메모리에 캐싱된 객체를 즉시 반환하여 성능 저하를 방지합니다.
+        - 테스트 환경에서 app.dependency_overrides를 이용해 설정값을 쉽게 교체(Mocking)할 수 있는 구조를 제공합니다.
+    """
+    return Settings()
