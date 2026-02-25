@@ -75,7 +75,7 @@ class RtechClient(BaseClient):
 
     @property
     def is_crawling(self) -> bool:
-        # 실제로는 내부 API 사용하지만, 세션 기반이므로 크롤링이라고 하겠음. 
+        # 실제로는 내부 API 사용하지만, 세션 기반이므로 크롤링이라고 하겠음.
         return True
 
     def _extract_address_key(self, address: ResolvedAddress) -> dict:
