@@ -1,7 +1,10 @@
 from typing import Dict
+
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+
 from app.core.config import get_settings
+from app.api.v1.api_router import api_router
 
 # 서버 실행 시 환경 설정을 로드하여 전역 변수로 보관
 settings = get_settings()
@@ -45,3 +48,7 @@ async def health_check() -> Dict[str, str]:
         "status": "ok",
         "message": f"{settings.APP_NAME} server is running smoothly.",
     }
+
+
+# v1 API 라우터 등록
+app.include_router(api_router, prefix="/api/v1")
