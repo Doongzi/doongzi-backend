@@ -1,28 +1,19 @@
 """매매가격(시세) 및 깡통전세 위험도 ORM 모델."""
 
-from sqlalchemy import (
-    BigInteger,
-    Boolean,
-    Column,
-    Date,
-    Float,
-    ForeignKey,
-    Index,
-    Integer,
-    String,
-    Text,
-    UniqueConstraint,
-)
+from __future__ import annotations
 
-from sqlalchemy.dialects.postgresql import JSONB, UUID
+from datetime import date
+from typing import TYPE_CHECKING, Any
 import uuid
+
+from sqlalchemy import BigInteger, ForeignKey, Index, String, Text, UniqueConstraint, text
+from sqlalchemy.dialects.postgresql import JSONB, UUID
+from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from .base import Base, TimestampMixin
 
-
-# ────────────────────────────────────────────
-# 매매가격(시세) 통합 테이블
-# ────────────────────────────────────────────
+if TYPE_CHECKING:
+    from .nest import Nest
 
 
 class TradePrice(Base, TimestampMixin):
@@ -39,55 +30,70 @@ class TradePrice(Base, TimestampMixin):
 
     __tablename__ = "trade_price"
 
-    # PK
-    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    # PK — PostgreSQL UUID 타입 명시 (포터빌리티보다 PostgreSQL 최적화 우선)
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
+    )
 
     # 매물 연결 (선택적 — 시세 조회 시점에 NEST가 아직 없을 수 있음)
-    nest_id = Column(
-        UUID(as_uuid=True),
-        ForeignKey("nest.id", ondelete="SET NULL"),
-        nullable=True,
+    nest_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("nest.id", ondelete="SET NULL")
     )
 
     # 주택 분류 — HousingType enum값 (apartment, officetel, rowhouse, ...)
-    housing_type = Column(String(20), nullable=False)
+    housing_type: Mapped[str] = mapped_column(String(20))
 
     # ── 주소 정보 (정규화) ──
-    sido = Column(String(20), nullable=False, comment="시도")
-    sigungu = Column(String(20), nullable=False, comment="시군구")
-    bjdong = Column(String(30), nullable=False, comment="법정동")
-    bonbun = Column(String(10), nullable=False, comment="본번")
-    bubun = Column(String(10), nullable=False, server_default="0", comment="부번")
-    road_address = Column(String(255), nullable=True, comment="도로명 주소 전체")
-    jibun_address = Column(String(255), nullable=True, comment="지번 주소 전체")
-    pnu_code = Column(String(19), nullable=True, comment="PNU 코드 (19자리)")
-    building_name = Column(String(100), nullable=True, comment="건물명")
+    sido: Mapped[str] = mapped_column(String(20), comment="시도")
+    sigungu: Mapped[str] = mapped_column(String(20), comment="시군구")
+    bjdong: Mapped[str] = mapped_column(String(30), comment="법정동")
+    bonbun: Mapped[str] = mapped_column(String(10), comment="본번")
+    bubun: Mapped[str] = mapped_column(
+        String(10), default="0", server_default="0", comment="부번"
+    )
+    road_address: Mapped[str | None] = mapped_column(
+        String(255), comment="도로명 주소 전체"
+    )
+    jibun_address: Mapped[str | None] = mapped_column(
+        String(255), comment="지번 주소 전체"
+    )
+    pnu_code: Mapped[str | None] = mapped_column(
+        String(19), comment="PNU 코드 (19자리)"
+    )
+    building_name: Mapped[str | None] = mapped_column(String(100), comment="건물명")
 
     # ── 물건 상세 ──
-    exclusive_area = Column(Float, nullable=True, comment="전용면적 (㎡)")
-    land_share = Column(Float, nullable=True, comment="대지지분 (㎡) — 연립다세대용")
-    total_floor_area = Column(
-        Float, nullable=True, comment="건물 전체 연면적 (㎡) — 단독다가구용"
+    exclusive_area: Mapped[float | None] = mapped_column(comment="전용면적 (㎡)")
+    land_share: Mapped[float | None] = mapped_column(
+        comment="대지지분 (㎡) — 연립다세대용"
     )
-    land_area = Column(Float, nullable=True, comment="대지면적 (㎡) — 단독다가구용")
-    floor = Column(Integer, nullable=True, comment="층 — 아파트, 오피스텔")
-    dong = Column(String(20), nullable=True, comment="동 — 아파트")
-    ho = Column(String(20), nullable=True, comment="호")
+    total_floor_area: Mapped[float | None] = mapped_column(
+        comment="건물 전체 연면적 (㎡) — 단독다가구용"
+    )
+    land_area: Mapped[float | None] = mapped_column(
+        comment="대지면적 (㎡) — 단독다가구용"
+    )
+    floor: Mapped[int | None] = mapped_column(comment="층 — 아파트, 오피스텔")
+    dong: Mapped[str | None] = mapped_column(String(20), comment="동 — 아파트")
+    ho: Mapped[str | None] = mapped_column(String(20), comment="호")
 
     # ── 거래 정보 ──
-    trade_price = Column(BigInteger, nullable=False, comment="매매가 (원 단위)")
-    trade_date = Column(Date, nullable=False, comment="매매일")
-    trade_year = Column(Integer, nullable=False, comment="매매년도 (필터 편의)")
-    trade_month = Column(Integer, nullable=False, comment="매매월")
+    trade_price: Mapped[int] = mapped_column(BigInteger, comment="매매가 (원 단위)")
+    trade_date: Mapped[date] = mapped_column(comment="매매일")
+    trade_year: Mapped[int] = mapped_column(comment="매매년도 (필터 편의)")
+    trade_month: Mapped[int] = mapped_column(comment="매매월")
 
     # ── 부가 정보 ──
-    building_age = Column(Integer, nullable=True, comment="노후도 (연)")
-    data_source = Column(
+    building_age: Mapped[int | None] = mapped_column(comment="노후도 (연)")
+    data_source: Mapped[str] = mapped_column(
         String(20),
-        nullable=False,
+        default="api",
         server_default="api",
         comment="데이터 출처: api, manual, migration",
     )
+
+    # ── Relationship (단방향) ──
+    nest: Mapped["Nest | None"] = relationship()
 
     __table_args__ = (
         # 동일 물건 동일 날짜 중복 삽입 방지
@@ -106,9 +112,13 @@ class TradePrice(Base, TimestampMixin):
         Index(
             "idx_trade_price_address", "sido", "sigungu", "bjdong", "bonbun", "bubun"
         ),
-        Index("idx_trade_price_date", trade_date.desc()),
-        Index("idx_trade_price_nest", "nest_id", postgresql_where=nest_id.isnot(None)),
-        Index("idx_trade_price_type_date", "housing_type", trade_date.desc()),
+        Index("idx_trade_price_date", "trade_date"),
+        Index(
+            "idx_trade_price_nest",
+            "nest_id",
+            postgresql_where=text("nest_id IS NOT NULL"),
+        ),
+        Index("idx_trade_price_type_date", "housing_type", "trade_date"),
     )
 
     def __repr__(self) -> str:
@@ -133,59 +143,65 @@ class UnderwaterRiskReport(Base, TimestampMixin):
     gap_ratio = (estimated_price - deposit) / estimated_price × 100
 
     risk_level 판정 기준:
-    - SAFE:     gap_ratio ≥ 30%  (시세의 70% 이하 보증금)
-    - CAUTION:  20% ≤ gap_ratio < 30%
+    - SAFE:     gap_ratio >= 30%  (시세의 70% 이하 보증금)
+    - CAUTION:  20% <= gap_ratio < 30%
     - DANGER:   0% < gap_ratio < 20%
-    - CRITICAL: gap_ratio ≤ 0%  (보증금 ≥ 시세, 깡통전세)
+    - CRITICAL: gap_ratio <= 0%  (보증금 >= 시세, 깡통전세)
     """
 
     __tablename__ = "underwater_risk_report"
 
     # PK
-    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
+    )
 
     # 매물 연결 (필수 — 리포트는 반드시 매물에 귀속)
-    nest_id = Column(
-        UUID(as_uuid=True),
-        ForeignKey("nest.id", ondelete="CASCADE"),
-        nullable=False,
+    nest_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("nest.id", ondelete="CASCADE")
     )
 
     # ── 입력 스냅샷 ──
-    housing_type = Column(String(20), nullable=False)
-    address_road = Column(String(255), nullable=False)
-    deposit = Column(BigInteger, nullable=False, comment="보증금 (원)")
-    rent = Column(BigInteger, nullable=True, server_default="0", comment="월세 (원)")
+    housing_type: Mapped[str] = mapped_column(String(20))
+    address_road: Mapped[str] = mapped_column(String(255))
+    deposit: Mapped[int] = mapped_column(BigInteger, comment="보증금 (원)")
+    rent: Mapped[int] = mapped_column(
+        BigInteger, default=0, server_default="0", comment="월세 (원)"
+    )
 
     # ── 시세 산출 결과 참조 ──
-    estimated_price = Column(BigInteger, nullable=False, comment="산출 시세 (원)")
-    price_source = Column(
-        String(20), nullable=False, comment="시세 소스 (kb, rtech, ...)"
+    estimated_price: Mapped[int] = mapped_column(BigInteger, comment="산출 시세 (원)")
+    price_source: Mapped[str] = mapped_column(
+        String(20), comment="시세 소스 (kb, rtech, ...)"
     )
-    price_rank_used = Column(Integer, nullable=False, comment="사용된 Rank (1~6)")
+    price_rank_used: Mapped[int] = mapped_column(comment="사용된 Rank (1~6)")
 
     # ── 깡통전세 판정 ──
-    gap_amount = Column(BigInteger, nullable=False, comment="시세 - 보증금 (원)")
-    gap_ratio = Column(Float, nullable=False, comment="(시세 - 보증금) / 시세 × 100")
-    risk_level = Column(
-        String(10),
-        nullable=False,
-        comment="SAFE, CAUTION, DANGER, CRITICAL",
+    gap_amount: Mapped[int] = mapped_column(
+        BigInteger, comment="시세 - 보증금 (원)"
     )
-    risk_description = Column(Text, nullable=True, comment="판정 근거 설명")
+    gap_ratio: Mapped[float] = mapped_column(
+        comment="(시세 - 보증금) / 시세 × 100"
+    )
+    risk_level: Mapped[str] = mapped_column(
+        String(10), comment="SAFE, CAUTION, DANGER, CRITICAL"
+    )
+    risk_description: Mapped[str | None] = mapped_column(
+        Text, comment="판정 근거 설명"
+    )
 
     # ── 보증보험 가입 요건 판정 ──
-    insurance_eligible = Column(
-        Boolean,
-        nullable=False,
+    insurance_eligible: Mapped[bool] = mapped_column(
+        default=False,
         server_default="false",
         comment="보증보험 가입 요건 충족 여부",
     )
-    insurance_ineligible_reasons = Column(
-        JSONB,
-        nullable=True,
-        comment='미충족 사유: [{"code": "...", "message": "..."}]',
+    insurance_ineligible_reasons: Mapped[list[dict[str, Any]] | None] = mapped_column(
+        JSONB, comment='미충족 사유: [{"code": "...", "message": "..."}]'
     )
+
+    # ── Relationship (단방향) ──
+    nest: Mapped["Nest"] = relationship()
 
     __table_args__ = (
         Index("idx_urr_nest", "nest_id"),
