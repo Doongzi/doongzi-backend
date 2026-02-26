@@ -6,7 +6,15 @@ from datetime import date
 from typing import TYPE_CHECKING, Any
 import uuid
 
-from sqlalchemy import BigInteger, ForeignKey, Index, String, Text, UniqueConstraint, text
+from sqlalchemy import (
+    BigInteger,
+    ForeignKey,
+    Index,
+    String,
+    Text,
+    UniqueConstraint,
+    text,
+)
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -177,18 +185,12 @@ class UnderwaterRiskReport(Base, TimestampMixin):
     price_rank_used: Mapped[int] = mapped_column(comment="사용된 Rank (1~6)")
 
     # ── 깡통전세 판정 ──
-    gap_amount: Mapped[int] = mapped_column(
-        BigInteger, comment="시세 - 보증금 (원)"
-    )
-    gap_ratio: Mapped[float] = mapped_column(
-        comment="(시세 - 보증금) / 시세 × 100"
-    )
+    gap_amount: Mapped[int] = mapped_column(BigInteger, comment="시세 - 보증금 (원)")
+    gap_ratio: Mapped[float] = mapped_column(comment="(시세 - 보증금) / 시세 × 100")
     risk_level: Mapped[str] = mapped_column(
         String(10), comment="SAFE, CAUTION, DANGER, CRITICAL"
     )
-    risk_description: Mapped[str | None] = mapped_column(
-        Text, comment="판정 근거 설명"
-    )
+    risk_description: Mapped[str | None] = mapped_column(Text, comment="판정 근거 설명")
 
     # ── 보증보험 가입 요건 판정 ──
     insurance_eligible: Mapped[bool] = mapped_column(
