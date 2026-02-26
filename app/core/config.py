@@ -75,17 +75,30 @@ class Settings(BaseSettings):
     BUILDING_REGISTER_SERVICE_KEY: str
 
     # [CORS]
-    ALL_CORS_ORIGINS: Union[str, List[str]] = []
+    ALL_CORS_ORIGINS: str | list[str] = []
 
     @field_validator("ALL_CORS_ORIGINS", mode="before")
     @classmethod
-    def assemble_cors_origins(cls, v: Union[str, List[str]]) -> List[str]:
-        """쉼표로 구분된 문자열 환경변수를 파이썬 리스트로 변환합니다."""
+    def assemble_cors_origins(cls, v: str | list[str]) -> list[str]:
+        """
+        문자열 형태의 CORS 환경변수를 파이썬 리스트로 정규화합니다.
+
+        Input:
+            v (str | list[str]): 환경변수에서 읽어온 CORS 허용 도메인 값
+
+        Output:
+            list[str]: 공백이 제거된 도메인 문자열 리스트
+
+        Exception:
+            ValueError: 유효하지 않은 형식의 데이터가 들어올 경우 발생 (Pydantic 내부 처리)
+
+        Description:
+            - 쉼표로 구분된 문자열이 들어오면 쉼표 기준으로 분리하고 양옆 공백을 제거하여 리스트로 반환합니다.
+            - 이미 리스트 형태이거나 JSON 배열 형태의 문자열이라면 별도 처리 없이 그대로 반환합니다.
+        """
         if isinstance(v, str) and not v.startswith("["):
-            # 쉼표로 쪼개고, 혹시 모를 띄어쓰기 여백(strip)을 제거하여 리스트로 만듭니다.
             return [i.strip() for i in v.split(",") if i.strip()]
 
-        # 이미 리스트 형태거나 JSON 문자열이면 그대로 반환합니다.
         return v
 
     @computed_field
