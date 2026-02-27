@@ -1,7 +1,7 @@
 from __future__ import annotations
 from typing import TYPE_CHECKING, Any
 import uuid
-from sqlalchemy import String, ForeignKey, Enum
+from sqlalchemy import String, ForeignKey, Enum, text
 from sqlalchemy.dialects.postgresql import UUID, JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -21,7 +21,9 @@ class ChecklistItem(Base, TimestampMixin):
     title: Mapped[str] = mapped_column(String(100))
     content: Mapped[dict[str, Any]] = mapped_column(JSONB)
     priority: Mapped[PriorityEnum] = mapped_column(
-        Enum(PriorityEnum), default=PriorityEnum.REQUIRED
+        Enum(PriorityEnum, native_enum=False),
+        default=PriorityEnum.REQUIRED,
+        server_default="REQUIRED",
     )
 
 
@@ -29,18 +31,21 @@ class ChecklistStatus(Base, TimestampMixin):
     __tablename__ = "checklist_status"
 
     id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
+        UUID(as_uuid=True),
+        primary_key=True,
+        default=uuid.uuid4,
+        server_default=text("gen_random_uuid()"),
     )
     # 매물 삭제 시 해당 매물의 진행 상황 데이터도 함께 삭제하도록 CASCADE로 설정
     nest_id: Mapped[uuid.UUID] = mapped_column(
-        ForeignKey("nest.id", on_delete="CASCADE")
+        ForeignKey("nest.id", ondelete="CASCADE")
     )
     # 마스터 체크리스트 항목 삭제 시 연관된 진행 상황 데이터도 함께 삭제하도록 CASCADE로 설정
     item_id: Mapped[int] = mapped_column(
-        ForeignKey("checklist_item.id", on_delete="CASCADE")
+        ForeignKey("checklist_item.id", ondelete="CASCADE")
     )
 
-    is_checked: Mapped[bool] = mapped_column(default=False)
+    is_checked: Mapped[bool] = mapped_column(default=False, server_default="false")
 
     # 특정 체크리스트 상태에 속한 둥지 정보 (양방향)
     nest: Mapped["Nest"] = relationship(back_populates="statuses")

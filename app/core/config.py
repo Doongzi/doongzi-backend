@@ -1,7 +1,8 @@
 import os
+from functools import lru_cache
 from typing import Optional
 
-from pydantic import PostgresDsn, computed_field
+from pydantic import PostgresDsn, computed_field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # OS 환경변수에서 현재 운영 환경을 읽어와서 .env 파일 결정
@@ -30,6 +31,11 @@ class Settings(BaseSettings):
     # 애플리케이션 기본 정보
     APP_NAME: str = "Doongzi API"
     APP_VERSION: str = "1.0.0"
+
+    # JWT 설정
+    JWT_SECRET_KEY: str
+    ALGORITHM: str = "HS256"
+    ACCESS_TOKEN_EXPIRE_MINUTES: int = 60 * 24  # 24시간
 
     # [MODE] 운영 환경 구분 (local, dev, prod)
     ENV_MODE: str = current_env
@@ -67,6 +73,33 @@ class Settings(BaseSettings):
 
     # [건축물대장 발급 자동화]
     BUILDING_REGISTER_SERVICE_KEY: str
+
+    # [CORS]
+    ALL_CORS_ORIGINS: str | list[str] = []
+
+    @field_validator("ALL_CORS_ORIGINS", mode="before")
+    @classmethod
+    def assemble_cors_origins(cls, v: str | list[str]) -> list[str]:
+        """
+        문자열 형태의 CORS 환경변수를 파이썬 리스트로 정규화합니다.
+
+        Input:
+            v (str | list[str]): 환경변수에서 읽어온 CORS 허용 도메인 값
+
+        Output:
+            list[str]: 공백이 제거된 도메인 문자열 리스트
+
+        Exception:
+            ValueError: 유효하지 않은 형식의 데이터가 들어올 경우 발생 (Pydantic 내부 처리)
+
+        Description:
+            - 쉼표로 구분된 문자열이 들어오면 쉼표 기준으로 분리하고 양옆 공백을 제거하여 리스트로 반환합니다.
+            - 이미 리스트 형태이거나 JSON 배열 형태의 문자열이라면 별도 처리 없이 그대로 반환합니다.
+        """
+        if isinstance(v, str) and not v.startswith("["):
+            return [i.strip() for i in v.split(",") if i.strip()]
+
+        return v
 
     @computed_field
     @property
@@ -157,5 +190,23 @@ class Settings(BaseSettings):
     )
 
 
-# 전역에서 settings 객체를 import 해서 사용할 수 있도록 인스턴스 생성
-settings = Settings()
+@lru_cache()
+def get_settings() -> Settings:
+    """
+    애플리케이션 환경 설정 객체를 반환하는 캐싱 함수입니다.
+
+    Input:
+        없음
+
+    Output:
+        Settings: 애플리케이션 전역 환경 설정 인스턴스
+
+    Exception:
+        없음
+
+    Description:
+        - FastAPI의 Depends()를 통해 API 라우터나 서비스 로직에 환경 설정을 주입할 때 사용합니다.
+        - @lru_cache가 적용되어 앱 기동 후 최초 1회만 인스턴스를 생성하며, 이후 호출 시에는 디스크 I/O 없이 메모리에 캐싱된 객체를 즉시 반환하여 성능 저하를 방지합니다.
+        - 테스트 환경에서 app.dependency_overrides를 이용해 설정값을 쉽게 교체(Mocking)할 수 있는 구조를 제공합니다.
+    """
+    return Settings()
