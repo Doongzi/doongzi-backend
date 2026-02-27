@@ -1,8 +1,8 @@
 from __future__ import annotations
 from typing import TYPE_CHECKING
 import uuid
-from datetime import datetime
-from sqlalchemy import String, Text, ForeignKey, Enum, DateTime
+from datetime import datetime, timezone
+from sqlalchemy import String, Text, ForeignKey, Enum, DateTime, func, text
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -18,7 +18,10 @@ class User(Base, TimestampMixin):
     __tablename__ = "user"
 
     id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
+        UUID(as_uuid=True),
+        primary_key=True,
+        default=uuid.uuid4,
+        server_default=text("gen_random_uuid()"),
     )
     email: Mapped[str | None] = mapped_column(String(100), unique=True)
     password: Mapped[str | None] = mapped_column(String(255))
@@ -42,7 +45,10 @@ class Issue(Base):
     __tablename__ = "issue"
 
     id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
+        UUID(as_uuid=True),
+        primary_key=True,
+        default=uuid.uuid4,
+        server_default=text("gen_random_uuid()"),
     )
     # 회원 탈퇴 시 이슈는 삭제하지 않고 user_id만 NULL로 변경하도록 SET NULL로 설정
     user_id: Mapped[uuid.UUID | None] = mapped_column(
@@ -52,7 +58,11 @@ class Issue(Base):
     type: Mapped[IssueTypeEnum] = mapped_column(Enum(IssueTypeEnum, native_enum=False))
     title: Mapped[str] = mapped_column(String(255))
     content: Mapped[str] = mapped_column(Text)
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(timezone.utc),
+        server_default=func.now(),
+    )
 
     # 특정 이슈에 속한 사용자 정보 (양방향)
     user: Mapped["User | None"] = relationship(back_populates="issues")
