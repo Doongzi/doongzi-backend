@@ -5,6 +5,7 @@ from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.core.config import get_settings
+from app.api.v1.api_router import api_router
 from app.core.exceptions import AppBaseException
 
 # 서버 실행 시 환경 설정을 로드하여 전역 변수로 보관
@@ -25,6 +26,9 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+# v1 API 라우터 등록
+app.include_router(api_router, prefix="/api/v1")
 
 
 # Health Check API (서버 및 로드밸런서 상태 확인용)
@@ -77,7 +81,6 @@ def setup_exception_handler(app_instance: FastAPI) -> None:
                 "message": exc.detail,
             },
         )
-
 
 # 핸들러 실행
 setup_exception_handler(app)
