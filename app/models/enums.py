@@ -47,3 +47,10 @@ class DocumentTypeEnum(KoreanEnum):
     REGISTRY = ("REGISTRY", "등기부등본")
     LEDGER = ("LEDGER", "건축물대장")
     CONTRACT = ("CONTRACT", "임대차계약서")
+
+
+class RiskLevelEnum(KoreanEnum):
+    SAFE = ("SAFE", "안전")
+    CAUTION = ("CAUTION", "주의")
+    DANGER = ("DANGER", "위험")
+    CRITICAL = ("CRITICAL", "심각")

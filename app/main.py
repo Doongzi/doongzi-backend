@@ -1,7 +1,12 @@
 from typing import Dict
-from fastapi import FastAPI
+
+from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
+
 from app.core.config import get_settings
+from app.api.v1.api_router import api_router
+from app.core.exceptions import AppBaseException
 
 # 서버 실행 시 환경 설정을 로드하여 전역 변수로 보관
 settings = get_settings()
@@ -16,11 +21,14 @@ app = FastAPI(
 # CORS 미들웨어 설정
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],  # TODO: 운영 환경에서는 실제 도메인으로 제한해야 함
+    allow_origins=settings.ALL_CORS_ORIGINS,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+# v1 API 라우터 등록
+app.include_router(api_router, prefix="/api/v1")
 
 
 # Health Check API (서버 및 로드밸런서 상태 확인용)
@@ -45,3 +53,35 @@ async def health_check() -> Dict[str, str]:
         "status": "ok",
         "message": f"{settings.APP_NAME} server is running smoothly.",
     }
+
+
+def setup_exception_handler(app_instance: FastAPI) -> None:
+    """
+    애플리케이션의 전역 예외 핸들러를 설정합니다.
+
+    Input:
+        app_instance (FastAPI): 핸들러를 등록할 FastAPI 객체
+
+    Output:
+        None: 결과값 없음
+
+    Exception:
+        None: 발생 가능한 예외 상황 없음
+
+    Description:
+        - AppBaseException을 상속받은 모든 예외를 잡아 공통 JSON 포맷으로 반환합니다.
+    """
+
+    @app_instance.exception_handler(AppBaseException)
+    async def app_base_exception_handler(request: Request, exc: AppBaseException):
+        return JSONResponse(
+            status_code=exc.status_code,
+            content={
+                "status": exc.status_code,
+                "message": exc.detail,
+            },
+        )
+
+
+# 핸들러 실행
+setup_exception_handler(app)
