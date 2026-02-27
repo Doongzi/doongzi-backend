@@ -82,5 +82,6 @@ def setup_exception_handler(app_instance: FastAPI) -> None:
             },
         )
 
+
 # 핸들러 실행
 setup_exception_handler(app)
