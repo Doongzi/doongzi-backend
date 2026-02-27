@@ -76,7 +76,9 @@ class JusoClient:
             )
             resp.raise_for_status()
         except httpx.HTTPError as e:
-            raise AddressResolutionError(keyword, f"Juso 검색 API 호출 실패: {e}") from e
+            raise AddressResolutionError(
+                keyword, f"Juso 검색 API 호출 실패: {e}"
+            ) from e
 
         data = resp.json()
         results = data.get("results", {})
@@ -86,7 +88,9 @@ class JusoClient:
         error_code = common.get("errorCode", "0")
         if error_code != "0":
             error_msg = common.get("errorMessage", "알 수 없는 오류")
-            raise AddressResolutionError(keyword, f"Juso API 에러: [{error_code}] {error_msg}")
+            raise AddressResolutionError(
+                keyword, f"Juso API 에러: [{error_code}] {error_msg}"
+            )
 
         juso_list = results.get("juso", [])
         if not juso_list:

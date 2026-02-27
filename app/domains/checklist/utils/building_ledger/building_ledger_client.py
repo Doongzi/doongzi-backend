@@ -172,19 +172,21 @@ class BuildingLedgerClient:
 
         result = []
         for item in items:
-            result.append({
-                "도로명주소": _clean(item.get("newPlatPlc")),
-                "건물명": _clean(item.get("bldNm")),
-                "동명": _clean(item.get("dongNm")),
-                "건물종류": _clean(item.get("regstrKindCdNm")),
-                "주용도": _clean(item.get("mainPurpsCdNm")),
-                "기타용도": _clean(item.get("etcPurps")),
-                "사용승인일": _format_date(item.get("useAprDay")),
-                "지상층수": item.get("grndFlrCnt"),
-                "지하층수": item.get("ugrndFlrCnt"),
-                "세대수": item.get("hhldCnt"),
-                "연면적(㎡)": item.get("totArea"),
-            })
+            result.append(
+                {
+                    "도로명주소": _clean(item.get("newPlatPlc")),
+                    "건물명": _clean(item.get("bldNm")),
+                    "동명": _clean(item.get("dongNm")),
+                    "건물종류": _clean(item.get("regstrKindCdNm")),
+                    "주용도": _clean(item.get("mainPurpsCdNm")),
+                    "기타용도": _clean(item.get("etcPurps")),
+                    "사용승인일": _format_date(item.get("useAprDay")),
+                    "지상층수": item.get("grndFlrCnt"),
+                    "지하층수": item.get("ugrndFlrCnt"),
+                    "세대수": item.get("hhldCnt"),
+                    "연면적(㎡)": item.get("totArea"),
+                }
+            )
 
         return result
 
@@ -214,7 +216,11 @@ class BuildingLedgerClient:
 
         logger.info(
             "파라미터 변환: sigunguCd=%s bjdongCd=%s platGbCd=%s bun=%s ji=%s",
-            sigungu_cd, bjdong_cd, plat_gb_cd, bun, ji,
+            sigungu_cd,
+            bjdong_cd,
+            plat_gb_cd,
+            bun,
+            ji,
         )
 
         return {

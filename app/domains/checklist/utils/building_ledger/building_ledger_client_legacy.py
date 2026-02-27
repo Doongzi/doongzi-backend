@@ -98,7 +98,9 @@ class BuildingLedgerClient:
             data = resp.json()
         except Exception as e:
             # 인증 오류 등 XML로 내려오는 경우 대비
-            raise BuildingLedgerError(address, f"응답 파싱 실패 (XML?): {resp.text[:200]}") from e
+            raise BuildingLedgerError(
+                address, f"응답 파싱 실패 (XML?): {resp.text[:200]}"
+            ) from e
 
         logger.info("건축물대장 조회 성공: %s", address)
         return data
@@ -136,7 +138,9 @@ class BuildingLedgerClient:
         error_code = common.get("errorCode", "0")
         if error_code != "0":
             error_msg = common.get("errorMessage", "알 수 없는 오류")
-            raise BuildingLedgerError(address, f"Juso API 에러: [{error_code}] {error_msg}")
+            raise BuildingLedgerError(
+                address, f"Juso API 에러: [{error_code}] {error_msg}"
+            )
 
         juso_list = data.get("results", {}).get("juso", [])
         if not juso_list:
@@ -173,7 +177,11 @@ class BuildingLedgerClient:
 
         logger.info(
             "파라미터 변환: sigunguCd=%s bjdongCd=%s platGbCd=%s bun=%s ji=%s",
-            sigungu_cd, bjdong_cd, plat_gb_cd, bun, ji,
+            sigungu_cd,
+            bjdong_cd,
+            plat_gb_cd,
+            bun,
+            ji,
         )
 
         return {
