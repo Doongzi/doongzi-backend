@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+import uuid
 from datetime import date
 from typing import TYPE_CHECKING, Any
-import uuid
 
 from sqlalchemy import (
     BigInteger,
+    Enum,
     ForeignKey,
     Index,
     String,
@@ -18,7 +19,8 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
-from .base import Base, TimestampMixin
+from .base import TimestampMixin, Base
+from .enums import PropertyTypeEnum, RiskLevelEnum
 
 if TYPE_CHECKING:
     from .nest import Nest
@@ -40,7 +42,10 @@ class TradePrice(Base, TimestampMixin):
 
     # PK — PostgreSQL UUID 타입 명시 (포터빌리티보다 PostgreSQL 최적화 우선)
     id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
+        UUID(as_uuid=True),
+        primary_key=True,
+        default=uuid.uuid4,
+        server_default=text("gen_random_uuid()"),
     )
 
     # 매물 연결 (선택적 — 시세 조회 시점에 NEST가 아직 없을 수 있음)
@@ -48,8 +53,10 @@ class TradePrice(Base, TimestampMixin):
         ForeignKey("nest.id", ondelete="SET NULL")
     )
 
-    # 주택 분류 — HousingType enum값 (apartment, officetel, rowhouse, ...)
-    housing_type: Mapped[str] = mapped_column(String(20))
+    # 주택 분류 — PropertyTypeEnum 값으로 구분
+    housing_type: Mapped[PropertyTypeEnum] = mapped_column(
+        Enum(PropertyTypeEnum, native_enum=False)
+    )
 
     # ── 주소 정보 (정규화) ──
     sido: Mapped[str] = mapped_column(String(20), comment="시도")
@@ -161,7 +168,10 @@ class UnderwaterRiskReport(Base, TimestampMixin):
 
     # PK
     id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
+        UUID(as_uuid=True),
+        primary_key=True,
+        default=uuid.uuid4,
+        server_default=text("gen_random_uuid()"),
     )
 
     # 매물 연결 (필수 — 리포트는 반드시 매물에 귀속)
@@ -170,7 +180,9 @@ class UnderwaterRiskReport(Base, TimestampMixin):
     )
 
     # ── 입력 스냅샷 ──
-    housing_type: Mapped[str] = mapped_column(String(20))
+    housing_type: Mapped[PropertyTypeEnum] = mapped_column(
+        Enum(PropertyTypeEnum, native_enum=False)
+    )
     address_road: Mapped[str] = mapped_column(String(255))
     deposit: Mapped[int] = mapped_column(BigInteger, comment="보증금 (원)")
     rent: Mapped[int] = mapped_column(
@@ -187,8 +199,9 @@ class UnderwaterRiskReport(Base, TimestampMixin):
     # ── 깡통전세 판정 ──
     gap_amount: Mapped[int] = mapped_column(BigInteger, comment="시세 - 보증금 (원)")
     gap_ratio: Mapped[float] = mapped_column(comment="(시세 - 보증금) / 시세 × 100")
-    risk_level: Mapped[str] = mapped_column(
-        String(10), comment="SAFE, CAUTION, DANGER, CRITICAL"
+    risk_level: Mapped[RiskLevelEnum] = mapped_column(
+        Enum(RiskLevelEnum, native_enum=False),
+        comment="SAFE, CAUTION, DANGER, CRITICAL",
     )
     risk_description: Mapped[str | None] = mapped_column(Text, comment="판정 근거 설명")
 
@@ -198,7 +211,7 @@ class UnderwaterRiskReport(Base, TimestampMixin):
         server_default="false",
         comment="보증보험 가입 요건 충족 여부",
     )
-    insurance_ineligible_reasons: Mapped[list[dict[str, Any]] | None] = mapped_column(
+    insurance_ineligible_reasons: Mapped[dict[str, Any] | None] = mapped_column(
         JSONB, comment='미충족 사유: [{"code": "...", "message": "..."}]'
     )
 
