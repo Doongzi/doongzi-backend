@@ -211,6 +211,7 @@ class UnderwaterRiskReport(Base, TimestampMixin):
         server_default="false",
         comment="보증보험 가입 요건 충족 여부",
     )
+
     insurance_ineligible_reasons: Mapped[dict[str, Any] | None] = mapped_column(
         JSONB, comment='미충족 사유: {"reasons": [{"code": "...", "message": "..."}]}'
     )
