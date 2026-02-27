@@ -1,19 +1,35 @@
 """세움터(eais.go.kr) 건축물대장 자동 발급 봇.
 
 세움터 사이트에서 주소를 입력하여 건축물대장 PDF를 자동으로 발급한다.
-registry_issuance.py(IROS 등기부등본 발급)와 동일한 패턴으로 구현한다.
+
+환경변수:
+    EAIS_ID: 세움터 로그인 아이디
+    EAIS_PASSWORD: 세움터 로그인 비밀번호
+
+실행 흐름 (11단계):
+    1. 세움터 메인 접속
+    2. 인증 페이지 직접 이동 (Nuxt SPA 우회)
+    3. 정부 SSO '로그인 하기' 클릭
+    4. '아이디 로그인' 선택
+    5. ID/PW 입력 및 로그인 (Vue.js v-model 반응성 트리거)
+    6. 건축물대장 발급 페이지 직접 이동
+    7. 도로명주소 팝업 열기 → 주소 검색
+    8. 주소 선택 버튼 클릭
+    9. 건축물대장 종류 탭 선택 → ag-grid 체크박스 → 담기
+    10. 발급 신청 → 확인 → 신청내역 페이지 이동
+    11. 신청내역에서 '발급' 링크 클릭 → CDP printToPDF로 PDF 저장
 """
 
+import base64
 import logging
 import os
+import re
 import shutil
 import time
 from collections.abc import Callable
 
 from dotenv import find_dotenv, load_dotenv
 from selenium import webdriver
-
-load_dotenv(find_dotenv(".env.local"))
 from selenium.common.exceptions import TimeoutException
 from selenium.webdriver.chrome.options import Options
 from selenium.webdriver.chrome.service import Service
@@ -24,23 +40,29 @@ from selenium.webdriver.support import expected_conditions as EC
 from selenium.webdriver.support.ui import WebDriverWait
 from webdriver_manager.chrome import ChromeDriverManager
 
-EAIS_URL = "https://www.eais.go.kr/"
-
-# Sleep 시간 상수 (초)
-SLEEP_INPUT = 0.3
-SLEEP_CLICK = 1
-SLEEP_PAGE_LOAD = 3
-SLEEP_PAGE_TRANSITION = 4
+load_dotenv(find_dotenv(".env.local"))
 
 
 class BuildingLedgerBot:
     """세움터 건축물대장 자동 발급 봇."""
 
-    def __init__(self, headless: bool = False) -> None:
+    # URL 상수
+    EAIS_URL = "https://www.eais.go.kr/"
+    AUTH_URL = "https://www.eais.go.kr/moct/bci/aza01/BCIAZA01F02?returnUrl=%2Fbci%2FBCIAAA02L01"
+    LEDGER_URL = "https://www.eais.go.kr/moct/bci/aaa02/BCIAAA02L01"
+
+    # Sleep 시간 상수 (초)
+    SLEEP_INPUT = 0.3  # 입력 필드 조작 후 대기
+    SLEEP_CLICK = 1  # 클릭 후 대기
+    SLEEP_PAGE_LOAD = 3  # 페이지 초기 로딩 대기
+    SLEEP_PAGE_TRANSITION = 4  # 페이지 전환 후 대기
+
+    def __init__(self, headless: bool = False, pdf_dir: str | None = None) -> None:
         """봇을 초기화한다.
 
         Input:
             headless (bool): 브라우저 헤드리스 모드 여부 (기본값: False, 개발 중 화면 확인용)
+            pdf_dir (str | None): PDF 저장 디렉토리 (기본값: None → ~/Downloads)
 
         Output:
             None
@@ -53,10 +75,16 @@ class BuildingLedgerBot:
             - ChromeDriver를 자동 설치하고 브라우저를 실행한다.
             - 현재 코드 스냅샷을 세션 디렉토리에 복사한다.
         """
+        self.pdf_path: str | None = None
+        self.pdf_dir = (
+            os.path.abspath(pdf_dir)
+            if pdf_dir
+            else os.path.join(os.path.expanduser("~"), "Downloads")
+        )
         self.timestamp = time.strftime("%Y%m%d_%H%M%S")
         self.session_dir = os.path.join(
             os.path.dirname(__file__),
-            "../../../../../automatic_issuance_test/debug_outputs",
+            "debug_outputs",
             f"building_ledger_{self.timestamp}",
         )
         os.makedirs(self.session_dir, exist_ok=True)
@@ -65,11 +93,18 @@ class BuildingLedgerBot:
         self.logger = logging.getLogger(f"BuildingLedgerBot_{self.timestamp}")
         self.logger.setLevel(logging.INFO)
 
+        # 파일 핸들러 - 세션별 로그 파일
         log_file = os.path.join(self.session_dir, "automation.log")
         file_handler = logging.FileHandler(log_file, encoding="utf-8")
+        file_handler.setLevel(logging.INFO)
+
+        # 콘솔 핸들러
         console_handler = logging.StreamHandler()
+        console_handler.setLevel(logging.INFO)
+
+        # 포맷 설정
         formatter = logging.Formatter(
-            "%(asctime)s - %(levelname)s - %(message)s",
+            "%(asctime)s - %(name)s - %(levelname)s - %(message)s",
             datefmt="%Y-%m-%d %H:%M:%S",
         )
         file_handler.setFormatter(formatter)
@@ -83,30 +118,16 @@ class BuildingLedgerBot:
         options = Options()
         if headless:
             options.add_argument("--headless=new")
-        options.add_argument("--incognito")  # 쿠키 없이 시작 → 항상 동일한 로그인 흐름 보장
+        options.add_argument(
+            "--incognito"
+        )  # 이전 세션 쿠키 차단 → SSO 로그인 흐름 일관성 보장
         options.add_argument("--window-size=1920,1080")
         options.add_argument("--no-sandbox")
         options.add_argument("--disable-dev-shm-usage")
-        # 봇 감지 우회: navigator.webdriver 노출 방지
-        options.add_argument("--disable-blink-features=AutomationControlled")
-        options.add_experimental_option("excludeSwitches", ["enable-automation"])
-        options.add_experimental_option("useAutomationExtension", False)
-        # PDF 자동 다운로드 (브라우저 뷰어 없이 바로 저장)
-        options.add_experimental_option("prefs", {
-            "download.default_directory": os.path.abspath(self.session_dir),
-            "download.prompt_for_download": False,
-            "download.directory_upgrade": True,
-            "plugins.always_open_pdf_externally": True,
-            "safebrowsing.enabled": True,
-        })
+        os.makedirs(self.pdf_dir, exist_ok=True)
 
         self.driver = webdriver.Chrome(
             service=Service(ChromeDriverManager().install()), options=options
-        )
-        # CDP로 navigator.webdriver 제거
-        self.driver.execute_cdp_cmd(
-            "Page.addScriptToEvaluateOnNewDocument",
-            {"source": "Object.defineProperty(navigator, 'webdriver', {get: () => undefined})"},
         )
         self.wait = WebDriverWait(self.driver, 20)
 
@@ -121,38 +142,15 @@ class BuildingLedgerBot:
 
         Exception:
             없음
+
+        Description:
+            - {session_dir}/{step_name}.png, {session_dir}/{step_name}.html로 저장한다.
         """
         base = os.path.join(self.session_dir, step_name)
         self.driver.save_screenshot(f"{base}.png")
         with open(f"{base}.html", "w", encoding="utf-8") as f:
             f.write(self.driver.page_source)
         self.logger.info("스크린샷 저장: %s", step_name)
-
-    def smart_click(self, element: WebElement, name: str) -> bool:
-        """일반 클릭 → ActionChains 순으로 시도하여 요소를 클릭한다.
-
-        Input:
-            element (WebElement): 클릭할 요소
-            name (str): 로그에 표시할 요소 이름
-
-        Output:
-            bool: 클릭 성공 여부
-
-        Exception:
-            없음 (내부에서 모두 처리)
-        """
-        for strategy_name, action in [
-            ("일반 클릭", lambda e: e.click()),
-            ("ActionChains", lambda e: ActionChains(self.driver).move_to_element(e).click().perform()),
-        ]:
-            try:
-                action(element)
-                self.logger.info("클릭 성공: %s → %s", name, strategy_name)
-                return True
-            except Exception as e:
-                self.logger.debug("클릭 실패: %s → %s: %s", name, strategy_name, e)
-        self.logger.error("모든 클릭 전략 실패: %s", name)
-        return False
 
     def run_step(
         self,
@@ -176,12 +174,19 @@ class BuildingLedgerBot:
 
         Exception:
             없음 (내부에서 모두 처리)
+
+        Description:
+            - action_fn 실행 후 예외 발생 시 실패 스크린샷을 저장하고 False를 반환한다.
+            - verify_fn이 있으면 추가 검증을 수행한다.
+            - 성공/실패 여부와 관계없이 스크린샷을 저장한다.
         """
         self.logger.info("=== Step %d 시작: %s ===", step_num, step_name)
         try:
             action_fn()
         except Exception as e:
-            self.logger.error("Step %d 예외[%s]: %s - %s", step_num, type(e).__name__, step_name, e)
+            self.logger.error(
+                "Step %d 예외[%s]: %s - %s", step_num, type(e).__name__, step_name, e
+            )
             self.save_screenshot(f"FAIL_step{step_num}_{step_name}")
             return False
 
@@ -194,51 +199,57 @@ class BuildingLedgerBot:
         self.save_screenshot(f"step{step_num}_{step_name}")
         return True
 
-    def run(self, address: str) -> bool:
-        """세움터에서 건축물대장를 발급한다.
+    def run(self, address: str) -> str | None:
+        """세움터에서 건축물대장를 발급하고 PDF 경로를 반환한다.
 
         Input:
             address (str): 발급할 건물 주소
 
         Output:
-            bool: 발급 성공 여부
+            str | None: 다운로드된 PDF 파일 절대 경로, 실패 또는 미확인 시 None
 
         Exception:
             없음 (내부에서 모두 처리)
 
         Description:
             - 세움터 접속 → 주소 검색 → 건물 선택 → PDF 발급 순으로 진행한다.
-            - 각 단계 실패 시 즉시 False를 반환한다.
+            - 각 단계 실패 시 즉시 None을 반환한다.
+            - 다운로드 경로는 self.pdf_dir (기본값: ~/Downloads).
         """
         self.logger.info("===== 건축물대장 발급 시작 - 주소: %s =====", address)
 
         # 1단계: 세움터 접속
         def step1():
-            self.driver.get(EAIS_URL)
-            time.sleep(SLEEP_PAGE_LOAD)
+            self.driver.get(self.EAIS_URL)
+            time.sleep(self.SLEEP_PAGE_LOAD)
 
         if not self.run_step(
-            1, "main_page", step1,
+            1,
+            "main_page",
+            step1,
             lambda: "eais.go.kr" in self.driver.current_url,
             "세움터 URL 확인",
         ):
-            return False
+            return None
 
         # 2단계: 인증 페이지로 이동
         # Nuxt.js SPA 특성상 headless에서 메인 버튼 클릭이 불가 → 직접 URL 이동
         # (메인 방문으로 쿠키/세션 세팅 후 이동하므로 실 사용자 흐름과 동일)
-        AUTH_URL = "https://www.eais.go.kr/moct/bci/aza01/BCIAZA01F02?returnUrl=%2Fbci%2FBCIAAA02L01"
-
         def step2():
-            self.driver.get(AUTH_URL)
-            time.sleep(SLEEP_PAGE_LOAD)
+            self.driver.get(self.AUTH_URL)
+            time.sleep(self.SLEEP_PAGE_LOAD)
 
         if not self.run_step(
-            2, "auth_page", step2,
-            lambda: "aza01" in self.driver.current_url or "BCIAAA02" in self.driver.current_url,
+            2,
+            "auth_page",
+            step2,
+            lambda: (
+                "aza01" in self.driver.current_url
+                or "BCIAAA02" in self.driver.current_url
+            ),
             "인증 페이지 이동 확인",
         ):
-            return False
+            return None
 
         # 3단계: 회원 발급(기본 선택) 상태에서 '로그인 하기' 클릭 → 정부 SSO 페이지 이동
         def step3():
@@ -249,36 +260,45 @@ class BuildingLedgerBot:
             )
             self.driver.execute_script("arguments[0].click();", login_btn)
             self.logger.info("로그인 하기 버튼 클릭")
-            time.sleep(SLEEP_PAGE_LOAD)
+            time.sleep(self.SLEEP_PAGE_LOAD)
             self.logger.info("클릭 후 URL: %s", self.driver.current_url)
 
         if not self.run_step(
-            3, "sso_page", step3,
+            3,
+            "sso_page",
+            step3,
             lambda: "awp" in self.driver.current_url,
             "정부 SSO 페이지 이동 확인",
         ):
-            return False
+            return None
 
         # 4단계: '아이디 로그인' 선택 → ID/PW 입력 후 로그인
         def step4():
-            # SPA 렌더링 대기
-            time.sleep(SLEEP_PAGE_TRANSITION)
+            # SPA 렌더링 대기 — '아이디 로그인' 버튼이 나타날 때까지 명시적 대기
             id_login_btn = self.wait.until(
                 EC.presence_of_element_located(
-                    (By.XPATH, "//*[contains(., '아이디 로그인') and not(*[contains(., '아이디 로그인')])]")
+                    (
+                        By.XPATH,
+                        "//*[contains(., '아이디 로그인') and not(*[contains(., '아이디 로그인')])]",
+                    )
                 )
             )
             self.driver.execute_script("arguments[0].click();", id_login_btn)
             self.logger.info("아이디 로그인 선택")
-            time.sleep(SLEEP_PAGE_LOAD)
+            time.sleep(self.SLEEP_PAGE_LOAD)
             self.logger.info("아이디 로그인 클릭 후 URL: %s", self.driver.current_url)
 
         if not self.run_step(
-            4, "id_login_page", step4,
-            lambda: len(self.driver.find_elements(By.XPATH, "//input[@type='password']")) > 0,
+            4,
+            "id_login_page",
+            step4,
+            lambda: (
+                len(self.driver.find_elements(By.XPATH, "//input[@type='password']"))
+                > 0
+            ),
             "아이디/비밀번호 입력 폼 확인",
         ):
-            return False
+            return None
 
         # 5단계: ID/PW 입력 후 로그인 제출
         # 환경변수: EAIS_ID, EAIS_PASSWORD
@@ -286,7 +306,9 @@ class BuildingLedgerBot:
             eais_id = os.environ.get("EAIS_ID")
             eais_pw = os.environ.get("EAIS_PASSWORD")
             if not eais_id or not eais_pw:
-                raise ValueError("환경변수 EAIS_ID 또는 EAIS_PASSWORD가 설정되지 않았습니다.")
+                raise ValueError(
+                    "환경변수 EAIS_ID 또는 EAIS_PASSWORD가 설정되지 않았습니다."
+                )
 
             # Vue.js v-model 반응성을 제대로 트리거하는 입력 헬퍼
             def vue_set_value(element: WebElement, value: str) -> None:
@@ -313,7 +335,9 @@ class BuildingLedgerBot:
             id_input.click()
             id_input.clear()
             vue_set_value(id_input, eais_id)
-            self.logger.info("ID 입력 완료 (입력값: %s)", id_input.get_attribute("value"))
+            self.logger.info(
+                "ID 입력 완료 (입력값: %s)", id_input.get_attribute("value")
+            )
 
             # PW 입력 (id="pwd" 로 직접 지정)
             pw_input = self.driver.find_element(By.ID, "pwd")
@@ -322,10 +346,10 @@ class BuildingLedgerBot:
             vue_set_value(pw_input, eais_pw)
             pw_val = pw_input.get_attribute("value")
             self.logger.info("PW 입력 완료 (길이: %d)", len(pw_val) if pw_val else 0)
-            time.sleep(SLEEP_INPUT)
+            time.sleep(self.SLEEP_INPUT)
 
             # 클릭 전 스크린샷
-            self.save_screenshot("step5_before_submit")
+            self.save_screenshot("mid_step5_before_submit")
 
             # 로그인 버튼 클릭 (class="login-btn" 으로 폼 버튼만 정확히 지정)
             # XPath '로그인' 텍스트 검색 시 헤더의 로그인 버튼이 먼저 잡힐 수 있어 class로 특정
@@ -334,59 +358,49 @@ class BuildingLedgerBot:
                     (By.XPATH, "//button[contains(@class,'login-btn')]")
                 )
             )
-            self.logger.info("로그인 버튼 class: %s, text: %s", submit_btn.get_attribute("class"), submit_btn.text)
+            self.logger.info(
+                "로그인 버튼 class: %s, text: %s",
+                submit_btn.get_attribute("class"),
+                submit_btn.text,
+            )
             submit_btn.click()
             self.logger.info("로그인 제출")
-            time.sleep(SLEEP_PAGE_TRANSITION)
+            time.sleep(self.SLEEP_PAGE_TRANSITION)
             self.logger.info("로그인 후 URL: %s", self.driver.current_url)
 
-            # 에러 메시지 확인
-            error_elements = self.driver.find_elements(
-                By.XPATH,
-                "//*[contains(@class,'error') or contains(@class,'alert') or contains(@class,'msg')]"
-                "[string-length(normalize-space(.)) > 0]",
-            )
-            for el in error_elements[:3]:
-                text = el.text.strip()
-                if text:
-                    self.logger.warning("페이지 메시지: %s", text)
-
         if not self.run_step(
-            5, "after_login", step5,
+            5,
+            "after_login",
+            step5,
             lambda: "awp" not in self.driver.current_url,
             "로그인 완료 후 발급 페이지 이동 확인",
         ):
-            return False
+            return None
 
-        # 6단계: '건축물대장발급' SPA 메뉴 클릭 (href="javascript:void(0)", title="건축물대장발급")
+        # 6단계: 건축물대장 발급 페이지 직접 이동
+        # 메뉴 hover 방식 대신 직접 URL 이동 (더 안정적, headless 무관)
+        # AUTH_URL의 returnUrl=%2Fbci%2FBCIAAA02L01 로 이 URL이 stable함을 확인
         def step6():
-            # 메뉴가 hover에 의존하는 경우에 대비해 JS로 직접 클릭
-            menu_link = self.wait.until(
-                EC.presence_of_element_located(
-                    (By.XPATH, "//a[@title='건축물대장발급' or @tabindex='122']")
-                )
-            )
-            self.logger.info(
-                "건축물대장발급 메뉴 발견: title=%s | tabindex=%s | visible=%s",
-                menu_link.get_attribute("title"),
-                menu_link.get_attribute("tabindex"),
-                menu_link.is_displayed(),
-            )
-            self.driver.execute_script("arguments[0].click();", menu_link)
-            # SPA 렌더링 대기: 단순 sleep 대신 발급 폼 특유 버튼(btnAddrSrch)이 나타날 때까지 대기
+            self.driver.get(self.LEDGER_URL)
+            time.sleep(self.SLEEP_PAGE_LOAD)
+            # 발급 폼 특유 버튼(btnAddrSrch)이 나타날 때까지 대기
             self.wait.until(
                 EC.presence_of_element_located(
                     (By.XPATH, "//button[contains(@class,'btnAddrSrch')]")
                 )
             )
-            self.logger.info("건축물대장발급 폼 렌더링 완료 URL: %s", self.driver.current_url)
+            self.logger.info(
+                "건축물대장발급 폼 렌더링 완료 URL: %s", self.driver.current_url
+            )
 
         if not self.run_step(
-            6, "ledger_page", step6,
+            6,
+            "ledger_page",
+            step6,
             lambda: "eais.go.kr" in self.driver.current_url,
             "건축물대장 발급 페이지 접근 확인",
         ):
-            return False
+            return None
 
         # 7단계: 도로명주소 팝업 열기 → id=keyword 입력 → 검색
         # btnAddrSrch 클릭 시 inline 팝업이 열리며 id=keyword input이 interactable 해짐
@@ -396,9 +410,11 @@ class BuildingLedgerBot:
                     (By.XPATH, "//button[contains(@class,'btnAddrSrch')]")
                 )
             )
-            self.logger.info("도로명주소 팝업 열기: class=%s", addr_btn.get_attribute("class"))
+            self.logger.info(
+                "도로명주소 팝업 열기: class=%s", addr_btn.get_attribute("class")
+            )
             self.driver.execute_script("arguments[0].click();", addr_btn)
-            time.sleep(SLEEP_PAGE_LOAD)
+            time.sleep(self.SLEEP_PAGE_LOAD)
 
             # 팝업 내 keyword input (id=keyword) 이 clickable 해질 때까지 대기
             keyword_input = self.wait.until(
@@ -406,28 +422,36 @@ class BuildingLedgerBot:
             )
             self.logger.info(
                 "keyword 입력 필드 준비: id=%s | placeholder=%s",
-                keyword_input.get_attribute("id"), keyword_input.get_attribute("placeholder"),
+                keyword_input.get_attribute("id"),
+                keyword_input.get_attribute("placeholder"),
             )
-            keyword_input.click()
+            # nav 메뉴가 input 좌표를 가릴 수 있으므로 JS click으로 intercept 우회
+            self.driver.execute_script("arguments[0].click();", keyword_input)
             keyword_input.clear()
             # 도로명 + 번지만 입력 (예: '봉은사로 524')
             road_name = " ".join(address.split()[-2:])
             keyword_input.send_keys(road_name)
             self.logger.info("주소 입력: %s", road_name)
-            time.sleep(SLEEP_INPUT)
+            time.sleep(self.SLEEP_INPUT)
 
             # 팝업 내 '조회하기' 버튼 클릭
             # popAddrSearch 내 btnNormal 버튼 — 메인폼의 btnLarge '조회하기'와 구분
             popup_search_btn = self.wait.until(
-                EC.element_to_be_clickable((
-                    By.XPATH,
-                    "//div[contains(@class,'popAddrSearch')]//button[contains(@class,'btnNormal')]"
-                    "|//button[@title='조회하기' and contains(@class,'btnNormal')]",
-                ))
+                EC.element_to_be_clickable(
+                    (
+                        By.XPATH,
+                        "//div[contains(@class,'popAddrSearch')]//button[contains(@class,'btnNormal')]"
+                        "|//button[@title='조회하기' and contains(@class,'btnNormal')]",
+                    )
+                )
             )
-            self.logger.info("팝업 검색 버튼: '%s' class=%s", popup_search_btn.text.strip(), popup_search_btn.get_attribute("class"))
+            self.logger.info(
+                "팝업 검색 버튼: '%s' class=%s",
+                popup_search_btn.text.strip(),
+                popup_search_btn.get_attribute("class"),
+            )
             self.driver.execute_script("arguments[0].click();", popup_search_btn)
-            time.sleep(SLEEP_PAGE_LOAD)
+            time.sleep(self.SLEEP_PAGE_LOAD)
 
             # 검색 결과 목록 로깅
             results = self.driver.find_elements(
@@ -439,32 +463,45 @@ class BuildingLedgerBot:
                 self.logger.info("  결과[%d]: %s", i, r.text.strip()[:80])
 
         if not self.run_step(
-            7, "addr_popup_search", step7,
+            7,
+            "addr_popup_search",
+            step7,
             None,
             "",
         ):
-            return False
+            return None
 
         # 8단계: addrList 내 '선택' 버튼 클릭 → 주소 선택 완료
         # HTML 구조: div.addrList > ul > li > button('선택')
         def step8():
             select_btn = self.wait.until(
-                EC.element_to_be_clickable((
-                    By.XPATH,
-                    "//div[contains(@class,'addrList')]//button[normalize-space(text())='선택']",
-                ))
+                EC.element_to_be_clickable(
+                    (
+                        By.XPATH,
+                        "//div[contains(@class,'addrList')]//button[normalize-space(text())='선택']",
+                    )
+                )
             )
             result_text = select_btn.find_element(By.XPATH, "..").text.strip()
             self.logger.info("주소 선택 항목: %s", result_text[:100])
             self.driver.execute_script("arguments[0].click();", select_btn)
             self.logger.info("선택 버튼 클릭 완료")
-            time.sleep(SLEEP_PAGE_LOAD)
 
-            # 팝업이 닫혔는지 확인 (display:none)
-            popups = self.driver.find_elements(
-                By.XPATH, "//div[contains(@class,'popAddrSearch') and contains(@style,'block')]"
-            )
-            self.logger.info("팝업 여전히 열려있음: %s", len(popups) > 0)
+            # 팝업 완전 소멸 대기 (display:none or 사라짐)
+            # time.sleep 고정 대기는 네트워크 상태에 따라 부족할 수 있으므로 명시적 대기 사용
+            try:
+                WebDriverWait(self.driver, 15).until(
+                    EC.invisibility_of_element_located(
+                        (
+                            By.XPATH,
+                            "//div[contains(@class,'popAddrSearch') and contains(@style,'block')]",
+                        )
+                    )
+                )
+                self.logger.info("팝업 닫힘 확인")
+            except TimeoutException:
+                self.logger.warning("팝업 닫힘 타임아웃 - 계속 진행")
+            time.sleep(self.SLEEP_CLICK)  # 탭 렌더링 여유
 
             # complaintSelTab 건수 로깅
             tab_items = self.driver.find_elements(
@@ -475,15 +512,16 @@ class BuildingLedgerBot:
                 self.logger.info("  탭: %s", tab.text.strip()[:50])
 
         if not self.run_step(
-            8, "addr_selected", step8,
+            8,
+            "addr_selected",
+            step8,
             None,
             "",
         ):
-            return False
+            return None
 
         # 9단계: 건축물대장 종류 탭 선택 → 건물 목록 확인
         def step9():
-            self.save_screenshot("step9_before_tab")
             # 건수(em)가 0 이상인 첫 번째 탭 클릭
             tab_items = self.driver.find_elements(
                 By.XPATH, "//ul[contains(@class,'complaintSelTab')]//li"
@@ -494,8 +532,7 @@ class BuildingLedgerBot:
                 tab_text = tab.text.strip()
                 self.logger.info("  탭 텍스트: %s", tab_text)
                 # 건수가 0이 아닌 탭 선택 (숫자만 추출)
-                import re as _re
-                nums = _re.findall(r'\d+', tab_text)
+                nums = re.findall(r"\d+", tab_text)
                 if nums and int(nums[0]) > 0:
                     self.driver.execute_script("arguments[0].click();", tab)
                     self.logger.info("탭 선택: %s", tab_text)
@@ -505,10 +542,10 @@ class BuildingLedgerBot:
                 self.logger.info("모든 탭 건수 0 → 첫 번째 탭 클릭")
                 if tab_items:
                     self.driver.execute_script("arguments[0].click();", tab_items[0])
-            time.sleep(SLEEP_PAGE_LOAD)
+            time.sleep(self.SLEEP_PAGE_LOAD)
 
             # ag-grid 건물 목록 로깅
-            self.save_screenshot("step9_building_list")
+            self.save_screenshot("mid_step9_building_list")
             building_rows = self.driver.find_elements(
                 By.CSS_SELECTOR, ".ag-row[role='row']"
             )
@@ -516,78 +553,224 @@ class BuildingLedgerBot:
             for i, row in enumerate(building_rows[:5]):
                 self.logger.info("  건물[%d]: %s", i, row.text.strip()[:100])
 
-            # '신청 추가 확인' 버튼 클릭 → complaintList에 건물 추가 → btnSubmit 활성화
+            # 첫 번째 행 체크박스 선택 → 선택 없이 담기를 누르면 0건으로 cart에 추가 안 됨
+            # 각 탭마다 별도의 .compSelTblBody 컨테이너 존재 (비활성 탭은 display:none)
+            # ag-row[row-index='0']이 left-pinned(ag-hidden)/center/right-pinned 3개 컨테이너에 모두 존재하므로
+            # 반드시 visible compSelTblBody 내부로 범위를 한정해야 함
+            active_tab_body = self.wait.until(
+                EC.presence_of_element_located(
+                    (
+                        By.XPATH,
+                        "//div[contains(@class,'compSelTblBody') and not(contains(@style,'display: none'))]",
+                    )
+                )
+            )
+            first_row_cb = active_tab_body.find_element(
+                By.CSS_SELECTOR,
+                ".ag-center-cols-container .ag-row[row-index='0'] .ag-checkbox-input-wrapper",
+            )
+            # JS execute_script click은 click 이벤트 하나만 dispatch →
+            # ag-grid는 mousedown→mouseup→click 시퀀스가 필요하므로 ActionChains 사용
+            self.driver.execute_script(
+                "arguments[0].scrollIntoView({block:'center',inline:'center'});",
+                first_row_cb,
+            )
+            time.sleep(self.SLEEP_INPUT)
+            ActionChains(self.driver).move_to_element(first_row_cb).click().perform()
+            self.logger.info("첫 번째 건물 행 체크박스 ActionChains 클릭 완료")
+            time.sleep(self.SLEEP_CLICK)
+
+            # '신청할 민원 담기' 버튼 클릭 → complaintList에 건물 추가 → btnSubmit 활성화
             add_cart_btn = self.wait.until(
                 EC.element_to_be_clickable(
                     (By.XPATH, "//button[contains(@class,'btnAddCart')]")
                 )
             )
-            self.logger.info("신청 추가 버튼: '%s' class=%s", add_cart_btn.text.strip(), add_cart_btn.get_attribute("class"))
+            self.logger.info(
+                "신청 추가 버튼: '%s' class=%s",
+                add_cart_btn.text.strip(),
+                add_cart_btn.get_attribute("class"),
+            )
             self.driver.execute_script("arguments[0].click();", add_cart_btn)
             self.logger.info("신청 추가 완료")
-            time.sleep(SLEEP_CLICK)
+            time.sleep(self.SLEEP_CLICK)
+
+            # 담기 성공 여부 확인 (total > em 이 0 이상이어야 btnSubmit 활성화)
+            total_el = self.driver.find_elements(
+                By.CSS_SELECTOR, ".complaintOrder .total em"
+            )
+            if total_el:
+                self.logger.info("cart 건수: %s", total_el[0].text.strip())
 
         if not self.run_step(
-            9, "building_type_selected", step9,
+            9,
+            "building_type_selected",
+            step9,
             None,
             "",
         ):
-            return False
+            return None
 
-        # 10단계: 발급 신청 버튼 클릭 → PDF 저장
-        # HTML: button.btnSubmit '건축물대장 발급 신청' (초기 display:none → 건물 선택 후 표시)
+        # 10단계: 발급 신청 버튼 클릭 → 확인 페이지에서 '신청하기' → 신청내역(BCIAAA04L01) 이동
+        # HTML flow:
+        #   1) button.btnSubmit '건축물대장 발급 신청' 클릭 (cart 화면)
+        #   2) 확인 페이지("건축물대장 발급(열람)") 전환 → isloading-overlay 대기
+        #   3) button.btnNext.btn_blue '신청하기' 클릭 → BCIAAA04L01 이동
         def step10():
-            # 발급 신청 버튼이 visible 해질 때까지 대기
             issue_btn = self.wait.until(
-                EC.element_to_be_clickable((
-                    By.XPATH,
-                    "//button[contains(@class,'btnSubmit') and contains(text(),'발급')]"
-                    "|//button[contains(text(),'발급 신청') or contains(text(),'발급신청')]",
-                ))
+                EC.element_to_be_clickable(
+                    (
+                        By.XPATH,
+                        "//button[contains(@class,'btnSubmit') and contains(.,'발급')]"
+                        "|//button[contains(.,'발급 신청') or contains(.,'발급신청')]",
+                    )
+                )
             )
-            self.logger.info("발급 버튼: '%s' class=%s", issue_btn.text.strip(), issue_btn.get_attribute("class"))
-            self.save_screenshot("step10_before_issue")
+            self.logger.info(
+                "발급 버튼: '%s' class=%s",
+                issue_btn.text.strip(),
+                issue_btn.get_attribute("class"),
+            )
+            self.save_screenshot("mid_step10_before_issue")
             self.driver.execute_script("arguments[0].click();", issue_btn)
-            time.sleep(SLEEP_PAGE_TRANSITION)
+            time.sleep(self.SLEEP_PAGE_TRANSITION)
 
-            # 새 창(발급 팝업)이 열렸는지 확인
+            # isloading-overlay 사라질 때까지 대기 후 '신청하기' 클릭
+            try:
+                WebDriverWait(self.driver, 15).until(
+                    EC.invisibility_of_element_located(
+                        (By.CSS_SELECTOR, ".isloading-overlay")
+                    )
+                )
+            except TimeoutException:
+                self.logger.warning("로딩 오버레이 타임아웃 - 계속 진행")
+
+            submit_btn = self.wait.until(
+                EC.element_to_be_clickable((By.CSS_SELECTOR, "button.btnNext.btn_blue"))
+            )
+            self.logger.info("신청하기 버튼 클릭: '%s'", submit_btn.text.strip())
+            self.driver.execute_script("arguments[0].click();", submit_btn)
+
+            # 신청내역 페이지(BCIAAA04L01) 이동 완료 대기
+            try:
+                WebDriverWait(self.driver, 60).until(
+                    EC.invisibility_of_element_located(
+                        (By.CSS_SELECTOR, ".isloading-overlay, .loading")
+                    )
+                )
+            except TimeoutException:
+                self.logger.warning("신청하기 로딩 타임아웃 - 계속 진행")
+            time.sleep(self.SLEEP_PAGE_TRANSITION)
+            self.logger.info("신청 후 URL: %s", self.driver.current_url)
+
+        if not self.run_step(10, "applied", step10, None, ""):
+            return None
+
+        # 11단계: 신청내역(BCIAAA04L01)에서 발급 버튼 클릭 → PDF 다운로드
+        # 신청내역 테이블: <p>총 <span>N</span>건의 발급이력...</p> + button '발급'
+        # XPath text() 버그 주의: contains(text(),'...')는 첫 번째 텍스트 노드만 확인
+        # → contains(.,'...') 사용 (요소 전체 텍스트 컨텐트 검사)
+        def step11():
+            # 신청내역 테이블 로드 완료 대기
+            self.wait.until(
+                EC.presence_of_element_located(
+                    (By.XPATH, "//p[contains(.,'건의 발급이력')]")
+                )
+            )
+            self.save_screenshot("mid_step11_issue_list")
+
+            # '발급' 링크 클릭 (button이 아닌 <a class="tbsBadge st1"> 태그)
+            # 신청 직후 '처리중' 상태일 수 있으므로 최대 60초 대기
+            issue_result_btn = WebDriverWait(self.driver, 60).until(
+                EC.element_to_be_clickable(
+                    (
+                        By.XPATH,
+                        "(//table//a[@title='발급' and contains(@class,'tbsBadge')])[1]",
+                    )
+                )
+            )
+            self.logger.info(
+                "신청내역 발급 링크 클릭: '%s'", issue_result_btn.text.strip()
+            )
+            self.driver.execute_script("arguments[0].click();", issue_result_btn)
+            time.sleep(self.SLEEP_PAGE_TRANSITION)
+
+            # 새 창(HTML 보고서 뷰어) 확인 후 전환
             handles = self.driver.window_handles
             self.logger.info("발급 후 창 수: %d", len(handles))
             if len(handles) > 1:
                 self.driver.switch_to.window(handles[-1])
-                self.logger.info("발급 팝업 URL: %s", self.driver.current_url)
-                time.sleep(SLEEP_PAGE_LOAD)
-                confirm_btns = self.driver.find_elements(
-                    By.XPATH,
-                    "//button[contains(text(),'발급') or contains(text(),'확인') or contains(text(),'출력')]",
-                )
-                self.logger.info("팝업 버튼 목록:")
-                for btn in confirm_btns[:5]:
-                    self.logger.info("  '%s' class=%s", btn.text.strip(), btn.get_attribute("class"))
-                if confirm_btns:
-                    self.driver.execute_script("arguments[0].click();", confirm_btns[0])
-                    time.sleep(SLEEP_PAGE_TRANSITION)
+                self.logger.info("보고서 뷰어 URL: %s", self.driver.current_url)
+            # 보고서 완전 렌더링 대기 (페이지 내 테이블·이미지 포함)
+            time.sleep(self.SLEEP_PAGE_LOAD * 2)
 
-        if not self.run_step(
-            10, "ledger_issued", step10,
-            None,
-            "",
-        ):
-            return False
+            # CDP printToPDF: 현재 렌더된 HTML 보고서를 PDF로 변환
+            # eais.go.kr 보고서 뷰어(BCIAAA04V01)는 직접 파일 다운로드가 아닌
+            # HTML 렌더링 방식이므로 브라우저 다운로드 설정이 적용되지 않음
+            pdf_data = self.driver.execute_cdp_cmd(
+                "Page.printToPDF",
+                {
+                    "printBackground": True,
+                    "paperWidth": 8.27,  # A4 가로 (inches)
+                    "paperHeight": 11.69,  # A4 세로 (inches)
+                    "marginTop": 0.4,
+                    "marginBottom": 0.4,
+                    "marginLeft": 0.4,
+                    "marginRight": 0.4,
+                    "preferCSSPageSize": True,
+                },
+            )
+            pdf_bytes = base64.b64decode(pdf_data["data"])
+            pdf_filename = f"building_ledger_{self.timestamp}.pdf"
+            self.pdf_path = os.path.join(self.pdf_dir, pdf_filename)
+            with open(self.pdf_path, "wb") as f:
+                f.write(pdf_bytes)
+            self.logger.info(
+                "PDF 저장 완료 (%d bytes): %s", len(pdf_bytes), self.pdf_path
+            )
+
+        if not self.run_step(11, "pdf_downloaded", step11, None, ""):
+            return None
 
         self.logger.info("===== 건축물대장 발급 완료 =====")
-        return True
+        return self.pdf_path
 
     def quit(self) -> None:
-        """브라우저를 종료한다."""
+        """브라우저를 종료한다.
+
+        Input:
+            없음
+
+        Output:
+            None
+
+        Exception:
+            없음
+
+        Description:
+            - WebDriver 세션을 종료하고 브라우저 프로세스를 닫는다.
+            - run() 완료 후 반드시 호출해야 리소스 누수가 없다.
+        """
         self.driver.quit()
 
 
 if __name__ == "__main__":
-    logging.basicConfig(level=logging.INFO)
+    start_time = time.time()
     bot = BuildingLedgerBot(headless=True)
     try:
-        bot.run("서울특별시 강남구 봉은사로 524")
+        pdf = bot.run("서울특별시 강남구 봉은사로 524")
+        if pdf:
+            bot.logger.info("===== PDF 저장 완료: %s =====", pdf)
+        else:
+            bot.logger.error("PDF 저장 실패 또는 미확인")
+    except Exception as e:
+        bot.logger.critical("치명적 오류[%s]: %s", type(e).__name__, e)
+        bot.save_screenshot("fatal_error")
     finally:
-        input("브라우저 확인 후 Enter 키를 누르면 종료합니다...")
+        elapsed = time.time() - start_time
+        minutes, seconds = divmod(elapsed, 60)
+        bot.logger.info(
+            "총 소요 시간: %d분 %.1f초 (%.1f초)", int(minutes), seconds, elapsed
+        )
+        bot.logger.info("WebDriver 종료")
         bot.quit()
