@@ -43,7 +43,7 @@ clean:
 	docker system prune -f
 
 logs:
-	docker compose $(COMPOSE_BASE) $(COMPOSE_LOCAL) logs -f
+	docker compose $(ENV_FILE) $(COMPOSE_BASE) $(COMPOSE_LOCAL) logs -f
 
 
 # ---------------------------------------------
@@ -68,11 +68,24 @@ rollback:
 # ---------------------------------------------
 # DB와 Redis가 정상적으로 명령을 받는지 확인
 health:
-	@echo "=== Redis healthcheck ==="
-	@docker compose $(ENV_FILE) $(COMPOSE_BASE) $(COMPOSE_LOCAL) exec redis redis-cli ping
-	@echo ""
-	@echo "=== PostgreSQL healthcheck ==="
-	@docker compose $(ENV_FILE) $(COMPOSE_BASE) $(COMPOSE_LOCAL) exec db pg_isready -U doongzi
-	@echo ""
-	@echo "=== All Containers status ==="
-	@docker compose $(ENV_FILE) $(COMPOSE_BASE) $(COMPOSE_LOCAL) ps
+	@echo "=== Redis healthcheck ==="; \
+	REDIS=$$(docker compose $(ENV_FILE) $(COMPOSE_BASE) $(COMPOSE_LOCAL) exec redis redis-cli ping 2>&1); \
+	echo "$$REDIS"; \
+	echo "=== PostgreSQL healthcheck ==="; \
+	PG=$$(docker compose $(ENV_FILE) $(COMPOSE_BASE) $(COMPOSE_LOCAL) exec db pg_isready -U doongzi 2>&1); \
+	echo "$$PG"; \
+	echo "=== Container status ==="; \
+	PS=$$(docker compose $(ENV_FILE) $(COMPOSE_BASE) $(COMPOSE_LOCAL) ps 2>&1); \
+	if ! echo "$$PS" | grep -qE "unhealthy|restarting|exited|dead"; then \
+		echo "All containers running."; \
+	else \
+		echo "Some containers unhealthy."; \
+	fi; \
+	echo ""; \
+	if echo "$$REDIS" | grep -q "PONG" \
+		&& echo "$$PG" | grep -q "accepting connections" \
+		&& ! echo "$$PS" | grep -qE "unhealthy|restarting|exited|dead"; then \
+		echo "===== [ OK ] 모든 헬스체크 통과 ====="; \
+	else \
+		echo "===== [FAIL] 일부 헬스체크 실패 ====="; exit 1; \
+	fi
