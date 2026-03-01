@@ -29,11 +29,11 @@ def _rtech_handler(apt_list_data: list, price_list_data: list):
     def handler(request: httpx.Request) -> httpx.Response:
         # 실제 HTTP 요청을 가로채어 가짜 응답을 반환하는 내부 함수
         url = str(request.url)
-        if "/land/landMap.do" in url: # 세션 초기화
+        if "/land/landMap.do" in url:  # 세션 초기화
             return httpx.Response(200, text="<html>session</html>")
-        elif "/Addr/getAptList.do" in url: # 아파트 리스트 조회
+        elif "/Addr/getAptList.do" in url:  # 아파트 리스트 조회
             return httpx.Response(200, json=apt_list_data)
-        elif "/land/getAreaPriceList.do" in url: # 시세 조회
+        elif "/land/getAreaPriceList.do" in url:  # 시세 조회
             return httpx.Response(200, json=price_list_data)
         return httpx.Response(404)
 
@@ -218,7 +218,8 @@ class TestDoFetch:
 
 
 class TestHealthCheck:
-    """ health_check 메서드 테스트"""
+    """health_check 메서드 테스트"""
+
     @pytest.mark.asyncio
     async def test_health_check_success(self):
         # 항상 200 반환
