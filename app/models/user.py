@@ -6,7 +6,7 @@ from sqlalchemy import String, Text, ForeignKey, Enum, DateTime, func, text
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
-from .enums import ProviderEnum, IssueTypeEnum
+from .enums import ProviderEnum, IssueTypeEnum, UserRoleEnum
 from .base import TimestampMixin, Base
 
 # Nest 모델과의 순환 참조를 방지하기 위한 설정
@@ -28,6 +28,11 @@ class User(Base, TimestampMixin):
     nickname: Mapped[str] = mapped_column(String(30), unique=True)
     provider: Mapped[ProviderEnum] = mapped_column(
         Enum(ProviderEnum, native_enum=False)
+    )
+    role: Mapped[UserRoleEnum] = mapped_column(
+        Enum(UserRoleEnum, native_enum=False),
+        default=UserRoleEnum.USER,
+        server_default=text(f"'{UserRoleEnum.USER.value}'"),
     )
     social_id: Mapped[str | None] = mapped_column(String(255))
     profile_url: Mapped[str | None] = mapped_column(String(255))

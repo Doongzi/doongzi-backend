@@ -1,19 +1,19 @@
 import enum
 
 
-class ProviderEnum(str, enum.Enum):
-    LOCAL = "LOCAL"
-    GOOGLE = "GOOGLE"
-    KAKAO = "KAKAO"
-    NAVER = "NAVER"
-
-
 class KoreanEnum(str, enum.Enum):
     def __new__(cls, value, name_ko):
         obj = str.__new__(cls, value)
         obj._value_ = value
         obj.name_ko = name_ko
         return obj
+
+
+class ProviderEnum(KoreanEnum):
+    LOCAL = ("LOCAL", "일반 계정")
+    GOOGLE = ("GOOGLE", "구글 계정")
+    KAKAO = ("KAKAO", "카카오 계정")
+    NAVER = ("NAVER", "네이버 계정")
 
 
 class IssueTypeEnum(KoreanEnum):
@@ -54,3 +54,8 @@ class RiskLevelEnum(KoreanEnum):
     CAUTION = ("CAUTION", "주의")
     DANGER = ("DANGER", "위험")
     CRITICAL = ("CRITICAL", "심각")
+
+
+class UserRoleEnum(KoreanEnum):
+    USER = ("USER", "일반 사용자")
+    ADMIN = ("ADMIN", "관리자")

@@ -23,7 +23,7 @@ class ChecklistItem(Base, TimestampMixin):
     priority: Mapped[PriorityEnum] = mapped_column(
         Enum(PriorityEnum, native_enum=False),
         default=PriorityEnum.REQUIRED,
-        server_default="REQUIRED",
+        server_default=text(f"'{PriorityEnum.REQUIRED.value}'"),
     )
 
 
