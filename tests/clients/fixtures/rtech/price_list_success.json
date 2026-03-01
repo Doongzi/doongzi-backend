@@ -1,0 +1,20 @@
+[
+  {
+    "PYONG": "59.99",
+    "PRIV_AREA": "59.99",
+    "OUT_PRICE": 100000,
+    "UPPER_PRICE": 105000
+  },
+  {
+    "PYONG": "84.95",
+    "PRIV_AREA": "84.95",
+    "OUT_PRICE": 130000,
+    "UPPER_PRICE": 135000
+  },
+  {
+    "PYONG": "115.0",
+    "PRIV_AREA": "115.0",
+    "OUT_PRICE": 160000,
+    "UPPER_PRICE": 165000
+  }
+]
