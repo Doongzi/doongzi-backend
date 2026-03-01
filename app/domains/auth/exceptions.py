@@ -1,0 +1,44 @@
+from app.core.exceptions import (
+    BadRequestException,
+    TooManyRequestsException,
+    NotFoundException,
+)
+
+
+class EmailRateLimitException(TooManyRequestsException):
+    """
+    이메일 발송 제한(Rate Limit) 초과 시 발생합니다.
+    """
+
+    def __init__(self, detail: str = "이메일 발송은 1분에 1회만 가능합니다."):
+        super().__init__(detail=detail)
+
+
+class EmailAlreadyExistsException(BadRequestException):
+    """
+    회원가입 시 이미 존재하는 이메일일 경우 발생합니다.
+    """
+
+    def __init__(self, detail: str = "이미 가입된 계정입니다."):
+        super().__init__(detail=detail)
+
+
+class UserNotFoundByEmailException(NotFoundException):
+    """
+    비밀번호 재설정 시 가입되지 않은 이메일일 경우 발생합니다.
+    """
+
+    def __init__(self, detail: str = "가입되지 않은 이메일입니다."):
+        super().__init__(detail=detail)
+
+
+class SocialUserPasswordResetException(BadRequestException):
+    """
+    소셜 로그인 사용자가 비밀번호 재설정을 시도할 경우 발생합니다.
+    """
+
+    def __init__(
+        self,
+        detail: str = "소셜 로그인으로 가입된 계정입니다. 해당 소셜 서비스를 이용해주세요.",
+    ):
+        super().__init__(detail=detail)
