@@ -30,10 +30,19 @@ jobs:
       - name: Install dependencies
         run: uv sync --frozen
 
-      - name: Run tests
+      - name: Prepare environment variables
+        run: cp .env.example .env.local
+
+      - name: Start services
         env:
           JUSO_API_KEY: ${{ secrets.JUSO_API_KEY }}
-        run: cp .env.example .env.local && uv run pytest -v
+          SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
+        run: |
+          docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.local.yml up -d --wait
+
+      - name: Run tests
+        run: |
+          docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.local.yml exec -T app pytest
 
   docker-build-test:
     runs-on: ubuntu-22.04

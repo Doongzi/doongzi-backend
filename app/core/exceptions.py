@@ -188,9 +188,9 @@ async def validation_exception_handler(
         error_details.append({"field": str(field), "reason": reason})
 
     return JSONResponse(
-        status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+        status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
         content={
-            "status": status.HTTP_422_UNPROCESSABLE_ENTITY,
+            "status": status.HTTP_422_UNPROCESSABLE_CONTENT,
             "message": "입력값이 올바르지 않습니다.",
             "data": error_details,
         },
