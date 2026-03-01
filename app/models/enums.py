@@ -59,3 +59,8 @@ class RiskLevelEnum(KoreanEnum):
 class UserRoleEnum(KoreanEnum):
     USER = ("USER", "일반 사용자")
     ADMIN = ("ADMIN", "관리자")
+
+
+class EmailPurposeEnum(KoreanEnum):
+    SIGNUP = ("SIGNUP", "회원가입")
+    PASSWORD_RESET = ("PASSWORD_RESET", "비밀번호 재설정")
