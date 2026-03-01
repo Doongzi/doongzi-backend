@@ -67,6 +67,12 @@ services:
       - PAYMENT_CODE_2=${PAYMENT_CODE_2}
       - PREPAYMENT_PASSWORD=${PREPAYMENT_PASSWORD}
       - BUILDING_REGISTER_SERVICE_KEY=${BUILDING_REGISTER_SERVICE_KEY}
+      # [SMTP]
+      - SMTP_HOST=${SMTP_HOST}
+      - SMTP_PORT=${SMTP_PORT}
+      - SMTP_USER=${SMTP_USER}
+      - SMTP_PASSWORD=${SMTP_PASSWORD}
+      - JWT_SECRET_KEY=${JWT_SECRET_KEY}
     depends_on:
       db:
         condition: service_healthy
@@ -101,6 +107,12 @@ services:
       - PAYMENT_CODE_2=${PAYMENT_CODE_2}
       - PREPAYMENT_PASSWORD=${PREPAYMENT_PASSWORD}
       - BUILDING_REGISTER_SERVICE_KEY=${BUILDING_REGISTER_SERVICE_KEY}
+      # [SMTP]
+      - SMTP_HOST=${SMTP_HOST}
+      - SMTP_PORT=${SMTP_PORT}
+      - SMTP_USER=${SMTP_USER}
+      - SMTP_PASSWORD=${SMTP_PASSWORD}
+      - JWT_SECRET_KEY=${JWT_SECRET_KEY}
     depends_on:
       redis:
         condition: service_healthy

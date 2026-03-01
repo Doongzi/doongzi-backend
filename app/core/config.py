@@ -37,6 +37,12 @@ class Settings(BaseSettings):
     ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 60 * 24  # 24시간
 
+    # 이메일 발송 - SMTP 설정
+    SMTP_HOST: str = "smtp.gmail.com"
+    SMTP_PORT: int = 587
+    SMTP_USER: str
+    SMTP_PASSWORD: str
+
     # [MODE] 운영 환경 구분 (local, dev, prod)
     ENV_MODE: str = current_env
 
@@ -176,6 +182,28 @@ class Settings(BaseSettings):
         """
         scheme = "rediss" if self.REDIS_TLS else "redis"
         return f"{scheme}://{self.REDIS_HOST}:{self.REDIS_PORT}/1"
+
+    @computed_field
+    @property
+    def redis_cache_url(self) -> str:
+        """
+        FastAPI 캐시 및 세션용 Redis URL 문자열을 생성합니다.
+
+        Input:
+            없음
+
+        Output:
+            str: FastAPI 캐시 및 세션용 Redis URL (DB 2번 사용)
+
+        Exception:
+            없음
+
+        Description:
+            - FastAPI 애플리케이션의 캐시, Rate Limit, 이메일 인증 등 범용 세션 관리를 위한 Redis DB 2번 접속 주소를 생성합니다.
+            - 환경변수의 REDIS_TLS 값에 따라 보안 연결(rediss://) 또는 일반 연결(redis://) 스킴을 동적으로 결정합니다.
+        """
+        scheme = "rediss" if self.REDIS_TLS else "redis"
+        return f"{scheme}://{self.REDIS_HOST}:{self.REDIS_PORT}/2"
 
     # .env 파일에서 설정을 읽어올 수 있도록 Pydantic 설정
     model_config = SettingsConfigDict(
