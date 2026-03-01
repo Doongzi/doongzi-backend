@@ -41,10 +41,17 @@ services:
         target: BUILDING_REGISTER_SERVICE_KEY
         uid: '1000'
         mode: 0400
+      - source: JWT_SECRET_KEY
+        target: JWT_SECRET_KEY
+        uid: '1000'
+        mode: 0400
+
 
     environment:
       # ENV_MODE는 .env.dev / .env.prod 에서 주입 (dev | prod)
       - ENV_MODE=${ENV_MODE}
+      # [CORS] 프론트엔드 URL
+      - ALL_CORS_ORIGINS=${ALL_CORS_ORIGINS}
       # [RDS] AWS 엔드포인트
       - POSTGRES_HOST=${POSTGRES_HOST}
       - POSTGRES_PORT=5432
@@ -105,8 +112,14 @@ services:
         target: BUILDING_REGISTER_SERVICE_KEY
         uid: '1000'
         mode: 0400
+      - source: JWT_SECRET_KEY
+        target: JWT_SECRET_KEY
+        uid: '1000'
+        mode: 0400
+
     environment:
       - ENV_MODE=${ENV_MODE}
+      - ALL_CORS_ORIGINS=${ALL_CORS_ORIGINS}
       - POSTGRES_HOST=${POSTGRES_HOST}
       - POSTGRES_PORT=5432
       - POSTGRES_USER=${POSTGRES_USER}
@@ -144,3 +157,5 @@ secrets:
     file: ../secrets/PREPAYMENT_PASSWORD.txt
   BUILDING_REGISTER_SERVICE_KEY:
     file: ../secrets/BUILDING_REGISTER_SERVICE_KEY.txt
+  JWT_SECRET_KEY:
+    file: ../secrets/JWT_SECRET_KEY.txt
