@@ -53,7 +53,10 @@ services:
         target: JWT_SECRET_KEY
         uid: '1000'
         mode: 0400
-
+      - source: SMTP_PASSWORD
+        target: SMTP_PASSWORD
+        uid: '1000'
+        mode: 0400
 
     environment:
       # ENV_MODE는 .env.dev / .env.prod 에서 주입 (dev | prod)
@@ -72,6 +75,10 @@ services:
       # [S3] EC2에서는 IAM Role로 인증
       - AWS_REGION=ap-northeast-2
       - S3_BUCKET_NAME=${S3_BUCKET_NAME}
+      # [SMTP] 이메일 발송 설정
+      - SMTP_HOST=${SMTP_HOST}
+      - SMTP_PORT=${SMTP_PORT}
+      - SMTP_USER=${SMTP_USER}
 
     deploy:
       resources:
@@ -132,6 +139,10 @@ services:
         target: JWT_SECRET_KEY
         uid: '1000'
         mode: 0400
+      - source: SMTP_PASSWORD
+        target: SMTP_PASSWORD
+        uid: '1000'
+        mode: 0400
 
     environment:
       - ENV_MODE=${ENV_MODE}
@@ -145,6 +156,9 @@ services:
       - REDIS_TLS=true
       - AWS_REGION=ap-northeast-2
       - S3_BUCKET_NAME=${S3_BUCKET_NAME}
+      - SMTP_HOST=${SMTP_HOST}
+      - SMTP_PORT=${SMTP_PORT}
+      - SMTP_USER=${SMTP_USER}
     deploy:
       resources:
         reservations:
@@ -179,3 +193,5 @@ secrets:
     file: ../secrets/EAIS_PASSWORD.txt
   JWT_SECRET_KEY:
     file: ../secrets/JWT_SECRET_KEY.txt
+  SMTP_PASSWORD:
+    file: ../secrets/SMTP_PASSWORD.txt

@@ -22,18 +22,31 @@ jobs:
           enable-cache: true
           python-version: "3.12"
 
+      - name: Install dependencies
+        run: uv sync --frozen
+
       - name: Lint and Format check with Ruff
         run: |
           uv run ruff check . --output-format=github
           uv run ruff format . --check
 
-      - name: Install dependencies
-        run: uv sync --frozen
+      - name: Prepare environment variables
+        run: cp .env.example .env.local
 
-      - name: Run tests
+      - name: Start services
         env:
           JUSO_API_KEY: ${{ secrets.JUSO_API_KEY }}
-        run: cp .env.example .env.local && uv run pytest -v
+          SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
+        run: |
+          docker compose --env-file .env.local -f deploy/docker-compose.yml -f deploy/docker-compose.local.yml up -d --wait app db redis
+
+      - name: Run DB migrations
+        run: |
+          docker compose --env-file .env.local -f deploy/docker-compose.yml -f deploy/docker-compose.local.yml exec -T app alembic upgrade head
+
+      - name: Run tests
+        run: |
+          docker compose --env-file .env.local -f deploy/docker-compose.yml -f deploy/docker-compose.local.yml exec -T app pytest -p no:cacheprovider
 
   docker-build-test:
     runs-on: ubuntu-22.04

@@ -11,7 +11,10 @@ celery_app = Celery(
     broker=settings.redis_broker_url,
     backend=settings.redis_backend_url,
     # Worker 시작 시 자동으로 discover할 태스크 모듈 목록
-    include=["app.domains.checklist.tasks"],
+    include=[
+        "app.domains.checklist.tasks",
+        "app.domains.auth.tasks",
+    ],
 )
 
 celery_app.conf.update(

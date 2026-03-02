@@ -18,9 +18,7 @@ m ?= "update_schema"
 install:
 	uv sync
 
-# 테스트 및 린트 (로컬)
-test:
-	uv run pytest
+# 린트
 lint:
 	uv run ruff check . --fix
 	uv run ruff format .
@@ -35,6 +33,10 @@ up:
 # 종료
 down:
 	docker compose $(ENV_FILE) $(COMPOSE_BASE) $(COMPOSE_LOCAL) down
+
+# 테스트
+test:
+	docker compose $(ENV_FILE) $(COMPOSE_BASE) $(COMPOSE_LOCAL) exec app pytest tests/
 
 # 청소 (컨테이너, 볼륨, 이미지 찌꺼기 제거)
 # 개발하다가 DB 꼬였을 때 'make clean' 하면 초기화됨!

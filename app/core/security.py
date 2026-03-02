@@ -10,12 +10,18 @@ def verify_password(plain_password: str, hashed_password: str) -> bool:
     """
     사용자가 입력한 평문 비밀번호와 DB에 저장된 해시 비밀번호가 일치하는지 검증합니다.
 
-    Args:
+    Input:
         plain_password (str): 사용자가 입력한 평문 비밀번호
-        hashed_password (str): DB에 저장되어 있는 해시된 비밀번호
+        hashed_password (str): DB에 저장된 해시 비밀번호 문자열
 
-    Returns:
-        bool: 비밀번호가 일치하면 True, 그렇지 않으면 False
+    Output:
+        bool: 비밀번호가 일치하면 True, 불일치하면 False
+
+    Exception:
+        None: 특별히 발생하는 예외 없음
+
+    Description:
+        사용자가 입력한 평문 비밀번호와 DB에 저장된 해시 비밀번호가 일치하는지 bcrypt 알고리즘을 사용하여 검증합니다.
     """
     return bcrypt.checkpw(
         plain_password.encode("utf-8"), hashed_password.encode("utf-8")
@@ -26,11 +32,17 @@ def get_password_hash(password: str) -> str:
     """
     평문 비밀번호를 bcrypt 알고리즘으로 단방향 암호화(해싱)합니다.
 
-    Args:
-        password (str): 해싱할 평문 비밀번호
+    Input:
+        password (str): 암호화할 평문 비밀번호
 
-    Returns:
-        str: 해싱이 완료된 암호화 문자열
+    Output:
+        str: 무작위 솔트가 적용되어 해싱 처리된 비밀번호 문자열 (UTF-8)
+
+    Exception:
+        None: 특별히 발생하는 예외 없음
+
+    Description:
+        평문 비밀번호에 무작위 솔트(salt)를 부여하여 bcrypt 알고리즘으로 단방향 암호화(해싱)한 뒤, DB 저장을 위해 UTF-8 문자열로 디코딩하여 반환합니다.
     """
     # 무작위 솔트(salt)를 생성하여 비밀번호를 해싱합니다.
     salt = bcrypt.gensalt()
@@ -44,12 +56,18 @@ def create_access_token(data: dict, expires_delta: timedelta | None = None) -> s
     """
     사용자 정보와 만료 시간을 담은 JWT 액세스 토큰을 생성합니다.
 
-    Args:
-        data (dict): 토큰 페이로드에 담을 데이터 (예: {"sub": "user_id"})
-        expires_delta (timedelta | None, optional): 토큰 유효 기간. 지정하지 않으면 기본값을 사용합니다.
+    Input:
+        data (dict): 토큰 페이로드에 담을 사용자 정보 (예: sub)
+        expires_delta (timedelta | None): 토큰 만료 시간. 지정하지 않으면 설정 파일의 기본값을 사용합니다.
 
-    Returns:
-        str: 서명된 JWT 문자열
+    Output:
+        str: HS256 알고리즘 등으로 서명된 JWT(JSON Web Token) 문자열
+
+    Exception:
+        None: 특별히 발생하는 예외 없음
+
+    Description:
+        사용자 정보(payload)와 만료 시간(exp)을 포함한 JWT 액세스 토큰을 생성하고, 환경변수에 지정된 시크릿 키로 서명하여 반환합니다.
     """
     to_encode = data.copy()
 

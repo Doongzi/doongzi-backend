@@ -69,6 +69,12 @@ services:
       - BUILDING_REGISTER_SERVICE_KEY=${BUILDING_REGISTER_SERVICE_KEY}
       - EAIS_ID=${EAIS_ID}
       - EAIS_PASSWORD=${EAIS_PASSWORD}
+      # [SMTP]
+      - SMTP_HOST=${SMTP_HOST}
+      - SMTP_PORT=${SMTP_PORT}
+      - SMTP_USER=${SMTP_USER}
+      - SMTP_PASSWORD=${SMTP_PASSWORD}
+      - JWT_SECRET_KEY=${JWT_SECRET_KEY}
     depends_on:
       db:
         condition: service_healthy
@@ -105,6 +111,12 @@ services:
       - BUILDING_REGISTER_SERVICE_KEY=${BUILDING_REGISTER_SERVICE_KEY}
       - EAIS_ID=${EAIS_ID}
       - EAIS_PASSWORD=${EAIS_PASSWORD}
+      # [SMTP]
+      - SMTP_HOST=${SMTP_HOST}
+      - SMTP_PORT=${SMTP_PORT}
+      - SMTP_USER=${SMTP_USER}
+      - SMTP_PASSWORD=${SMTP_PASSWORD}
+      - JWT_SECRET_KEY=${JWT_SECRET_KEY}
     depends_on:
       redis:
         condition: service_healthy
