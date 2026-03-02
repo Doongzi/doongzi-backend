@@ -17,10 +17,10 @@
     8. 주소 선택 버튼 클릭
     9. 건축물대장 종류 탭 선택 → ag-grid 체크박스 → 담기
     10. 발급 신청 → 확인 → 신청내역 페이지 이동
-    11. 신청내역에서 '발급' 링크 클릭 → CDP printToPDF로 PDF 저장
+    11. 신청내역에서 '발급' 링크 클릭 → ClipReport pdfDownLoad() 호출 → PDF 저장
 """
 
-import base64
+import glob
 import logging
 import os
 import re
@@ -455,10 +455,10 @@ class BuildingLedgerBot:
             self.driver.execute_script("arguments[0].click();", popup_search_btn)
             time.sleep(self.SLEEP_PAGE_LOAD)
 
-            # 검색 결과 목록 로깅
+            # 검색 결과 목록 로깅 (addrList > ul > li 구조)
             results = self.driver.find_elements(
                 By.XPATH,
-                "//ul[contains(@class,'result')]//li | //div[contains(@class,'search_list')]//li",
+                "//div[contains(@class,'addrList')]//li",
             )
             self.logger.info("팝업 검색 결과 수: %d", len(results))
             for i, r in enumerate(results[:5]):
@@ -716,33 +716,55 @@ class BuildingLedgerBot:
             if len(handles) > 1:
                 self.driver.switch_to.window(handles[-1])
                 self.logger.info("보고서 뷰어 URL: %s", self.driver.current_url)
-            # 보고서 완전 렌더링 대기 (페이지 내 테이블·이미지 포함)
-            time.sleep(self.SLEEP_PAGE_LOAD * 2)
+            # ClipReport 뷰어 로딩 완료 대기.
+            # m_reportHashMap이 초기화되고 canvas가 렌더링(width > 0)되면 준비 완료.
+            # export 버튼은 자동화 환경에서 disabled 유지되므로 버튼 상태는 체크하지 않음.
+            WebDriverWait(self.driver, 60).until(
+                lambda d: d.execute_script(
+                    "var keys = Object.keys(window.m_reportHashMap || {});"
+                    "if (!keys.length) return false;"
+                    "var canvas = document.querySelector('canvas');"
+                    "return canvas && canvas.width > 0;"
+                )
+            )
+            self.logger.info("ClipReport 뷰어 렌더링 완료")
 
-            # CDP printToPDF: 현재 렌더된 HTML 보고서를 PDF로 변환
-            # eais.go.kr 보고서 뷰어(BCIAAA04V01)는 직접 파일 다운로드가 아닌
-            # HTML 렌더링 방식이므로 브라우저 다운로드 설정이 적용되지 않음
-            pdf_data = self.driver.execute_cdp_cmd(
-                "Page.printToPDF",
-                {
-                    "printBackground": True,
-                    "paperWidth": 8.27,  # A4 가로 (inches)
-                    "paperHeight": 11.69,  # A4 세로 (inches)
-                    "marginTop": 0.4,
-                    "marginBottom": 0.4,
-                    "marginLeft": 0.4,
-                    "marginRight": 0.4,
-                    "preferCSSPageSize": True,
-                },
+            # --incognito 에서 Chrome prefs가 무시되므로 CDP로 다운로드 경로 강제 지정.
+            # Page.setDownloadBehavior는 현재 탭(뷰어 창)에 적용됨.
+            self.driver.execute_cdp_cmd(
+                "Page.setDownloadBehavior",
+                {"behavior": "allow", "downloadPath": self.pdf_dir},
             )
-            pdf_bytes = base64.b64decode(pdf_data["data"])
+            self.logger.info("CDP 다운로드 경로 설정: %s", self.pdf_dir)
+
+            # 다운로드 전 pdf_dir의 현재 PDF 목록 스냅샷
+            before = set(glob.glob(os.path.join(self.pdf_dir, "*.pdf")))
+            self.driver.execute_script(
+                "var keys = Object.keys(m_reportHashMap);"
+                "m_reportHashMap[keys[0]].pdfDownLoad();"
+            )
+            self.logger.info("pdfDownLoad() 호출")
+
+            # 다운로드 완료 대기 (최대 60초):
+            # .crdownload 임시 파일이 사라지고 새 .pdf 파일이 생길 때까지 폴링
             pdf_filename = f"building_ledger_{self.timestamp}.pdf"
-            self.pdf_path = os.path.join(self.pdf_dir, pdf_filename)
-            with open(self.pdf_path, "wb") as f:
-                f.write(pdf_bytes)
-            self.logger.info(
-                "PDF 저장 완료 (%d bytes): %s", len(pdf_bytes), self.pdf_path
-            )
+            dest_path = os.path.join(self.pdf_dir, pdf_filename)
+            for _ in range(120):  # 0.5s × 120 = 60s
+                time.sleep(0.5)
+                crdownloads = glob.glob(os.path.join(self.pdf_dir, "*.crdownload"))
+                new_pdfs = set(glob.glob(os.path.join(self.pdf_dir, "*.pdf"))) - before
+                if new_pdfs and not crdownloads:
+                    downloaded = sorted(new_pdfs, key=os.path.getmtime)[-1]
+                    os.rename(downloaded, dest_path)
+                    self.pdf_path = dest_path
+                    self.logger.info(
+                        "PDF 저장 완료 (%d bytes): %s",
+                        os.path.getsize(dest_path),
+                        dest_path,
+                    )
+                    break
+            else:
+                self.logger.error("PDF 다운로드 타임아웃 (60초)")
 
         if not self.run_step(11, "pdf_downloaded", step11, None, ""):
             return None
