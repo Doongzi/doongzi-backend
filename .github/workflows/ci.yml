@@ -46,7 +46,7 @@ jobs:
 
       - name: Run tests
         run: |
-          docker compose --env-file .env.local -f deploy/docker-compose.yml -f deploy/docker-compose.local.yml exec -T app pytest
+          docker compose --env-file .env.local -f deploy/docker-compose.yml -f deploy/docker-compose.local.yml exec -T app pytest -p no:cacheprovider
 
   docker-build-test:
     runs-on: ubuntu-22.04
