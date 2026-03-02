@@ -40,6 +40,10 @@ jobs:
         run: |
           docker compose --env-file .env.local -f deploy/docker-compose.yml -f deploy/docker-compose.local.yml up -d --wait app db redis
 
+      - name: Run DB migrations
+        run: |
+          docker compose --env-file .env.local -f deploy/docker-compose.yml -f deploy/docker-compose.local.yml exec -T app alembic upgrade head
+
       - name: Run tests
         run: |
           docker compose --env-file .env.local -f deploy/docker-compose.yml -f deploy/docker-compose.local.yml exec -T app pytest
