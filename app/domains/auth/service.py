@@ -1,0 +1,115 @@
+import secrets
+import uuid
+from redis.asyncio import Redis
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.exceptions import InternalServerErrorException
+from app.domains.auth.exceptions import (
+    EmailRateLimitException,
+    EmailAlreadyExistsException,
+    UserNotFoundByEmailException,
+    SocialUserPasswordResetException,
+)
+from app.models.enums import EmailPurposeEnum, ProviderEnum
+from app.models.user import User
+from app.domains.auth.tasks import send_email_task
+
+
+EMAIL_SEND_RATE_LIMIT = 60  # 1분(60초) 동안 동일 이메일로 발송 제한
+EMAIL_VERIFY_TTL = 180  # 이메일 인증 코드의 TTL(Time To Live, 유효 기간) (3분)
+PASSWORD_RESET_TTL = 1800  # 비밀번호 재설정 토큰의 TTL(Time To Live, 유효 기간) (30분)
+
+
+async def process_email_sending(
+    db: AsyncSession, redis: Redis, email: str, purpose: EmailPurposeEnum
+) -> None:
+    """
+    Input:
+        - db (AsyncSession): 데이터베이스 비동기 세션
+        - redis (Redis): 비동기 레디스 클라이언트
+        - email (str): 사용자가 입력한 이메일
+        - purpose (EmailPurposeEnum): 이메일 발송 목적(회원가입, 비밀번호 재설정)
+
+    Output:
+        - None: 발송 처리가 정상적으로 완료되면 반환값 없음
+
+    Exception:
+        - AppBaseException(429): 1분 이내에 이메일 발송을 재요청한 경우
+        - AppBaseException(400): 회원가입 시 이미 존재하는 이메일인 경우
+        - AppBaseException(400): 비밀번호 재설정 시 가입되지 않았거나 소셜 계정인 경우
+        - AppBaseException(500): 브로커 연결 장애 등으로 태스크 발행 실패 시
+
+    Description:
+        - 이메일 발송 전 Redis SET NX를 이용해 원자적으로 1분 Rate Limiting을 확인합니다.
+        - 목적에 맞는 DB 상태 검증 후, 안전한 난수(secrets) 또는 UUID를 생성해 Redis에 적재하고 Celery 큐를 호출합니다.
+    """
+    rate_limit_key = f"auth:rate_limit:email_send:{email}"
+
+    # 이메일 발송 Rate Limit 검증 (1분에 1회 제한)
+    was_set = await redis.set(rate_limit_key, "1", ex=EMAIL_SEND_RATE_LIMIT, nx=True)
+    if not was_set:
+        raise EmailRateLimitException()
+
+    try:
+        # 유저 정보 조회
+        stmt = select(User).where(User.email == email)
+        result = await db.execute(stmt)
+        user = result.scalar_one_or_none()
+
+        # 회원가입인 경우 이미 존재하는 이메일인지 검증
+        if purpose == EmailPurposeEnum.SIGNUP:
+            if user:
+                raise EmailAlreadyExistsException()
+
+            # 6자리 난수 생성(100000~999999)
+            payload = str(secrets.randbelow(900000) + 100000)
+            storage_key = f"auth:email_verify:{email}"
+            ttl = EMAIL_VERIFY_TTL
+
+        # 비밀번호 재설정인 경우 가입되지 않은 이메일인지 검증
+        elif purpose == EmailPurposeEnum.PASSWORD_RESET:
+            if not user:
+                raise UserNotFoundByEmailException()
+
+            if user.provider != ProviderEnum.LOCAL:
+                raise SocialUserPasswordResetException()
+
+            # 고유 토큰 생성
+            payload = str(uuid.uuid4())
+            storage_key = f"auth:password_reset:{email}"
+            ttl = PASSWORD_RESET_TTL
+
+        else:
+            raise ValueError("지원하지 않는 이메일 발송 목적입니다.")
+
+        # 생성된 인증/검증 키를 Redis에 적재 (Rate Limit 키는 이미 적재됨)
+        await redis.set(storage_key, payload, ex=ttl)
+
+        # Celery 태스크 발행
+        send_email_task.delay(email=email, purpose=purpose.value, payload=payload)
+
+    except Exception as e:
+        # 비즈니스 예외(400)나 Celery 브로커 장애 발생 시,
+        # 이미 설정된 Rate Limit 키와 스토리지 키를 즉시 삭제(롤백)하여 유저의 재시도를 보장합니다.
+        async with redis.pipeline() as pipe:
+            pipe.delete(rate_limit_key)
+            if "storage_key" in locals():
+                pipe.delete(storage_key)
+            await pipe.execute()
+
+        # 이미 우리가 정의한 비즈니스 커스텀 예외라면 그대로 다시 던짐
+        if isinstance(
+            e,
+            (
+                EmailAlreadyExistsException,
+                UserNotFoundByEmailException,
+                SocialUserPasswordResetException,
+            ),
+        ):
+            raise e
+
+        # 그 외에 예측하지 못한 시스템/브로커 에러는 500 에러로 감싸서 던짐
+        raise InternalServerErrorException(
+            detail="이메일 발송 대기열(Queue) 등록에 실패했습니다. 잠시 후 다시 시도해 주세요."
+        )

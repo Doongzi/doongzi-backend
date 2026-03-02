@@ -7,6 +7,8 @@ from .enums import (
     PropertyTypeEnum,
     DocumentTypeEnum,
     RiskLevelEnum,
+    UserRoleEnum,
+    EmailPurposeEnum,
 )
 
 from .user import User, Issue
@@ -25,6 +27,8 @@ __all__ = [
     "PropertyTypeEnum",
     "DocumentTypeEnum",
     "RiskLevelEnum",
+    "UserRoleEnum",
+    "EmailPurposeEnum",
     # Models
     "User",
     "Issue",
