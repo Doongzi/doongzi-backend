@@ -429,7 +429,9 @@ class BuildingLedgerBot:
             self.driver.execute_script("arguments[0].click();", keyword_input)
             keyword_input.clear()
             # 도로명 + 번지만 입력 (예: '봉은사로 524')
-            road_name = " ".join(address.split()[-2:])
+            # 쉼표 앞부분(층·호수 제거) 후 마지막 2토큰 = 도로명 + 번지
+            # 예: '국회대로53길 24-12, 제4층 제403호' → '국회대로53길 24-12'
+            road_name = " ".join(address.split(",")[0].split()[-2:])
             keyword_input.send_keys(road_name)
             self.logger.info("주소 입력: %s", road_name)
             time.sleep(self.SLEEP_INPUT)
@@ -534,14 +536,23 @@ class BuildingLedgerBot:
                 # 건수가 0이 아닌 탭 선택 (숫자만 추출)
                 nums = re.findall(r"\d+", tab_text)
                 if nums and int(nums[0]) > 0:
-                    self.driver.execute_script("arguments[0].click();", tab)
+                    # JS click은 프레임워크 이벤트를 발동하지 못하므로 ActionChains 사용
+                    self.driver.execute_script(
+                        "arguments[0].scrollIntoView({block:'center'});", tab
+                    )
+                    time.sleep(0.3)
+                    ActionChains(self.driver).move_to_element(tab).click().perform()
                     self.logger.info("탭 선택: %s", tab_text)
                     selected = True
                     break
             if not selected:
                 self.logger.info("모든 탭 건수 0 → 첫 번째 탭 클릭")
                 if tab_items:
-                    self.driver.execute_script("arguments[0].click();", tab_items[0])
+                    self.driver.execute_script(
+                        "arguments[0].scrollIntoView({block:'center'});", tab_items[0]
+                    )
+                    time.sleep(0.3)
+                    ActionChains(self.driver).move_to_element(tab_items[0]).click().perform()
             time.sleep(self.SLEEP_PAGE_LOAD)
 
             # ag-grid 건물 목록 로깅
@@ -557,11 +568,15 @@ class BuildingLedgerBot:
             # 각 탭마다 별도의 .compSelTblBody 컨테이너 존재 (비활성 탭은 display:none)
             # ag-row[row-index='0']이 left-pinned(ag-hidden)/center/right-pinned 3개 컨테이너에 모두 존재하므로
             # 반드시 visible compSelTblBody 내부로 범위를 한정해야 함
+            # 탭 전환 후 active compSelTblBody 대기
+            # 프레임워크에 따라 'display:none' 또는 'display: none' 사용 가능
             active_tab_body = self.wait.until(
                 EC.presence_of_element_located(
                     (
                         By.XPATH,
-                        "//div[contains(@class,'compSelTblBody') and not(contains(@style,'display: none'))]",
+                        "//div[contains(@class,'compSelTblBody')"
+                        " and not(contains(@style,'display:none'))"
+                        " and not(contains(@style,'display: none'))]",
                     )
                 )
             )
@@ -758,7 +773,7 @@ if __name__ == "__main__":
     start_time = time.time()
     bot = BuildingLedgerBot(headless=True)
     try:
-        pdf = bot.run("서울특별시 강남구 봉은사로 524")
+        pdf = bot.run("서울특별시 영등포구 국회대로53길 24-12, 제4층 제403호")
         if pdf:
             bot.logger.info("===== PDF 저장 완료: %s =====", pdf)
         else:
