@@ -552,7 +552,9 @@ class BuildingLedgerBot:
                         "arguments[0].scrollIntoView({block:'center'});", tab_items[0]
                     )
                     time.sleep(0.3)
-                    ActionChains(self.driver).move_to_element(tab_items[0]).click().perform()
+                    ActionChains(self.driver).move_to_element(
+                        tab_items[0]
+                    ).click().perform()
             time.sleep(self.SLEEP_PAGE_LOAD)
 
             # ag-grid 건물 목록 로깅
