@@ -24,11 +24,8 @@ jobs:
 
       - name: Lint and Format check with Ruff
         run: |
-          uv run ruff check . --output-format=github
-          uv run ruff format . --check
-
-      - name: Install dependencies
-        run: uv sync --frozen
+          uvx ruff check . --output-format=github
+          uvx ruff format . --check
 
       - name: Prepare environment variables
         run: cp .env.example .env.local
