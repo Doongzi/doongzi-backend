@@ -25,7 +25,7 @@ async def send_email(
     request: EmailSendRequest,
     db: AsyncSession = Depends(get_db),
     redis: Redis = Depends(get_redis),
-):
+) -> BaseResponse[EmailSendData]:
     """
     Input:
         - request (EmailSendRequest): 이메일 및 발송 목적 데이터
