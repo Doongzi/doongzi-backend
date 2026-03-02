@@ -41,6 +41,14 @@ services:
         target: BUILDING_REGISTER_SERVICE_KEY
         uid: '1000'
         mode: 0400
+      - source: EAIS_ID
+        target: EAIS_ID
+        uid: '1000'
+        mode: 0400
+      - source: EAIS_PASSWORD
+        target: EAIS_PASSWORD
+        uid: '1000'
+        mode: 0400
       - source: JWT_SECRET_KEY
         target: JWT_SECRET_KEY
         uid: '1000'
@@ -112,6 +120,14 @@ services:
         target: BUILDING_REGISTER_SERVICE_KEY
         uid: '1000'
         mode: 0400
+      - source: EAIS_ID
+        target: EAIS_ID
+        uid: '1000'
+        mode: 0400
+      - source: EAIS_PASSWORD
+        target: EAIS_PASSWORD
+        uid: '1000'
+        mode: 0400
       - source: JWT_SECRET_KEY
         target: JWT_SECRET_KEY
         uid: '1000'
@@ -157,5 +173,9 @@ secrets:
     file: ../secrets/PREPAYMENT_PASSWORD.txt
   BUILDING_REGISTER_SERVICE_KEY:
     file: ../secrets/BUILDING_REGISTER_SERVICE_KEY.txt
+  EAIS_ID:
+    file: ../secrets/EAIS_ID.txt
+  EAIS_PASSWORD:
+    file: ../secrets/EAIS_PASSWORD.txt
   JWT_SECRET_KEY:
     file: ../secrets/JWT_SECRET_KEY.txt

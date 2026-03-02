@@ -67,6 +67,8 @@ services:
       - PAYMENT_CODE_2=${PAYMENT_CODE_2}
       - PREPAYMENT_PASSWORD=${PREPAYMENT_PASSWORD}
       - BUILDING_REGISTER_SERVICE_KEY=${BUILDING_REGISTER_SERVICE_KEY}
+      - EAIS_ID=${EAIS_ID}
+      - EAIS_PASSWORD=${EAIS_PASSWORD}
     depends_on:
       db:
         condition: service_healthy
@@ -101,6 +103,8 @@ services:
       - PAYMENT_CODE_2=${PAYMENT_CODE_2}
       - PREPAYMENT_PASSWORD=${PREPAYMENT_PASSWORD}
       - BUILDING_REGISTER_SERVICE_KEY=${BUILDING_REGISTER_SERVICE_KEY}
+      - EAIS_ID=${EAIS_ID}
+      - EAIS_PASSWORD=${EAIS_PASSWORD}
     depends_on:
       redis:
         condition: service_healthy
