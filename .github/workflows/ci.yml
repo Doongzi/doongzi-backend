@@ -22,10 +22,13 @@ jobs:
           enable-cache: true
           python-version: "3.12"
 
+      - name: Install dependencies
+        run: uv sync --frozen
+
       - name: Lint and Format check with Ruff
         run: |
-          uvx ruff check . --output-format=github
-          uvx ruff format . --check
+          uv run ruff check . --output-format=github
+          uv run ruff format . --check
 
       - name: Prepare environment variables
         run: cp .env.example .env.local
