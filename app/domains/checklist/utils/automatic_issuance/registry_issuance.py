@@ -147,10 +147,9 @@ class SimpleIrosBot:
             ("일반 클릭", lambda e: e.click()),
             (
                 "ActionChains",
-                lambda e: ActionChains(self.driver)
-                .move_to_element(e)
-                .click()
-                .perform(),
+                lambda e: (
+                    ActionChains(self.driver).move_to_element(e).click().perform()
+                ),
             ),
         ]
 
@@ -296,12 +295,14 @@ class SimpleIrosBot:
         try:
             self.logger.info(f"그리드 {grid_id} 데이터 행 렌더링 대기 시작")
             WebDriverWait(self.driver, timeout).until(
-                lambda d: len(
-                    d.find_elements(
-                        By.CSS_SELECTOR, f"#{grid_id} tbody tr.grid_body_row"
+                lambda d: (
+                    len(
+                        d.find_elements(
+                            By.CSS_SELECTOR, f"#{grid_id} tbody tr.grid_body_row"
+                        )
                     )
+                    > 0
                 )
-                > 0
             )
             row_count = len(
                 self.driver.find_elements(
