@@ -79,7 +79,8 @@ def send_email_task(self, email: str, purpose: str, payload: str) -> None:
         - smtplib.SMTPException, ConnectionError: 발송 실패 시 autoretry 및 on_failure 메커니즘 가동
 
     Description:
-        - SMTP를 통해 이메일을 전송합니다. 일시적 네트워크 장애 시 1회 재시도합니다.
+        - SMTP를 통해 이메일을 전송합니다. Context Manager를 활용하여 예외 발생 시에도
+        안전하게 서버 연결을 종료하며, 일시적 네트워크 장애 시 Celery가 1회 자동 재시도합니다.
     """
     settings = get_settings()
 
@@ -96,9 +97,8 @@ def send_email_task(self, email: str, purpose: str, payload: str) -> None:
     msg["Subject"] = subject
     msg.attach(MIMEText(content, "plain", "utf-8"))
 
-    # SMTP 서버 연결 및 전송 (autoretry_for가 예외를 자동 감지하여 재시도함)
-    server = smtplib.SMTP(settings.SMTP_HOST, settings.SMTP_PORT)
-    server.starttls()
-    server.login(settings.SMTP_USER, settings.SMTP_PASSWORD)
-    server.sendmail(settings.SMTP_USER, email, msg.as_string())
-    server.quit()
+    # 예외 발생 시 연결 자동 종료 및 re-raise 되어 Celery의 autoretry 메커니즘이 작동합니다.
+    with smtplib.SMTP(settings.SMTP_HOST, settings.SMTP_PORT) as server:
+        server.starttls()
+        server.login(settings.SMTP_USER, settings.SMTP_PASSWORD)
+        server.sendmail(settings.SMTP_USER, email, msg.as_string())
