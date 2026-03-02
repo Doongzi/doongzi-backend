@@ -41,6 +41,9 @@ class SimpleIrosBot:
     SLEEP_PAGE_TRANSITION = 4  # 페이지 전환 후 대기
     SLEEP_GRID_RENDER = 5  # 그리드 렌더링 대기
 
+    # 재시도 상수
+    MAX_PAGE_LIMIT_RETRIES = 50  # 100매↑ 팝업 재시도 최대 횟수
+
     def __init__(self, headless: bool = True) -> None:
         """
         IROS 자동화 봇을 초기화합니다.
@@ -60,7 +63,10 @@ class SimpleIrosBot:
             - 현재 코드 스냅샷을 세션 디렉토리에 복사합니다.
         """
         self.timestamp = time.strftime("%Y%m%d_%H%M%S")
-        self.session_dir = f"debug_outputs/simple_run_{self.timestamp}"
+        _script_dir = os.path.dirname(os.path.abspath(__file__))
+        self.session_dir = os.path.join(
+            _script_dir, f"debug_outputs/simple_run_{self.timestamp}"
+        )
         os.makedirs(self.session_dir, exist_ok=True)
 
         # 로거 설정
@@ -456,7 +462,7 @@ class SimpleIrosBot:
         return True
 
     def process_to_payment(
-        self, address: str = "서울특별시 은평구 역촌동 83-50 1층101호"
+        self, address: str = "서울특별시 영등포구 국회대로53길 24-12, 제4층 제403호"
     ) -> bool:
         """
         주소 입력부터 결제대상 확인 페이지까지 자동화를 수행합니다.
@@ -518,7 +524,7 @@ class SimpleIrosBot:
             addr_input.click()
             addr_input.send_keys(cleaned_address + Keys.RETURN)
             # WebSquare 그리드 렌더링 대기 (실험: readyState + 그리드 행 체크)
-            if not self.wait_for_grid_ready(self.SRCH_GRID, timeout=10):
+            if not self.wait_for_grid_ready(self.SRCH_GRID, timeout=30):
                 self.logger.warning("그리드 렌더링 대기 실패 - 폴백으로 sleep(2) 추가")
                 time.sleep(2)
 
@@ -615,7 +621,31 @@ class SimpleIrosBot:
             return False
 
         # 8단계: 용도 페이지에서 공동담보/전세목록, 매매목록 체크 + 다음
+        PROP_GRID_ID = "mf_wfm_potal_main_wfm_content_wq_uuid_9553"
+        BTN_AREA_ID = "mf_wfm_potal_main_wfm_content_grp_bottom_btn"
+
         def step8():
+            # 집합건물(아파트 등)에서는 발급 옵션 페이지 진입 후 하단 버튼 영역이
+            # 숨겨진 채로 나타남. 부동산 그리드 행을 클릭해야 섹션이 활성화됨.
+            # (비집합건물은 버튼 영역이 처음부터 visible → 즉시 통과)
+            try:
+                WebDriverWait(self.driver, 3).until(
+                    EC.visibility_of_element_located((By.ID, BTN_AREA_ID))
+                )
+                self.logger.info("하단 버튼 영역 활성화 상태 확인")
+            except TimeoutException:
+                self.logger.info("하단 버튼 영역 비활성 → 부동산 그리드 행 클릭 시도")
+                try:
+                    row = self.driver.find_element(
+                        By.CSS_SELECTOR,
+                        f"#{PROP_GRID_ID} .grid_body_row",
+                    )
+                    self.driver.execute_script("arguments[0].click();", row)
+                    self.logger.info("부동산 그리드 행 클릭 완료")
+                    time.sleep(self.SLEEP_PAGE_TRANSITION)
+                except Exception as e:
+                    self.logger.warning(f"부동산 그리드 행 클릭 실패: {e}")
+
             for cb_id, name in [
                 (self.CHECKBOX_JDGB, "공동담보/전세목록"),
                 (self.CHECKBOX_TRADE, "매매목록"),
@@ -633,10 +663,16 @@ class SimpleIrosBot:
             time.sleep(self.SLEEP_PAGE_TRANSITION)
 
         def verify8():
-            if self.element_exists(By.XPATH, "//*[contains(text(), '공개여부')]"):
+            try:
+                self.wait.until(
+                    EC.presence_of_element_located(
+                        (By.XPATH, "//*[contains(text(), '공개여부')]")
+                    )
+                )
                 return True
-            self.logger.error("주민번호 공개여부 페이지가 아님")
-            return False
+            except TimeoutException:
+                self.logger.error("주민번호 공개여부 페이지가 아님")
+                return False
 
         if not self.run_step(
             8,
@@ -647,7 +683,9 @@ class SimpleIrosBot:
         ):
             return False
 
-        # 9단계: 공동담보/매매목록 있으면 전부 체크 + 주민번호 공개여부 → 다음
+        # 9단계: 공동담보/매매목록 있으면 전부 체크 + 주민번호 공개여부 선택 → 다음
+        RADIO_MIPUBLIC_ID = "mf_wfm_potal_main_wfm_content_rad_enr_no_publc_yn_input_0"
+
         def step9():
             # 공동담보/매매목록 테이블 체크박스 전부 체크
             detail_cbs = self.driver.find_elements(
@@ -657,24 +695,141 @@ class SimpleIrosBot:
             checked_count = 0
             for cb in detail_cbs:
                 if not cb.is_selected():
-                    self.smart_click(cb, "공동담보/매매 항목")
+                    # WebSquare w2grid_embedded_check는 ActionChains으로는 내부
+                    # data model이 갱신되지 않아 JS click 직접 사용
+                    self.driver.execute_script("arguments[0].click();", cb)
+                    self.logger.info("클릭 성공: 공동담보/매매 항목 -> JavaScript")
                     checked_count += 1
                     time.sleep(self.SLEEP_INPUT)
             self.logger.info(f"공동담보/매매 체크: {checked_count}건 신규 체크")
+
+            # (주민)등록번호 공개여부 라디오버튼 '미공개' 선택.
+            # 공동담보/매매 항목이 있는 경우 이 radio가 필수 선택이며,
+            # 선택하지 않으면 다음 버튼 클릭이 validation에 막힘.
+            # WebSquare radio는 input 직접 클릭이 아닌 label 클릭으로 이벤트가 발화됨.
+            try:
+                label = self.driver.find_element(
+                    By.CSS_SELECTOR, f"label[for='{RADIO_MIPUBLIC_ID}']"
+                )
+                self.driver.execute_script("arguments[0].click();", label)
+                self.logger.info("공개여부 '미공개' 라디오 선택 완료")
+                time.sleep(self.SLEEP_INPUT)
+            except Exception as e:
+                self.logger.warning(
+                    f"공개여부 라디오 선택 실패 (항목 없을 수 있음): {e}"
+                )
+
             self.driver.execute_script(
                 "window.scrollTo(0, document.body.scrollHeight);"
             )
             time.sleep(self.SLEEP_SCROLL)
             self.click_next_button()
-            self.wait_for_loading()
-            time.sleep(self.SLEEP_GRID_RENDER)
+
+            # 문서 매수 관련 팝업 처리.
+            # IROS 내부 계산 오류로 동일 항목도 실행 시마다 결과가 달라질 수 있음.
+            # - 20매 이상: "계속 진행 하시겠습니까?" → "예"(btn_yes3) 클릭 → 정상 진행
+            # - 100매 이상: "열람·발급하실 수 없습니다." → 팝업 닫기 후 다음 버튼 재클릭
+            # 팝업 닫으면 동일 페이지(다음 버튼 있는 페이지)로 복귀하므로 loop 내 재시도 가능
+            for attempt in range(1, self.MAX_PAGE_LIMIT_RETRIES + 1):
+                self.wait_for_loading()
+                time.sleep(self.SLEEP_GRID_RENDER)
+
+                yes_btns = self.driver.find_elements(
+                    By.XPATH, "//a[contains(@id, 'btn_yes3')]"
+                )
+                if yes_btns:
+                    # 20매 이상 팝업 → '예' 클릭 후 정상 진행
+                    self.driver.execute_script("arguments[0].click();", yes_btns[0])
+                    self.logger.info("대용량 문서 확인 팝업(20매↑) → '예' 클릭")
+                    self.wait_for_loading()
+                    time.sleep(self.SLEEP_PAGE_TRANSITION)
+                    break
+
+                block_els = self.driver.find_elements(
+                    By.XPATH,
+                    "//*[contains(., '100매 이상') and contains(., '수 없습니다')]",
+                )
+                if block_els:
+                    # 100매 이상 팝업 → 닫기 후 다음 버튼 재클릭
+                    self.logger.warning(
+                        f"100매↑ 팝업 발생 (attempt {attempt}/{self.MAX_PAGE_LIMIT_RETRIES})"
+                        " — 팝업 닫고 재시도"
+                    )
+                    close_btn = (
+                        self.find_visible("//a[contains(@id, 'btn_ok')]")
+                        or self.find_visible("//a[contains(@id, 'btn_confirm1')]")
+                        or self.find_visible("//a[contains(@id, 'btn_confirm')]")
+                    )
+                    if close_btn:
+                        self.logger.info(
+                            f"팝업 닫기 버튼 ID: {close_btn.get_attribute('id')}"
+                        )
+                        self.driver.execute_script(
+                            "arguments[0].click();", close_btn
+                        )
+                    else:
+                        self.logger.warning(
+                            "100매↑ 팝업 닫기 버튼을 찾을 수 없음 — ESC 시도"
+                        )
+                        self.driver.find_element(
+                            By.TAG_NAME, "body"
+                        ).send_keys(Keys.ESCAPE)
+                    time.sleep(self.SLEEP_CLICK)
+                    self.click_next_button()
+                    continue
+
+                # 팝업 없음 → 정상 페이지 전환
+                break
+            else:
+                raise RuntimeError(
+                    f"IROS 자동 발급 불가: 100매↑ 팝업이 {self.MAX_PAGE_LIMIT_RETRIES}회 "
+                    "연속 발생했습니다. 수동으로 발급해주세요."
+                )
+
+            # 공동담보/매매 항목이 있는 경우 중간 확인 페이지가 복수로 나타날 수 있음.
+            # (공동담보목록 확인, 매매목록 확인 각 페이지마다 주민번호 공개여부 선택 포함)
+            # btn_bpay가 나타날 때까지 다음 버튼 반복 클릭.
+            MAX_MIDDLE_PAGES = 5
+            for mid_idx in range(MAX_MIDDLE_PAGES):
+                if self.element_exists(
+                    By.ID, "mf_wfm_potal_main_wfm_content_btn_bpay"
+                ):
+                    break
+                self.logger.info(
+                    f"공개여부 확인 중간 페이지 감지 "
+                    f"({mid_idx + 1}/{MAX_MIDDLE_PAGES}) → 다음 클릭"
+                )
+                # 중간 페이지마다 미공개 라디오 재선택
+                try:
+                    label = self.driver.find_element(
+                        By.CSS_SELECTOR, f"label[for='{RADIO_MIPUBLIC_ID}']"
+                    )
+                    self.driver.execute_script("arguments[0].click();", label)
+                except Exception:
+                    pass
+                self.click_next_button()
+                self.wait_for_loading()
+                time.sleep(self.SLEEP_PAGE_TRANSITION)
+            else:
+                raise RuntimeError(
+                    f"중간 페이지가 {MAX_MIDDLE_PAGES}회 연속 나타나 "
+                    "결제대상 확인 페이지(btn_bpay) 도달 실패"
+                )
 
         def verify9():
             # 결제대상 확인 페이지 진입 확인
-            if self.element_exists(By.XPATH, "//*[contains(text(), '결제대상 확인')]"):
+            # btn_bpay(결제 버튼) 존재 여부로 판단
+            # (btn_bpay_list는 이전 페이지에도 존재하므로 구분 필요)
+            try:
+                self.wait.until(
+                    EC.presence_of_element_located(
+                        (By.ID, "mf_wfm_potal_main_wfm_content_btn_bpay")
+                    )
+                )
                 return True
-            self.logger.error("결제대상 확인 페이지가 아님")
-            return False
+            except TimeoutException:
+                self.logger.error("결제대상 확인 페이지가 아님 (btn_bpay 없음)")
+                return False
 
         if not self.run_step(
             9, "before_payment", step9, verify9, "결제대상 확인 페이지 진입 확인"
