@@ -79,6 +79,8 @@ class Settings(BaseSettings):
 
     # [건축물대장 발급 자동화]
     BUILDING_REGISTER_SERVICE_KEY: str
+    EAIS_ID: str
+    EAIS_PASSWORD: str
 
     # [CORS]
     ALL_CORS_ORIGINS: str | list[str] = []
