@@ -40,7 +40,19 @@ FIXTURE_MAP = {
 
 
 def _make_handler(overrides: dict[str, str] | None = None):
-    """actionId별 JSON fixture를 반환하는 mock handler."""
+    """
+    actionId별 JSON fixture를 반환하는 mock handler를 생성한다.
+
+    Input:
+        overrides (dict[str, str] | None): 특정 API의 fixture 이름을 오버라이드
+
+    Output:
+        Callable[[httpx.Request], httpx.Response]: mock transport용 handler 함수
+
+    Description:
+        - FIXTURE_MAP에 정의된 actionId 접미사별로 해당 fixture를 반환한다.
+        - overrides로 특정 API의 응답을 빈 결과 등으로 대체할 수 있다.
+    """
     overrides = overrides or {}
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -66,7 +78,22 @@ def _make_query(
     building_name: str = "신화아트빌",
     ho: str | None = "101",
 ) -> EnrichedPriceQuery:
-    """테스트용 EnrichedPriceQuery."""
+    """
+    테스트용 EnrichedPriceQuery를 생성한다.
+
+    Input:
+        bjdong_code (str): 법정동코드 (기본값: "1130510300")
+        bonbun (str): 본번 (기본값: "50")
+        bubun (str): 부번 (기본값: "8")
+        building_name (str): 건물명 (기본값: "신화아트빌")
+        ho (str | None): 호 번호 (기본값: "101")
+
+    Output:
+        EnrichedPriceQuery: 테스트용 쿼리 객체
+
+    Description:
+        - 강북구 수유동 50-8 신화아트빌을 기본 주소로 사용한다.
+    """
     addr = ResolvedAddress(
         road_address="서울특별시 강북구 한천로 1049",
         jibun_address="서울특별시 강북구 수유동 50-8",

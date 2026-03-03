@@ -94,7 +94,16 @@ from app.domains.checklist.utils.price.clients.hometax_client import HometaxClie
 
 @pytest.fixture
 async def hometax_client():
-    """실제 홈택스 API를 호출하는 HometaxClient를 생성한다."""
+    """
+    실제 홈택스 API를 호출하는 HometaxClient를 생성한다.
+
+    Output:
+        HometaxClient: 실제 API를 호출하는 클라이언트 인스턴스
+
+    Description:
+        - httpx.AsyncClient를 내부적으로 생성하여 HometaxClient에 주입한다.
+        - fixture 종료 시 http 클라이언트가 자동으로 닫힌다.
+    """
     async with httpx.AsyncClient() as http:
         yield HometaxClient(http_client=http)
 
@@ -374,7 +383,14 @@ class TestHometaxApiResponseStructure:
 if __name__ == "__main__":
     import asyncio
 
-    async def main():
+    async def main() -> None:
+        """
+        HometaxClient 통합 테스트를 직접 실행한다.
+
+        Description:
+            - 모든 API 단계(R01~R06)와 전체 체인(_do_fetch)을 순차 테스트한다.
+            - pytest 없이 `python test_hometax_client_integration.py`로 실행 가능.
+        """
         print("=" * 60)
         print("HometaxClient 통합 테스트")
         print("=" * 60)

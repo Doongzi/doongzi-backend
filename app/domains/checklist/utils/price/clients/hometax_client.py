@@ -82,7 +82,18 @@ class HometaxClient(BaseClient):
     # ─── 주소키 추출 ──────────────────────────────────────
 
     def _extract_address_key(self, address: ResolvedAddress) -> dict:
-        """법정동코드(10자리) + 본번/부번을 추출한다."""
+        """
+        ResolvedAddress에서 홈택스 API 호출에 필요한 주소 키를 추출한다.
+
+        Input:
+            address (ResolvedAddress): 파싱된 주소 정보
+
+        Output:
+            dict: ld_cd(법정동코드), bunj(본번), ho(부번), building_name 포함
+
+        Description:
+            - 법정동코드(10자리), 본번/부번을 추출하여 R01 API 호출에 사용한다.
+        """
         return {
             "ld_cd": address.bjdong_code,
             "bunj": address.bonbun or "0",
@@ -93,19 +104,22 @@ class HometaxClient(BaseClient):
     # ─── 공통 API 호출 ────────────────────────────────────
 
     async def _call_action(self, action_suffix: str, body: dict) -> dict:
-        """hometax wqAction.do에 JSON POST 요청을 보낸다.
+        """
+        홈택스 wqAction.do 엔드포인트에 JSON POST 요청을 보낸다.
 
-        Parameters
-        ----------
-        action_suffix : str
-            "R01", "R02", ... "R06" 등 actionId 접미사.
-        body : dict
-            dma_search_s1 또는 dma_search_s2 에 해당하는 JSON body.
+        Input:
+            action_suffix (str): "R01", "R02", ... "R06" 등 actionId 접미사
+            body (dict): dma_search_s1 또는 dma_search_s2에 해당하는 JSON body
 
-        Returns
-        -------
-        dict
-            API 응답 JSON.
+        Output:
+            dict: API 응답 JSON
+
+        Exception:
+            httpx.HTTPStatusError: HTTP 상태 코드가 4xx/5xx인 경우 발생
+
+        Description:
+            - actionId는 ACTION_PREFIX + action_suffix 형태로 조합된다.
+            - screenId, popupYn 등 공통 파라미터를 쿼리스트링으로 전달한다.
         """
         params = {
             "actionId": f"{self.ACTION_PREFIX}{action_suffix}",
@@ -126,7 +140,18 @@ class HometaxClient(BaseClient):
     # ─── Step 1: R01 건물 목록 조회 ───────────────────────
 
     async def _search_buildings(self, addr_key: dict) -> list[dict]:
-        """법정동코드 + 번지/호로 건물 목록을 조회한다 (R01, inqrCl=1)."""
+        """
+        법정동코드 + 번지/호로 건물 목록을 조회한다 (R01, inqrCl=1).
+
+        Input:
+            addr_key (dict): ld_cd(법정동코드), bunj(본번), ho(부번) 포함
+
+        Output:
+            list[dict]: 건물 목록 (kabSctrBldNo, kabSctrBldBlckAdr 등 포함)
+
+        Description:
+            - inqrCl=1 파라미터로 법정동 경로 건물 검색을 수행한다.
+        """
         body = {
             "inqrCl": "1",
             "ldCd": addr_key["ld_cd"],
@@ -137,7 +162,18 @@ class HometaxClient(BaseClient):
         return data.get("cmrcTsvCmchInqrDVOList", [])
 
     async def _search_buildings_by_road(self, road_nm_cd: str) -> list[dict]:
-        """도로명코드로 건물 목록을 조회한다 (R01, inqrCl=2)."""
+        """
+        도로명코드로 건물 목록을 조회한다 (R01, inqrCl=2).
+
+        Input:
+            road_nm_cd (str): 도로명코드 (R06에서 획득)
+
+        Output:
+            list[dict]: 건물 목록 (kabSctrBldNo, kabSctrBldBlckAdr 등 포함)
+
+        Description:
+            - inqrCl=2 파라미터로 도로명 경로 건물 검색을 수행한다.
+        """
         body = {
             "inqrCl": "2",
             "roadNmCd": road_nm_cd,
@@ -148,7 +184,15 @@ class HometaxClient(BaseClient):
     # ─── Step 2: R02 건물동 조회 ──────────────────────────
 
     async def _get_building_dongs(self, bld_no: int) -> list[dict]:
-        """건물번호로 동 목록을 조회한다 (R02, inqrCl=1)."""
+        """
+        건물번호로 동 목록을 조회한다 (R02, inqrCl=1).
+
+        Input:
+            bld_no (int): 건물번호 (kabSctrBldNo)
+
+        Output:
+            list[dict]: 동 목록 (kabSctrBldDnadr 등 포함)
+        """
         body = {"inqrCl": "1", "kabSctrBldNo": bld_no}
         data = await self._call_action("R02", body)
         return data.get("cmrcTsvCmchInqrDVOList", [])
@@ -156,7 +200,15 @@ class HometaxClient(BaseClient):
     # ─── Step 3: R03 건물층 조회 ──────────────────────────
 
     async def _get_building_floors(self, bld_no: int) -> list[dict]:
-        """건물번호로 층 목록을 조회한다 (R03, inqrCl=2)."""
+        """
+        건물번호로 층 목록을 조회한다 (R03, inqrCl=2).
+
+        Input:
+            bld_no (int): 건물번호 (kabSctrBldNo)
+
+        Output:
+            list[dict]: 층 목록 (kabSctrBldFlorNo, kabSctrBldFlorAdr 등 포함)
+        """
         body = {"inqrCl": "2", "kabSctrBldNo": bld_no}
         data = await self._call_action("R03", body)
         return data.get("cmrcTsvCmchInqrDVOList", [])
@@ -164,7 +216,16 @@ class HometaxClient(BaseClient):
     # ─── Step 4: R04 건물호 조회 ──────────────────────────
 
     async def _get_building_hos(self, bld_no: int, flor_no: int) -> list[dict]:
-        """건물번호 + 층번호로 호 목록을 조회한다 (R04, inqrCl=3)."""
+        """
+        건물번호 + 층번호로 호 목록을 조회한다 (R04, inqrCl=3).
+
+        Input:
+            bld_no (int): 건물번호 (kabSctrBldNo)
+            flor_no (int): 층번호 (kabSctrBldFlorNo)
+
+        Output:
+            list[dict]: 호 목록 (kabSctrBldHoNo, kabSctrBldHoAdr, dplcYn 등 포함)
+        """
         body = {
             "inqrCl": "3",
             "kabSctrBldNo": bld_no,
@@ -183,12 +244,18 @@ class HometaxClient(BaseClient):
         dplc_yn: str = "N",
         notc_dt: str = "",
     ) -> list[dict]:
-        """건물번호+층+호로 기준시가를 조회한다 (R05).
+        """
+        건물번호+층+호로 기준시가를 조회한다 (R05).
 
-        Returns
-        -------
-        list[dict]
-            [{notcDt, notcPrc, bldTotaSfl}, ...] 연도별 기준시가 목록.
+        Input:
+            bld_no (int): 건물번호 (kabSctrBldNo)
+            flor_no (int): 층번호 (kabSctrBldFlorNo)
+            ho_no (int): 호번호 (kabSctrBldHoNo)
+            dplc_yn (str): 중복 여부 (기본값: "N")
+            notc_dt (str): 고시일자 필터 (기본값: "" 전체 조회)
+
+        Output:
+            list[dict]: 연도별 기준시가 목록 (notcDt, notcPrc, bldTotaSfl 포함)
         """
         body = {
             "inqrCl": "3",
@@ -205,12 +272,18 @@ class HometaxClient(BaseClient):
     # ─── Step 0 (선택): R06 도로명 검색 ──────────────────
 
     async def _search_road_name(self, road_nm: str) -> list[dict]:
-        """도로명으로 도로명코드 목록을 조회한다 (R06).
+        """
+        도로명으로 도로명코드 목록을 조회한다 (R06).
 
-        Returns
-        -------
-        list[dict]
-            [{roadNmCd, sidoNm, sggNm, ymdgNm, roadNm, ...}, ...]
+        Input:
+            road_nm (str): 검색할 도로명 (예: "회기로")
+
+        Output:
+            list[dict]: 도로명코드 목록 (roadNmCd, sidoNm, sggNm, ymdgNm, roadNm 등 포함)
+
+        Description:
+            - 도로명 경로 조회 시 첫 단계로 사용된다.
+            - 반환된 roadNmCd를 _search_buildings_by_road()에 전달한다.
         """
         body = {"roadNm": road_nm}
         data = await self._call_action("R06", body)
@@ -223,10 +296,19 @@ class HometaxClient(BaseClient):
         buildings: list[dict],
         building_name: str | None = None,
     ) -> dict | None:
-        """건물 목록에서 매칭되는 건물을 선택한다.
+        """
+        건물 목록에서 매칭되는 건물을 선택한다.
 
-        건물명(kabSctrBldBlckAdr)이 일치하는 것을 우선 선택하고,
-        없으면 첫 번째 결과를 반환한다.
+        Input:
+            buildings (list[dict]): 건물 목록 (R01 응답)
+            building_name (str | None): 찾을 건물명 (기본값: None)
+
+        Output:
+            dict | None: 선택된 건물 dict, 목록이 비어있으면 None
+
+        Description:
+            - 건물명(kabSctrBldBlckAdr)이 일치하는 것을 우선 선택한다.
+            - 매칭되는 건물명이 없으면 첫 번째 결과를 반환한다.
         """
         if not buildings:
             return None
@@ -238,19 +320,21 @@ class HometaxClient(BaseClient):
         return buildings[0]
 
     def _extract_floor_from_ho(self, ho: str | None) -> tuple[str | None, bool]:
-        """호 번호에서 층 정보와 지하 여부를 유추한다.
+        """
+        호 번호에서 층 정보와 지하 여부를 유추한다.
 
-        예시:
-        - "101" → ("1", False) - 지상 1층 1호
-        - "201" → ("2", False) - 지상 2층 1호
-        - "1503" → ("15", False) - 지상 15층 3호
-        - "B101" → ("1", True) - 지하 1층 1호
-        - "지하101" → ("1", True) - 지하 1층 1호
+        Input:
+            ho (str | None): 호 번호 (예: "101", "B101", "지하101")
 
-        Returns
-        -------
-        tuple[str | None, bool]
-            (층 번호 문자열, 지하층 여부). 예: ("1", False), ("15", True)
+        Output:
+            tuple[str | None, bool]: (층 번호 문자열, 지하층 여부)
+
+        Description:
+            - "101" → ("1", False): 지상 1층 1호
+            - "1503" → ("15", False): 지상 15층 3호
+            - "B101" → ("1", True): 지하 1층 1호
+            - "지하101" → ("1", True): 지하 1층 1호
+            - 3자리 호수는 첫 자리, 4자리 호수는 앞 두 자리를 층으로 추출한다.
         """
         if not ho:
             return None, False
@@ -277,24 +361,20 @@ class HometaxClient(BaseClient):
         target_floor: str | None = None,
         is_basement: bool = False,
     ) -> dict | None:
-        """층 목록에서 매칭되는 층을 선택한다.
+        """
+        층 목록에서 매칭되는 층을 선택한다.
 
-        target_floor 가 지정되면 kabSctrBldFlorAdr 필드에서 매칭하고,
-        없으면 첫 번째 층을 반환한다.
+        Input:
+            floors (list[dict]): 층 목록 (R03 응답)
+            target_floor (str | None): 찾을 층 번호 (예: "1", "15")
+            is_basement (bool): 지하층 여부 (기본값: False)
 
-        Parameters
-        ----------
-        floors : list[dict]
-            층 목록 (R03 응답).
-        target_floor : str | None
-            찾을 층 번호 (예: "1", "15").
-        is_basement : bool
-            지하층 여부. True면 "지하층{N}", False면 "지상층{N}" 패턴 매칭.
+        Output:
+            dict | None: 선택된 층 dict, 목록이 비어있으면 None
 
-        매칭 우선순위:
-        1. "지상층{N}" 또는 "지하층{N}" 형식 정확 매칭
-        2. prefix + target_floor 부분 일치
-        3. 첫 번째 층 (fallback)
+        Description:
+            - is_basement=True면 "지하층{N}", False면 "지상층{N}" 패턴으로 매칭한다.
+            - 매칭 우선순위: 1) 정확 매칭 2) prefix+숫자 부분 일치 3) 첫 번째 층
         """
         if not floors:
             return None
@@ -322,15 +402,19 @@ class HometaxClient(BaseClient):
         hos: list[dict],
         target_ho: str | None = None,
     ) -> dict | None:
-        """호 목록에서 매칭되는 호를 선택한다.
+        """
+        호 목록에서 매칭되는 호를 선택한다.
 
-        target_ho 가 지정되면 kabSctrBldHoAdr 필드에서 매칭하고,
-        없으면 첫 번째 호를 반환한다.
+        Input:
+            hos (list[dict]): 호 목록 (R04 응답)
+            target_ho (str | None): 찾을 호 번호 (예: "101", "101호")
 
-        매칭 우선순위:
-        1. 정확 일치 (예: "101" == "101")
-        2. 숫자만 추출하여 일치 (예: "101" == "101호")
-        3. 첫 번째 호 (fallback)
+        Output:
+            dict | None: 선택된 호 dict, 목록이 비어있으면 None
+
+        Description:
+            - 매칭 우선순위: 1) 정확 일치 2) 숫자만 추출하여 비교 3) 첫 번째 호
+            - 예: "101"과 "101호"는 숫자 추출 비교로 동일하게 매칭된다.
         """
         if not hos:
             return None
@@ -357,10 +441,18 @@ class HometaxClient(BaseClient):
     # ─── _do_fetch 메인 로직 ──────────────────────────────
 
     async def _do_fetch(self, query: EnrichedPriceQuery) -> PriceResult | None:
-        """국세청 기준시가를 조회한다.
+        """
+        국세청 기준시가를 조회한다.
 
-        법정동코드 + 번지/호 → R01 → R02 → R03 → R04 → R05 체인 실행.
-        결과: 최신 연도의 notcPrc (단위면적당 ㎡ 기준시가, 원).
+        Input:
+            query (EnrichedPriceQuery): 주소, 주거유형, 전용면적, 동/호 정보 포함
+
+        Output:
+            PriceResult | None: 기준시가 결과, 조회 실패 시 None
+
+        Description:
+            - 법정동코드 + 번지/호 → R01 → R02 → R03 → R04 → R05 체인 실행.
+            - 최신 연도의 notcPrc(단위면적당 ㎡ 기준시가, 원)를 반환한다.
         """
         addr_key = self._extract_address_key(query.address)
         # 로깅용 컨텍스트 (단계별로 누적)
@@ -478,7 +570,16 @@ class HometaxClient(BaseClient):
     # ─── health_check ─────────────────────────────────────
 
     async def health_check(self) -> bool:
-        """홈택스 API 가용성 확인 (R06 빈 요청으로 확인)."""
+        """
+        홈택스 API 가용성을 확인한다.
+
+        Output:
+            bool: API가 정상 응답하면 True, 그렇지 않으면 False
+
+        Description:
+            - R06 빈 요청을 보내 resultMsg.result == "S" 여부로 판단한다.
+            - httpx.HTTPError 또는 기타 예외 발생 시 False를 반환한다.
+        """
         try:
             data = await self._call_action("R06", {"roadNm": ""})
             return data.get("resultMsg", {}).get("result") == "S"
