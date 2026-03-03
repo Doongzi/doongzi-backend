@@ -1,0 +1,57 @@
+{
+  "notcDt": null,
+  "roadNmCd": null,
+  "kabSctrBldNo": null,
+  "resultMsg": {
+    "detailMsg": "",
+    "msg": "",
+    "code": "",
+    "result": "S"
+  },
+  "ho": "8",
+  "kabSctrBldHoAdr": null,
+  "kabSctrBldHoNo": null,
+  "kabSctrBldFlorNo": null,
+  "cmrcTsvCmchInqrDVOList": [
+    {
+      "notcDt": null,
+      "kabSctrBldNo": 86729,
+      "rowSeq": 1,
+      "kabSctrBldDnadr": null,
+      "kabSctrBldFlorAdr": null,
+      "ho": "8",
+      "tmpSeq": null,
+      "kabSctrBldHoAdr": null,
+      "kabSctrBldHoNo": null,
+      "cnt": null,
+      "kabSctrBldFlorNo": null,
+      "bldFlorClCd": null,
+      "bunj": "50",
+      "notcPrc": null,
+      "bldSnoAdr": 0,
+      "bldTotaSfl": null,
+      "bldPmnoAdr": 0,
+      "ldNm": "서울특별시 강북구 수유동",
+      "dplcYn": null,
+      "searchLstAltDtm": "",
+      "ldCd": "1130510300",
+      "kabSctrBldBlckAdr": "신화아트빌",
+      "statusValue": ""
+    }
+  ],
+  "inqrCl": "1",
+  "bunj": "50",
+  "sctrKndCd": null,
+  "bldSnoAdr": null,
+  "pageInfoVO": {
+    "pageSize": 10,
+    "pageNum": 1,
+    "totalCount": 1
+  },
+  "bldPmnoAdr": null,
+  "dplcYn": null,
+  "ldCd": "1130510300",
+  "spcaCd": null,
+  "kabSctrBldBlckAdr": null,
+  "roadNm": null
+}
