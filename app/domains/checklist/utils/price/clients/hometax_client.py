@@ -59,7 +59,7 @@ class HometaxClient(BaseClient):
 
     BASE_URL = "https://teht.hometax.go.kr/wqAction.do"
     SCREEN_ID = "UTESFAAM13"
-    ACTION_PREFIX = "ATESFAAA023" # actionId의 공통 접두사
+    ACTION_PREFIX = "ATESFAAA023"  # actionId의 공통 접두사
 
     # ─── BaseClient abstracts ──────────────────────────────
 
@@ -402,7 +402,9 @@ class HometaxClient(BaseClient):
 
         # 호 번호에서 층 유추 (예: "101" → ("1", False), "B101" → ("1", True))
         target_floor, is_basement = self._extract_floor_from_ho(query.ho)
-        floor = self._select_floor(floors, target_floor=target_floor, is_basement=is_basement)
+        floor = self._select_floor(
+            floors, target_floor=target_floor, is_basement=is_basement
+        )
         if floor is None:
             logger.info(
                 "[HOMETAX] R03 층 선택 실패: target_floor=%s, is_basement=%s, %s",

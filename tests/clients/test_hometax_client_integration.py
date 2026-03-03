@@ -459,9 +459,7 @@ if __name__ == "__main__":
 
             # 7. R05 기준시가
             print(f"\n[7] R05 기준시가 (ho={ho_no})")
-            prices = await client._get_standard_price(
-                bld_no, flor_no, ho_no, dplc_yn
-            )
+            prices = await client._get_standard_price(bld_no, flor_no, ho_no, dplc_yn)
             print(f"  결과: {len(prices)}건")
             for p in prices:
                 print(
