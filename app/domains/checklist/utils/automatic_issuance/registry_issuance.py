@@ -5,7 +5,7 @@ import shutil
 import time
 from collections.abc import Callable
 
-from dotenv import load_dotenv
+from dotenv import find_dotenv, load_dotenv
 from selenium import webdriver
 from selenium.common.exceptions import TimeoutException
 from selenium.webdriver.chrome.options import Options
@@ -18,7 +18,7 @@ from selenium.webdriver.support import expected_conditions as EC
 from selenium.webdriver.support.ui import WebDriverWait
 from webdriver_manager.chrome import ChromeDriverManager
 
-load_dotenv()
+load_dotenv(find_dotenv(".env.local"))
 
 
 class SimpleIrosBot:
@@ -499,6 +499,8 @@ class SimpleIrosBot:
 
         # 2단계: 열람·발급 메뉴 이동
         def step2():
+            # 메인페이지 초기 로딩 처리 중(___processbar2) 오버레이 해소 대기
+            self.wait_for_loading()
             self.click_by_text("열람", "span", "열람 드롭다운")
             time.sleep(self.SLEEP_CLICK)
             self.click_by_text("열람·발급", "a", "부동산 열람·발급 메뉴")
@@ -683,27 +685,14 @@ class SimpleIrosBot:
         ):
             return False
 
-        # 9단계: 공동담보/매매목록 있으면 전부 체크 + 주민번호 공개여부 선택 → 다음
+        # 9단계: 주민번호 공개여부 '미공개' 선택 → 다음 (개별 항목 체크 없음)
         RADIO_MIPUBLIC_ID = "mf_wfm_potal_main_wfm_content_rad_enr_no_publc_yn_input_0"
 
         def step9():
-            # 공동담보/매매목록 테이블 체크박스 전부 체크
-            detail_cbs = self.driver.find_elements(
-                By.XPATH,
-                "//input[@type='checkbox' and contains(@class, 'w2grid_embedded_check')]",
-            )
-            checked_count = 0
-            for cb in detail_cbs:
-                if not cb.is_selected():
-                    # WebSquare w2grid_embedded_check는 ActionChains으로는 내부
-                    # data model이 갱신되지 않아 JS click 직접 사용
-                    self.driver.execute_script("arguments[0].click();", cb)
-                    self.logger.info("클릭 성공: 공동담보/매매 항목 -> JavaScript")
-                    checked_count += 1
-                    time.sleep(self.SLEEP_INPUT)
-            self.logger.info(f"공동담보/매매 체크: {checked_count}건 신규 체크")
-
             # (주민)등록번호 공개여부 라디오버튼 '미공개' 선택.
+            # w2grid_embedded_check 개별 체크박스는 의도적으로 클릭하지 않는다.
+            # 클릭하면 IROS가 항목별 공개여부 재확인 페이지를 별도 생성하여
+            # 결제 페이지 도달이 차단된다. step8 카테고리 선택만으로 전체 항목이 포함됨.
             # 공동담보/매매 항목이 있는 경우 이 radio가 필수 선택이며,
             # 선택하지 않으면 다음 버튼 클릭이 validation에 막힘.
             # WebSquare radio는 input 직접 클릭이 아닌 label 클릭으로 이벤트가 발화됨.
@@ -786,35 +775,6 @@ class SimpleIrosBot:
                     "연속 발생했습니다. 수동으로 발급해주세요."
                 )
 
-            # 공동담보/매매 항목이 있는 경우 중간 확인 페이지가 복수로 나타날 수 있음.
-            # (공동담보목록 확인, 매매목록 확인 각 페이지마다 주민번호 공개여부 선택 포함)
-            # btn_bpay가 나타날 때까지 다음 버튼 반복 클릭.
-            MAX_MIDDLE_PAGES = 5
-            for mid_idx in range(MAX_MIDDLE_PAGES):
-                if self.element_exists(
-                    By.ID, "mf_wfm_potal_main_wfm_content_btn_bpay"
-                ):
-                    break
-                self.logger.info(
-                    f"공개여부 확인 중간 페이지 감지 "
-                    f"({mid_idx + 1}/{MAX_MIDDLE_PAGES}) → 다음 클릭"
-                )
-                # 중간 페이지마다 미공개 라디오 재선택
-                try:
-                    label = self.driver.find_element(
-                        By.CSS_SELECTOR, f"label[for='{RADIO_MIPUBLIC_ID}']"
-                    )
-                    self.driver.execute_script("arguments[0].click();", label)
-                except Exception:
-                    pass
-                self.click_next_button()
-                self.wait_for_loading()
-                time.sleep(self.SLEEP_PAGE_TRANSITION)
-            else:
-                raise RuntimeError(
-                    f"중간 페이지가 {MAX_MIDDLE_PAGES}회 연속 나타나 "
-                    "결제대상 확인 페이지(btn_bpay) 도달 실패"
-                )
 
         def verify9():
             # 결제대상 확인 페이지 진입 확인
