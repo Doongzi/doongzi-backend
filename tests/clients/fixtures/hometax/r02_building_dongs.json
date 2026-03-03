@@ -1,0 +1,52 @@
+{
+  "notcDt": null,
+  "roadNmCd": null,
+  "kabSctrBldNo": 86729,
+  "resultMsg": {
+    "detailMsg": "",
+    "msg": "",
+    "code": "",
+    "result": "S"
+  },
+  "ho": null,
+  "kabSctrBldHoAdr": null,
+  "kabSctrBldHoNo": null,
+  "kabSctrBldFlorNo": null,
+  "cmrcTsvCmchInqrDVOList": [
+    {
+      "notcDt": null,
+      "kabSctrBldNo": 86729,
+      "rowSeq": null,
+      "kabSctrBldDnadr": "1(단일)",
+      "kabSctrBldFlorAdr": "",
+      "ho": null,
+      "tmpSeq": null,
+      "kabSctrBldHoAdr": "",
+      "kabSctrBldHoNo": 0,
+      "cnt": null,
+      "kabSctrBldFlorNo": 0,
+      "bldFlorClCd": "",
+      "bunj": null,
+      "notcPrc": null,
+      "bldSnoAdr": null,
+      "bldTotaSfl": null,
+      "bldPmnoAdr": null,
+      "ldNm": null,
+      "dplcYn": null,
+      "searchLstAltDtm": "",
+      "ldCd": null,
+      "kabSctrBldBlckAdr": null,
+      "statusValue": ""
+    }
+  ],
+  "inqrCl": "1",
+  "bunj": null,
+  "sctrKndCd": null,
+  "bldSnoAdr": null,
+  "bldPmnoAdr": null,
+  "dplcYn": null,
+  "ldCd": null,
+  "spcaCd": null,
+  "kabSctrBldBlckAdr": null,
+  "roadNm": null
+}
