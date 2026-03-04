@@ -10,6 +10,8 @@ from app.domains.auth.exceptions import (
     EmailAlreadyExistsException,
     UserNotFoundByEmailException,
     SocialUserPasswordResetException,
+    VerificationCodeNotFoundException,
+    InvalidVerificationCodeException,
 )
 from app.models.enums import EmailPurposeEnum, ProviderEnum
 from app.models.user import User
@@ -19,6 +21,7 @@ from app.domains.auth.tasks import send_email_task
 EMAIL_SEND_RATE_LIMIT = 60  # 1분(60초) 동안 동일 이메일로 발송 제한
 EMAIL_VERIFY_TTL = 180  # 이메일 인증 코드의 TTL(Time To Live, 유효 기간) (3분)
 PASSWORD_RESET_TTL = 1800  # 비밀번호 재설정 토큰의 TTL(Time To Live, 유효 기간) (30분)
+SIGNUP_VERIFY_TTL = 1800  # 이메일 인증 후 회원가입 시 유효시간
 
 
 async def process_email_sending(
@@ -113,3 +116,43 @@ async def process_email_sending(
         raise InternalServerErrorException(
             detail="이메일 발송 대기열(Queue) 등록에 실패했습니다. 잠시 후 다시 시도해 주세요."
         )
+
+
+async def verify_email_code(redis: Redis, email: str, code: str) -> None:
+    """
+    Input:
+        - redis (Redis): 비동기 레디스 클라이언트
+        - email (str): 인증을 요청한 이메일 주소
+        - code (str): 사용자가 입력한 6자리 인증 코드
+
+    Output:
+        - None: 인증 성공 시 반환값 없음
+
+    Exception:
+        - VerificationCodeNotFoundException(404): 인증 코드가 존재하지 않거나 만료된 경우
+        - InvalidVerificationCodeException(400): 인증 코드가 일치하지 않는 경우
+
+    Description:
+        - Redis에서 이메일에 해당하는 인증 코드를 조회하여 일치 여부를 검증합니다.
+        - 인증 성공 시 기존 코드 키를 삭제하고 인증 완료 키(auth:email_verified)를 원자적으로 적재합니다.
+    """
+    verify_key = f"auth:email_verify:{email}"
+    saved_code = await redis.get(verify_key)
+
+    # 코드가 존재하지 않거나 만료된 경우
+    if not saved_code:
+        raise VerificationCodeNotFoundException()
+
+    # 코드가 일치하지 않는 경우
+    if isinstance(saved_code, bytes):
+        saved_code = saved_code.decode("utf-8")
+    if saved_code != code:
+        raise InvalidVerificationCodeException()
+
+    # 인증 성공 시 기존 키 삭제 및 인증 완료 키 적재
+    verified_key = f"auth:email_verified:{email}"
+
+    async with redis.pipeline(transaction=True) as pipe:
+        pipe.delete(verify_key)
+        pipe.set(verified_key, "1", ex=SIGNUP_VERIFY_TTL)
+        await pipe.execute()

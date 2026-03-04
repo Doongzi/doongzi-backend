@@ -42,3 +42,21 @@ class SocialUserPasswordResetException(BadRequestException):
         detail: str = "소셜 로그인으로 가입된 계정입니다. 해당 소셜 서비스를 이용해주세요.",
     ):
         super().__init__(detail=detail)
+
+
+class VerificationCodeNotFoundException(NotFoundException):
+    """
+    인증 코드가 존재하지 않거나 만료된 경우 발생합니다.
+    """
+
+    def __init__(self, detail: str = "인증 코드가 만료되었거나 존재하지 않습니다."):
+        super().__init__(detail=detail)
+
+
+class InvalidVerificationCodeException(BadRequestException):
+    """
+    인증 코드가 일치하지 않는 경우 발생합니다.
+    """
+
+    def __init__(self, detail: str = "인증 코드가 일치하지 않습니다."):
+        super().__init__(detail)
