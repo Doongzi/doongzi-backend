@@ -35,7 +35,7 @@ class EmailVerifyData(BaseModel):
 class SignUpRequest(BaseModel):
     email: EmailStr = Field(..., description="인증이 완료된 이메일")
     password: str = Field(
-        ..., min_length=12, description="영문/숫자 혼합 12자 이상의 비밀번호"
+        ..., min_length=10, description="영문/숫자/특수문자 혼합 10자 이상의 비밀번호"
     )
     nickname: str = Field(..., min_length=2, max_length=20, description="사용자 닉네임")
     birth: date = Field(..., description="YYYY-MM-DD 형식의 생년월일")
@@ -51,16 +51,17 @@ class SignUpRequest(BaseModel):
             str: 유효성 검증을 통과한 비밀번호
 
         Exception:
-            ValueError: 영문 또는 숫자가 포함되지 않은 경우 발생
+            ValueError: 영문, 숫자, 특수문자 중 하나라도 포함되지 않은 경우 발생
 
         Description:
             - Pydantic v2의 pydantic-core는 Rust regex 크레이트를 사용하여 lookahead를 지원하지 않으므로
-              field_validator로 영문/숫자 혼합 조건을 직접 검증합니다.
+              field_validator로 영문/숫자/특수문자 혼합 조건을 직접 검증합니다.
         """
         has_letter = any(c.isalpha() for c in v)
         has_digit = any(c.isdigit() for c in v)
-        if not has_letter or not has_digit:
-            raise ValueError("비밀번호는 영문과 숫자를 모두 포함해야 합니다.")
+        has_special = any(not c.isalnum() for c in v)
+        if not has_letter or not has_digit or not has_special:
+            raise ValueError("비밀번호는 영문, 숫자, 특수문자를 모두 포함해야 합니다.")
         return v
 
 
