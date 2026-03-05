@@ -10,6 +10,7 @@ from app.domains.auth.schemas import (
     EmailSendData,
     EmailVerifyRequest,
     EmailVerifyData,
+    RandomNicknameData,
     SignUpRequest,
     SignUpData,
 )
@@ -18,6 +19,7 @@ from app.domains.auth.service import (
     EMAIL_VERIFY_TTL,
     PASSWORD_RESET_TTL,
     verify_email_code,
+    generate_random_nickname,
     process_signup,
 )
 from app.models.enums import EmailPurposeEnum
@@ -87,6 +89,30 @@ async def verify_email(
     await verify_email_code(redis=redis, email=request.email, code=request.code)
 
     return BaseResponse(data=EmailVerifyData(verified=True))
+
+
+@router.get(
+    "/nickname/random",
+    response_model=BaseResponse[RandomNicknameData],
+    status_code=status.HTTP_200_OK,
+)
+async def get_random_nickname(
+    db: AsyncSession = Depends(get_db),
+) -> BaseResponse[RandomNicknameData]:
+    """
+    Input:
+        db (AsyncSession): 데이터베이스 비동기 세션
+    Output:
+        BaseResponse[RandomNicknameData]: 생성된 랜덤 닉네임 데이터가 담긴 표준 응답 객체
+    Exception:
+        None
+    Description:
+        회원가입 시 사용자에게 제안할 고유한 랜덤 닉네임(형용사+새 이름+3자리 난수)을 생성하여 반환합니다.
+        내부적으로 DB 중복 검사를 거친 안전한 닉네임이 제공됩니다.
+    """
+    nickname = await generate_random_nickname(db=db)
+
+    return BaseResponse(data=RandomNicknameData(nickname=nickname))
 
 
 @router.post(

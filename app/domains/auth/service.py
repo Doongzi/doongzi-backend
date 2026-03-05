@@ -164,6 +164,53 @@ async def verify_email_code(redis: Redis, email: str, code: str) -> None:
         await pipe.execute()
 
 
+ADJECTIVES = [
+    "포근한",
+    "용감한",
+    "부지런한",
+    "지혜로운",
+    "노래하는",
+    "행복한",
+    "단정한",
+]
+BIRDS = [
+    "직박구리",
+    "오목눈이",
+    "참새",
+    "딱새",
+    "동박새",
+    "제비",
+    "파랑새",
+]
+
+
+async def generate_random_nickname(db: AsyncSession) -> str:
+    """
+    Input:
+        db (AsyncSession): 데이터베이스 비동기 세션
+    Output:
+        str: 데이터베이스 중복 검사를 통과한 고유한 닉네임 문자열 (예: 포근한 오목눈이 123)
+    Exception:
+        None: 예외 발생 없음
+    Description:
+        형용사, 새 이름, 3자리 난수를 조합하여 닉네임을 생성합니다.
+        DB 조회를 통해 중복 여부를 최대 5회 확인하며, 희박한 확률로 모두 중복될 경우 안전한 난수 기반 Fallback 닉네임을 반환합니다.
+    """
+    max_retries = 5
+    for _ in range(max_retries):
+        # 생성 예시: "용감한 직박구리 456", "지혜로운 참새 789"
+        nickname = f"{secrets.choice(ADJECTIVES)} {secrets.choice(BIRDS)} {secrets.randbelow(900) + 100}"
+
+        # DB 중복 검증
+        stmt = select(User.id).where(User.nickname == nickname)
+        result = await db.execute(stmt)
+        if not result.scalar_one_or_none():
+            return nickname
+
+    # 생성 예시: "아기새1a2b3c"
+    return f"아기새{secrets.token_hex(3)}"
+
+
 def _calculate_age(birth: date) -> int:
     """
     Input:

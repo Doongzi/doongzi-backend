@@ -31,6 +31,11 @@ class EmailVerifyData(BaseModel):
     verified: bool = Field(..., description="인증 성공 여부")
 
 
+# 랜덤 닉네임 생성
+class RandomNicknameData(BaseModel):
+    nickname: str = Field(..., description="자동 생성된 고유한 닉네임")
+
+
 # 회원가입
 class SignUpRequest(BaseModel):
     email: EmailStr = Field(..., description="인증이 완료된 이메일")
