@@ -70,9 +70,18 @@ class RealtyPriceClient(BaseClient):
     def _parse_pnu(pnu_code: str) -> dict[str, str]:
         """PNU 코드(19자리)에서 API 파라미터를 추출한다.
 
-        PNU 구조: 시도시군구(5) + 법정동(5) + 산여부(1) + 본번(4) + 부번(4)
-        예: "1168010100101230045"
-            → reg="11680", eub="10100", san="1", bun1="0123", bun2="0045"
+        Input:
+            pnu_code (str): 19자리 PNU 코드
+
+        Output:
+            dict[str, str]: reg, eub, san, bun1, bun2 키를 가진 딕셔너리
+
+        Exception:
+            없음 (슬라이싱만 수행)
+
+        Description:
+            - PNU 구조: 시도시군구(5) + 법정동(5) + 산여부(1) + 본번(4) + 부번(4)
+            - 예: "1168010100101230045" → reg="11680", eub="10100", san="1", bun1="0123", bun2="0045"
         """
         return {
             "reg": pnu_code[:5],
@@ -86,12 +95,18 @@ class RealtyPriceClient(BaseClient):
     def _parse_price_value(text: str) -> int | None:
         """콤마 포함 가격 문자열을 int(원)로 변환한다.
 
-        API 응답은 항상 원 단위이므로 만원 변환 없이 숫자만 추출한다.
-        Examples:
-            "1,126,000,000"  → 1_126_000_000
-            "423,000,000"    → 423_000_000
-            "1,500,000"      → 1_500_000
-            ""               → None
+        Input:
+            text (str): 가격 문자열 (예: "1,126,000,000")
+
+        Output:
+            int | None: 원 단위 정수, 빈 문자열이면 None
+
+        Exception:
+            없음
+
+        Description:
+            - API 응답은 항상 원 단위이므로 만원 변환 없이 숫자만 추출한다.
+            - 예: "1,126,000,000" → 1_126_000_000
         """
         if not text:
             return None
@@ -99,7 +114,21 @@ class RealtyPriceClient(BaseClient):
         return int(cleaned) if cleaned else None
 
     async def _get_json(self, endpoint: str, params: dict) -> dict:
-        """realtyprice API를 호출하고 JSON 응답을 반환한다."""
+        """realtyprice API를 호출하고 JSON 응답을 반환한다.
+
+        Input:
+            endpoint (str): API 엔드포인트 (예: "hpiSearchListApi.search")
+            params (dict): 쿼리 파라미터
+
+        Output:
+            dict: JSON 응답 딕셔너리
+
+        Exception:
+            httpx.HTTPStatusError: HTTP 상태 코드가 4xx/5xx인 경우
+
+        Description:
+            - SEARCH_BASE URL에 endpoint를 붙여 GET 요청을 수행한다.
+        """
         resp = await self.http_client.get(
             f"{self.SEARCH_BASE}/{endpoint}",
             params=params,
@@ -110,10 +139,20 @@ class RealtyPriceClient(BaseClient):
 
     @staticmethod
     def _extract_list(data: dict) -> list[dict]:
-        """API 응답에서 model.list 를 안전하게 추출한다.
+        """API 응답에서 model.list를 안전하게 추출한다.
 
-        응답 구조: {"model": {"list": [...], "totalCnt": N}, "viewName": "jsonView"}
-        list가 null이면 빈 리스트를 반환한다.
+        Input:
+            data (dict): API 응답 JSON
+
+        Output:
+            list[dict]: 추출된 리스트, 없으면 빈 리스트
+
+        Exception:
+            없음
+
+        Description:
+            - 응답 구조: {"model": {"list": [...], "totalCnt": N}, "viewName": "jsonView"}
+            - list가 null이면 빈 리스트를 반환한다.
         """
         model = data.get("model") or {}
         items = model.get("list")
@@ -124,7 +163,21 @@ class RealtyPriceClient(BaseClient):
     # ──────────────────────────────────────────
 
     async def _do_fetch(self, query: EnrichedPriceQuery) -> PriceResult | None:
-        """housing_type에 따라 적절한 공시가격을 조회한다."""
+        """housing_type에 따라 적절한 공시가격을 조회한다.
+
+        Input:
+            query (EnrichedPriceQuery): 주소, 주거유형, 전용면적 정보 포함
+
+        Output:
+            PriceResult | None: 조회 결과, 실패 시 None
+
+        Exception:
+            없음 (내부에서 처리)
+
+        Description:
+            - 단독/다가구 → _fetch_individual_house_price
+            - 공동주택 → _fetch_apartment_price
+        """
         if query.housing_type.is_detached_like:
             return await self._fetch_individual_house_price(query)
         else:
@@ -142,10 +195,19 @@ class RealtyPriceClient(BaseClient):
     ) -> PriceResult | None:
         """공동주택 공시가격을 조회한다.
 
-        townPriceListPastYearMap.search 는 전체 연도 이력을 한 번에 반환한다.
-        최신 연도 중 exclusive_area에 가장 가까운 항목을 매칭한다.
+        Input:
+            query (EnrichedPriceQuery): 주소, 전용면적 정보 포함
+
+        Output:
+            PriceResult | None: 공시가격 결과, 없으면 None
+
+        Exception:
+            없음 (내부에서 처리)
+
+        Description:
+            - townPriceListPastYearMap.search는 전체 연도 이력을 한 번에 반환한다.
+            - 최신 연도 중 exclusive_area에 가장 가까운 항목을 매칭한다.
         """
-        pnu = self._parse_pnu(query.address.pnu_code)
         current_year = datetime.now(UTC).year
 
         params = {
@@ -192,13 +254,20 @@ class RealtyPriceClient(BaseClient):
     ) -> int | None:
         """공동주택 목록에서 해당 연도 + 전용면적 가장 가까운 항목의 가격을 반환한다.
 
-        Args:
-            items: API model.list 배열
-            exclusive_area: 대상 전용면적 (㎡)
-            year: 대상 공시연도
+        Input:
+            items (list[dict]): API model.list 배열
+            exclusive_area (float): 대상 전용면적 (㎡)
+            year (int): 대상 공시연도
 
-        Returns:
-            가격(원) 또는 None
+        Output:
+            int | None: 가격(원) 또는 None
+
+        Exception:
+            없음
+
+        Description:
+            - notice_date_name에서 연도를 확인하고, priv_area로 면적 차이를 계산한다.
+            - 면적 차이가 가장 작은 항목의 notice_amt를 반환한다.
         """
         best_price: int | None = None
         min_diff = float("inf")
@@ -234,7 +303,21 @@ class RealtyPriceClient(BaseClient):
         self,
         query: EnrichedPriceQuery,
     ) -> PriceResult | None:
-        """개별단독주택 공시가격을 조회한다."""
+        """개별단독주택 공시가격을 조회한다.
+
+        Input:
+            query (EnrichedPriceQuery): PNU 코드가 포함된 주소 정보
+
+        Output:
+            PriceResult | None: 공시가격 결과, 없으면 None
+
+        Exception:
+            없음 (내부에서 처리)
+
+        Description:
+            - hpiSearchListApi.search 엔드포인트를 사용한다.
+            - 현재 연도 조회 실패 시 전년도로 Fallback한다.
+        """
         pnu = self._parse_pnu(query.address.pnu_code)
         current_year = datetime.now(UTC).year
 
@@ -289,23 +372,49 @@ class RealtyPriceClient(BaseClient):
     # ──────────────────────────────────────────
 
     async def fetch_land_price(self, query: EnrichedPriceQuery) -> PriceResult | None:
-        """개별공시지가 조회 (Rank 6 / 토지+건물 합산용).
+        """개별공시지가를 조회한다 (Rank 6 / 토지+건물 합산용).
 
-        Service가 Rank 6 처리 시 직접 호출한다.
-        BaseClient.fetch_price()를 통하지 않으므로 별도 에러 처리 필요.
-        반환 가격 단위: 원/㎡
+        Input:
+            query (EnrichedPriceQuery): PNU 코드가 포함된 주소 정보
+
+        Output:
+            PriceResult | None: 공시지가 결과 (원/㎡), 없으면 None
+
+        Exception:
+            없음 (내부에서 catch하여 None 반환)
+
+        Description:
+            - Service가 Rank 6 처리 시 직접 호출한다.
+            - BaseClient.fetch_price()를 통하지 않으므로 별도 에러 처리 포함.
         """
         try:
             return await self._fetch_individual_land_price(query)
-        except Exception as e:
-            logger.warning("[REALTYPRICE] 개별공시지가 조회 실패: %s", e)
+        except httpx.HTTPError as e:
+            logger.warning("[REALTYPRICE] 개별공시지가 HTTP 요청 실패: %s", e)
+            return None
+        except (ValueError, TypeError, KeyError) as e:
+            logger.warning("[REALTYPRICE] 개별공시지가 응답 파싱 실패: %s", e)
             return None
 
     async def _fetch_individual_land_price(
         self,
         query: EnrichedPriceQuery,
     ) -> PriceResult | None:
-        """개별공시지가를 조회한다. 단위: 원/㎡."""
+        """개별공시지가를 조회한다.
+
+        Input:
+            query (EnrichedPriceQuery): PNU 코드가 포함된 주소 정보
+
+        Output:
+            PriceResult | None: 공시지가 결과 (원/㎡), 없으면 None
+
+        Exception:
+            없음 (내부에서 처리)
+
+        Description:
+            - gsiSearchListApi.search 엔드포인트를 사용한다.
+            - 현재 연도 조회 실패 시 전년도로 Fallback한다.
+        """
         pnu = self._parse_pnu(query.address.pnu_code)
         current_year = datetime.now(UTC).year
 
@@ -360,9 +469,19 @@ class RealtyPriceClient(BaseClient):
     # ──────────────────────────────────────────
 
     async def health_check(self) -> bool:
-        """공시가격 알리미 API 가용성 확인.
+        """공시가격 알리미 API 가용성을 확인한다.
 
-        표준지공시지가 API로 간단 조회를 시도한다.
+        Input:
+            없음
+
+        Output:
+            bool: API 정상 응답 여부
+
+        Exception:
+            없음 (내부에서 catch)
+
+        Description:
+            - 표준지공시지가 API(gssSearchList.search)로 간단 조회를 시도한다.
         """
         try:
             data = await self._get_json(
