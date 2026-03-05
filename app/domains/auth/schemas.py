@@ -1,4 +1,5 @@
-from pydantic import BaseModel, EmailStr, Field
+from datetime import date
+from pydantic import BaseModel, EmailStr, Field, field_validator
 from app.models.enums import EmailPurposeEnum as EmailPurpose
 
 
@@ -28,3 +29,38 @@ class EmailVerifyRequest(BaseModel):
 
 class EmailVerifyData(BaseModel):
     verified: bool = Field(..., description="인증 성공 여부")
+
+
+# 회원가입
+class SignUpRequest(BaseModel):
+    email: EmailStr = Field(..., description="인증이 완료된 이메일")
+    password: str = Field(..., min_length=12, description="영문/숫자 혼합 12자 이상의 비밀번호")
+    nickname: str = Field(..., min_length=2, max_length=20, description="사용자 닉네임")
+    birth: date = Field(..., description="YYYY-MM-DD 형식의 생년월일")
+
+    @field_validator("password")
+    @classmethod
+    def validate_password(cls, v: str) -> str:
+        """
+        Input:
+            v (str): 사용자가 입력한 비밀번호
+
+        Output:
+            str: 유효성 검증을 통과한 비밀번호
+
+        Exception:
+            ValueError: 영문 또는 숫자가 포함되지 않은 경우 발생
+
+        Description:
+            - Pydantic v2의 pydantic-core는 Rust regex 크레이트를 사용하여 lookahead를 지원하지 않으므로
+              field_validator로 영문/숫자 혼합 조건을 직접 검증합니다.
+        """
+        has_letter = any(c.isalpha() for c in v)
+        has_digit = any(c.isdigit() for c in v)
+        if not has_letter or not has_digit:
+            raise ValueError("비밀번호는 영문과 숫자를 모두 포함해야 합니다.")
+        return v
+
+
+class SignUpData(BaseModel):
+    url: str = Field(..., description="가입 성공 후 리다이렉트할 프론트엔드 URL")

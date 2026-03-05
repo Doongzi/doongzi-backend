@@ -2,6 +2,7 @@ from app.core.exceptions import (
     BadRequestException,
     TooManyRequestsException,
     NotFoundException,
+    UnauthorizedException,
 )
 
 
@@ -59,4 +60,31 @@ class InvalidVerificationCodeException(BadRequestException):
     """
 
     def __init__(self, detail: str = "인증 코드가 일치하지 않습니다."):
-        super().__init__(detail)
+        super().__init__(detail=detail)
+
+
+class UnderAgeSignupException(BadRequestException):
+    """
+    만 14세 미만 사용자가 회원가입을 시도하는 경우 발생합니다.
+    """
+
+    def __init__(self, detail: str = "만 14세 미만은 가입할 수 없습니다."):
+        super().__init__(detail=detail)
+
+
+class EmailNotVerifiedException(UnauthorizedException):
+    """
+    이메일 인증이 완료되지 않은 경우 발생합니다.
+    """
+
+    def __init__(self, detail: str = "이메일 인증이 완료되지 않았습니다."):
+        super().__init__(detail=detail)
+
+
+class NicknameAlreadyExistsException(BadRequestException):
+    """
+    회원가입 시 이미 존재하는 닉네임일 경우 발생합니다.
+    """
+
+    def __init__(self, detail: str = "이미 사용 중인 닉네임입니다."):
+        super().__init__(detail=detail)
