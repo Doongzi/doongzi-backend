@@ -93,3 +93,125 @@ async def test_send_email_invalid_format(client: AsyncClient) -> None:
     assert response_data["status"] == 422
     assert "data" in response_data
     assert response_data["data"][0]["field"] == "email"
+
+
+@pytest.mark.asyncio
+async def test_verify_email_success(client: AsyncClient, redis: Redis) -> None:
+    """
+    Input:
+        client (AsyncClient): 비동기 HTTP 테스트 클라이언트
+        redis (Redis): 테스트 격리용 Redis 픽스처
+
+    Output:
+        None
+
+    Exception:
+        AssertionError: 응답 코드, verified 값 또는 Redis 상태가 예상과 다를 경우 발생
+
+    Description:
+        Redis에 인증 코드를 사전 적재한 뒤 올바른 코드로 검증 요청을 보내면
+        200 OK와 verified=True를 반환하고, 기존 인증 코드 키가 삭제되고
+        인증 완료 키(auth:email_verified)가 새로 적재되는지 통합 검증합니다.
+    """
+    email = "verify@example.com"
+    code = "123456"
+    verify_key = f"auth:email_verify:{email}"
+    verified_key = f"auth:email_verified:{email}"
+
+    # 인증 코드를 Redis에 사전 적재
+    await redis.set(verify_key, code, ex=180)
+
+    payload = {"email": email, "code": code}
+    response = await client.post("/api/v1/auth/email/verify", json=payload)
+
+    # HTTP 응답 검증
+    assert response.status_code == status.HTTP_200_OK
+    assert response.json()["data"]["verified"] is True
+
+    # 기존 인증 코드 키 삭제 확인
+    remaining_code = await redis.get(verify_key)
+    assert remaining_code is None
+
+    # 인증 완료 키 적재 확인
+    is_verified = await redis.get(verified_key)
+    assert is_verified == "1"
+
+
+@pytest.mark.asyncio
+async def test_verify_email_code_not_found(client: AsyncClient) -> None:
+    """
+    Input:
+        client (AsyncClient): 비동기 HTTP 테스트 클라이언트
+
+    Output:
+        None
+
+    Exception:
+        AssertionError: 응답 코드가 404가 아닐 경우 발생
+
+    Description:
+        Redis에 인증 코드 키가 존재하지 않는(발송 이력 없음 또는 만료) 상태에서
+        코드 검증 요청을 보내면 404 Not Found를 반환하는지 확인합니다.
+    """
+    payload = {"email": "notfound@example.com", "code": "000000"}
+    response = await client.post("/api/v1/auth/email/verify", json=payload)
+
+    assert response.status_code == status.HTTP_404_NOT_FOUND
+
+
+@pytest.mark.asyncio
+async def test_verify_email_invalid_code(client: AsyncClient, redis: Redis) -> None:
+    """
+    Input:
+        client (AsyncClient): 비동기 HTTP 테스트 클라이언트
+        redis (Redis): 테스트 격리용 Redis 픽스처
+
+    Output:
+        None
+
+    Exception:
+        AssertionError: 응답 코드가 400이 아닐 경우 발생
+
+    Description:
+        Redis에 인증 코드를 사전 적재한 뒤 틀린 코드로 검증 요청을 보내면
+        400 Bad Request를 반환하는지 확인합니다.
+    """
+    email = "wrong@example.com"
+    verify_key = f"auth:email_verify:{email}"
+
+    await redis.set(verify_key, "123456", ex=180)
+
+    payload = {"email": email, "code": "999999"}
+    response = await client.post("/api/v1/auth/email/verify", json=payload)
+
+    assert response.status_code == status.HTTP_400_BAD_REQUEST
+
+
+@pytest.mark.asyncio
+async def test_verify_email_invalid_format(client: AsyncClient) -> None:
+    """
+    Input:
+        client (AsyncClient): 비동기 HTTP 테스트 클라이언트
+
+    Output:
+        None
+
+    Exception:
+        AssertionError: 커스텀 422 에러 포맷이 일치하지 않을 경우 발생
+
+    Description:
+        6자리 숫자 형식에 맞지 않는 코드(영문자 포함, 자릿수 불일치 등)를 전송하면
+        422 Unprocessable Content 에러와 함께 code 필드에 대한 에러가 반환되는지 검증합니다.
+    """
+    invalid_codes = ["abcdef", "12345", "1234567", "12 456"]
+
+    for code in invalid_codes:
+        payload = {"email": "format@example.com", "code": code}
+        response = await client.post("/api/v1/auth/email/verify", json=payload)
+
+        assert response.status_code == status.HTTP_422_UNPROCESSABLE_CONTENT
+
+        response_data = response.json()
+        assert response_data["status"] == 422
+        assert "data" in response_data
+        assert response_data["data"][0]["field"] == "code"
