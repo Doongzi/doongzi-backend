@@ -1,0 +1,36 @@
+{
+  "results": [
+    {
+      "notice_date": "2025.1.1",
+      "apt_name": "도곡푸르지오",
+      "dong": "102",
+      "ho": "701",
+      "exclusive_area": 147.21,
+      "price": 1158000000
+    },
+    {
+      "notice_date": "2025.1.1",
+      "apt_name": "도곡푸르지오",
+      "dong": "102",
+      "ho": "702",
+      "exclusive_area": 84.95,
+      "price": 780000000
+    },
+    {
+      "notice_date": "2025.1.1",
+      "apt_name": "도곡푸르지오",
+      "dong": "102",
+      "ho": "703",
+      "exclusive_area": 59.97,
+      "price": 580000000
+    },
+    {
+      "notice_date": "2024.1.1",
+      "apt_name": "도곡푸르지오",
+      "dong": "102",
+      "ho": "701",
+      "exclusive_area": 147.21,
+      "price": 1100000000
+    }
+  ]
+}
