@@ -24,7 +24,7 @@ Selenium 조회 결과는 동일 단지 내 여러 동/호, 여러 면적, 여�
 
 from __future__ import annotations
 
-import asyncio # 동기 작업은 별도 스레드로 보내기 위함. 
+import asyncio  # 동기 작업은 별도 스레드로 보내기 위함.
 import logging
 from datetime import UTC, datetime
 
@@ -96,7 +96,9 @@ class RealtyPriceSeleniumClient:
             - FastAPI 메인 서버가 멈추지 않으면서 크롤링 작업이 백그라운드에서 실행된다.
         """
         try:
-            result = await asyncio.to_thread(self._sync_fetch, query) # 동기 작업을 별도 스레드로 실행하여 비동기 인터페이스 제공
+            result = await asyncio.to_thread(
+                self._sync_fetch, query
+            )  # 동기 작업을 별도 스레드로 실행하여 비동기 인터페이스 제공
             return result
         except Exception as e:
             logger.error("Selenium 조회 실패: %s", e)

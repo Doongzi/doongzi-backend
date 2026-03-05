@@ -184,7 +184,7 @@ class TestPnuParsing:
 
         assert result["reg"] == "11680"  # 강남구
         assert result["eub"] == "10100"  # 역삼동
-        assert result["san"] == "0"      # 산 아님
+        assert result["san"] == "0"  # 산 아님
         assert result["bun1"] == "0718"  # 본번
         assert result["bun2"] == "0002"  # 부번
 
@@ -195,7 +195,7 @@ class TestPnuParsing:
 
         assert result["reg"] == "11650"  # 서초구
         assert result["eub"] == "10200"  # 서초동
-        assert result["san"] == "0"      # 산 아님
+        assert result["san"] == "0"  # 산 아님
         assert result["bun1"] == "1328"  # 본번
         assert result["bun2"] == "0003"  # 부번
 

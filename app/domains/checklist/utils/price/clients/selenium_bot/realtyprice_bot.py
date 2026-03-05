@@ -286,16 +286,15 @@ class RealtyPriceSeleniumBot:
 
         # 옵션 로딩 대기
         WebDriverWait(self.driver, timeout).until(
-            lambda d: len(Select(d.find_element(By.ID, select_id)).options)
-            >= min_options
+            lambda d: (
+                len(Select(d.find_element(By.ID, select_id)).options) >= min_options
+            )
         )
 
         time.sleep(self.SLEEP_SELECT_LOAD)
         return Select(select_elem)
 
-    def _select_by_visible_text_partial(
-        self, select: Select, text: str
-    ) -> bool:
+    def _select_by_visible_text_partial(self, select: Select, text: str) -> bool:
         """텍스트 부분 일치로 옵션을 선택한다.
 
         Input:
@@ -342,7 +341,9 @@ class RealtyPriceSeleniumBot:
             select.select_by_visible_text(text)
             return True
         except (NoSuchElementException, TimeoutException) as e:
-            logger.warning("옵션 선택 실패 (select_id=%s, text=%s): %s", select_id, text, e)
+            logger.warning(
+                "옵션 선택 실패 (select_id=%s, text=%s): %s", select_id, text, e
+            )
             return False
 
     # ──────────────────────────────────────────
@@ -528,9 +529,7 @@ class RealtyPriceSeleniumBot:
 
         try:
             # tbody#dataList 대기
-            self.wait.until(
-                EC.presence_of_element_located((By.ID, "dataList"))
-            )
+            self.wait.until(EC.presence_of_element_located((By.ID, "dataList")))
 
             tbody = self.driver.find_element(By.ID, "dataList")
             rows = tbody.find_elements(By.TAG_NAME, "tr")

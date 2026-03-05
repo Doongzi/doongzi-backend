@@ -386,9 +386,7 @@ class TestFetchPriceAsync:
         )
 
         # Bot.search를 Mock
-        with patch.object(
-            RealtyPriceSeleniumBot, "search", return_value=mock_results
-        ):
+        with patch.object(RealtyPriceSeleniumBot, "search", return_value=mock_results):
             result = await client.fetch_price(query)
 
         assert result is not None

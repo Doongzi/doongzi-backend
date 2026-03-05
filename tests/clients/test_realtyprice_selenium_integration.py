@@ -118,7 +118,9 @@ class TestRealtyPriceSeleniumBotIntegration:
         # 결과 출력 (디버깅용)
         print(f"\n조회 결과: {len(results)}건")
         for r in results[:3]:
-            print(f"  {r.apt_name} {r.dong}동 {r.ho}호: {r.price:,}원 ({r.exclusive_area}㎡)")
+            print(
+                f"  {r.apt_name} {r.dong}동 {r.ho}호: {r.price:,}원 ({r.exclusive_area}㎡)"
+            )
 
     def test_search_with_dong_ho(self):
         """동/호 지정 조회."""
