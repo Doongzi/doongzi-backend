@@ -34,7 +34,9 @@ class EmailVerifyData(BaseModel):
 # 회원가입
 class SignUpRequest(BaseModel):
     email: EmailStr = Field(..., description="인증이 완료된 이메일")
-    password: str = Field(..., min_length=12, description="영문/숫자 혼합 12자 이상의 비밀번호")
+    password: str = Field(
+        ..., min_length=12, description="영문/숫자 혼합 12자 이상의 비밀번호"
+    )
     nickname: str = Field(..., min_length=2, max_length=20, description="사용자 닉네임")
     birth: date = Field(..., description="YYYY-MM-DD 형식의 생년월일")
 
