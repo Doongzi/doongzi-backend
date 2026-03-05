@@ -5,11 +5,17 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.db.session import get_db
 from app.core.redis import get_redis
 from app.core.schemas import BaseResponse
-from app.domains.auth.schemas import EmailSendRequest, EmailSendData
+from app.domains.auth.schemas import (
+    EmailSendRequest,
+    EmailSendData,
+    EmailVerifyRequest,
+    EmailVerifyData,
+)
 from app.domains.auth.service import (
     process_email_sending,
     EMAIL_VERIFY_TTL,
     PASSWORD_RESET_TTL,
+    verify_email_code,
 )
 from app.models.enums import EmailPurposeEnum
 
@@ -49,3 +55,32 @@ async def send_email(
         expires_in = PASSWORD_RESET_TTL
 
     return BaseResponse(data=EmailSendData(expires_in_sec=expires_in))
+
+
+@router.post(
+    "/email/verify",
+    response_model=BaseResponse[EmailVerifyData],
+    status_code=status.HTTP_200_OK,
+)
+async def verify_email(
+    request: EmailVerifyRequest,
+    redis: Redis = Depends(get_redis),
+) -> BaseResponse[EmailVerifyData]:
+    """
+    Input:
+        - request (EmailVerifyRequest): 인증 요청 이메일 및 6자리 인증 코드
+        - redis (Redis): 레디스 클라이언트
+
+    Output:
+        - BaseResponse[EmailVerifyData]: 인증 성공 여부(verified=True) 포함 응답
+
+    Exception:
+        - AppBaseException(404): 인증 코드가 존재하지 않거나 만료된 경우
+        - AppBaseException(400): 인증 코드가 일치하지 않는 경우
+
+    Description:
+        - 사용자가 입력한 6자리 코드를 Redis에 저장된 코드와 비교하여 이메일 인증을 완료하는 API입니다.
+    """
+    await verify_email_code(redis=redis, email=request.email, code=request.code)
+
+    return BaseResponse(data=EmailVerifyData(verified=True))
