@@ -1,4 +1,4 @@
-import logging
+﻿import logging
 import os
 import re
 import shutil
@@ -7,7 +7,7 @@ from collections.abc import Callable
 
 from dotenv import find_dotenv, load_dotenv
 from selenium import webdriver
-from selenium.common.exceptions import TimeoutException
+from selenium.common.exceptions import TimeoutException, UnexpectedAlertPresentException
 from selenium.webdriver.chrome.options import Options
 from selenium.webdriver.chrome.service import Service
 from selenium.webdriver.common.action_chains import ActionChains
@@ -21,6 +21,15 @@ from webdriver_manager.chrome import ChromeDriverManager
 load_dotenv(find_dotenv(".env.local"))
 
 
+class DuplicatePaymentError(Exception):
+    """
+    IROS 결제 단계에서 '중복결제 확인' 팝업이 감지된 경우 발생합니다.
+
+    해당 주소에 대한 등기부등본이 이미 발급된 이력이 있습니다.
+    호출 측에서 DB/S3에 저장된 기존 PDF URL을 사용자에게 반환하도록 처리해야 합니다.
+    """
+
+
 class SimpleIrosBot:
     # IROS 요소 ID 상수
     SRCH_GRID = "mf_wfm_potal_main_wfm_content_grd_smpl_srch_rslt"
@@ -29,6 +38,8 @@ class SimpleIrosBot:
     LOC_CB_ID = f"G_{LOC_GRID}___checkbox_chk_sel_0"
     CHECKBOX_JDGB = "mf_wfm_potal_main_wfm_content_chk_rgs_mttr_cls_input_0"
     CHECKBOX_TRADE = "mf_wfm_potal_main_wfm_content_chk_rgs_mttr_cls_input_1"
+    PROP_GRID_ID = "mf_wfm_potal_main_wfm_content_wq_uuid_9553"
+    BTN_AREA_ID = "mf_wfm_potal_main_wfm_content_grp_bottom_btn"
 
     # XPath 상수
     XPATH_ADDRESS_INPUT = "//input[@placeholder='지번 또는 도로명 주소 입력']"
@@ -40,9 +51,20 @@ class SimpleIrosBot:
     SLEEP_PAGE_LOAD = 3  # 페이지 초기 로딩 대기
     SLEEP_PAGE_TRANSITION = 4  # 페이지 전환 후 대기
     SLEEP_GRID_RENDER = 5  # 그리드 렌더링 대기
+    SLEEP_POPUP = 5  # 팝업 등장/닫힘 대기
 
-    # 재시도 상수
-    MAX_PAGE_LIMIT_RETRIES = 50  # 100매↑ 팝업 재시도 최대 횟수
+    # Step9 체크박스/팝업 처리 상수
+    STEP9_MAX_ROW_RETRIES = 120
+    STEP9_DEFER_100_RETRY_THRESHOLD = 10
+    STEP9_DEFER_REVISIT_ROUNDS = 6
+    STEP9_POPUP_CAPTURE_INTERVAL = 10
+    STEP9_GRID_SCROLL_DELTA = 50
+    STEP9_CHECK_RESULT_TIMEOUT = 2.5
+    STEP9_SCROLL_TOP_SETTLE_RETRIES = 3
+    STEP9_MAX_ROW_FOCUS_SCROLLS = 80
+    STEP9_DEFER_NONE_RETRY_THRESHOLD = 6
+    STEP9_MISSING_CB_RETRY_THRESHOLD = 6
+    STEP9_RETRY_PROGRESS_LOG_INTERVAL = 3
 
     def __init__(self, headless: bool = True) -> None:
         """
@@ -130,6 +152,29 @@ class SimpleIrosBot:
         with open(f"{base_path}.html", "w", encoding="utf-8") as f:
             f.write(self.driver.page_source)
         self.logger.info(f"스크린샷 저장: {step_name}")
+
+    def find_visible(self, xpath: str) -> WebElement | None:
+        """
+        XPath에 매칭되는 요소 중 화면에 표시된 첫 번째 요소를 반환합니다.
+
+        Input:
+            xpath (str): 검색할 XPath 표현식
+
+        Output:
+            WebElement | None: 표시된 첫 번째 요소, 없으면 None
+
+        Exception:
+            없음
+
+        Description:
+            - find_elements로 전체 매칭 후 is_displayed()로 필터링합니다.
+            - WebSquare 기반 IROS에서 숨겨진 중복 요소를 걸러내기 위한 유틸입니다.
+        """
+        elements = self.driver.find_elements(By.XPATH, xpath)
+        for el in elements:
+            if el.is_displayed():
+                return el
+        return None
 
     def smart_click(self, element: WebElement, element_name: str) -> bool:
         """
@@ -242,7 +287,7 @@ class SimpleIrosBot:
             self.logger.error(f"ID 요소 찾기 실패: {name} - {str(e)}")
             return False
 
-    def wait_for_loading(self, timeout: int = 60) -> bool:
+    def wait_for_loading(self, timeout: int = 60) -> None:
         """
         IROS 로딩 바(___processbar2)가 사라질 때까지 대기합니다.
 
@@ -250,10 +295,10 @@ class SimpleIrosBot:
             timeout (int): 최대 대기 시간(초) (기본값: 60)
 
         Output:
-            bool: 항상 True (로딩 바가 없어도 True)
+            None
 
         Exception:
-            없음 (타임아웃 시에도 True 반환)
+            없음 (타임아웃 시에도 정상 종료)
 
         Description:
             - "처리 중입니다" 다이얼로그(___processbar2)가 사라질 때까지 대기합니다.
@@ -263,9 +308,8 @@ class SimpleIrosBot:
             WebDriverWait(self.driver, timeout).until(
                 EC.invisibility_of_element_located((By.ID, "___processbar2"))
             )
-            return True
         except Exception:
-            return True
+            pass
 
     def wait_for_grid_ready(self, grid_id: str, timeout: int = 10) -> bool:
         """
@@ -388,6 +432,762 @@ class SimpleIrosBot:
             return True
         return False
 
+    def _is_checkbox_checked(self, checkbox: WebElement | None) -> bool:
+        """
+        체크박스의 실제 선택 상태를 판별합니다.
+
+        WebSquare 환경에서 attribute(checked)와 property(checked)가
+        불일치할 수 있어 JS property를 우선 확인합니다.
+        """
+        if checkbox is None:
+            return False
+
+        try:
+            if checkbox.is_selected():
+                return True
+        except Exception:
+            pass
+
+        try:
+            return bool(
+                self.driver.execute_script(
+                    "return !!(arguments[0] && arguments[0].checked);", checkbox
+                )
+            )
+        except Exception:
+            return False
+
+    def _get_visible_grid_checkboxes(self, grid_id: str) -> list[WebElement]:
+        """
+        기존 Step9 방식과 동일하게 현재 DOM에 렌더링된 체크박스를 수집합니다.
+
+        참고:
+            WebSquare 커스텀 체크 UI에서는 input이 is_displayed=False로
+            떨어질 수 있어 display 필터를 걸지 않습니다.
+        """
+        selector = f"#{grid_id} input.w2grid_embedded_check"
+        return self.driver.find_elements(By.CSS_SELECTOR, selector)
+
+    def _get_visible_grid_checkbox(
+        self, grid_id: str, visible_index: int
+    ) -> WebElement | None:
+        """
+        현재 뷰포트 기준 인덱스의 체크박스를 반환합니다.
+        """
+        cbs = self._get_visible_grid_checkboxes(grid_id)
+        if visible_index < 0 or visible_index >= len(cbs):
+            return None
+        return cbs[visible_index]
+
+    def _get_checkbox_row_index(self, checkbox: WebElement | None) -> int | None:
+        """
+        체크박스의 data-rowindex를 정수로 반환합니다.
+        """
+        if checkbox is None:
+            return None
+
+        try:
+            row_idx = checkbox.get_attribute("data-rowindex")
+            if row_idx is None or row_idx == "":
+                return None
+            return int(row_idx)
+        except Exception:
+            return None
+
+    def _get_visible_grid_rows(self, grid_id: str) -> list[int]:
+        """
+        현재 뷰포트에 렌더링된 rowindex 목록을 반환합니다.
+        """
+        rows: list[int] = []
+        for cb in self._get_visible_grid_checkboxes(grid_id):
+            row_idx = self._get_checkbox_row_index(cb)
+            if row_idx is not None:
+                rows.append(row_idx)
+        return sorted(set(rows))
+
+    def _get_visible_grid_checkbox_by_row(
+        self, grid_id: str, row_index: int
+    ) -> WebElement | None:
+        """
+        현재 뷰포트에서 지정 rowindex에 해당하는 체크박스를 반환합니다.
+        """
+        for cb in self._get_visible_grid_checkboxes(grid_id):
+            if self._get_checkbox_row_index(cb) == row_index:
+                return cb
+        return None
+
+    def _get_active_message_popup(self) -> WebElement | None:
+        """
+        현재 보이는 message_popup 루트(.w2window) 중 최상단(z-index) 팝업을 반환합니다.
+        """
+        popups = self.driver.find_elements(
+            By.CSS_SELECTOR, "div.w2window.w2popup_window[id*='message_popup']"
+        )
+        active_popup: WebElement | None = None
+        active_z = -1_000_000
+
+        for popup in popups:
+            try:
+                if not popup.is_displayed():
+                    continue
+
+                rect = popup.rect
+                if rect.get("width", 0) < 10 or rect.get("height", 0) < 10:
+                    continue
+
+                z_index = int(
+                    self.driver.execute_script(
+                        "const z = window.getComputedStyle(arguments[0]).zIndex;"
+                        "const n = parseInt(z, 10);"
+                        "return Number.isNaN(n) ? 0 : n;",
+                        popup,
+                    )
+                )
+                if z_index >= active_z:
+                    active_popup = popup
+                    active_z = z_index
+            except Exception:
+                continue
+
+        return active_popup
+
+    def _extract_popup_text(self, popup: WebElement) -> str:
+        """
+        message_popup 내부 본문 텍스트를 추출합니다.
+        """
+        try:
+            txt_nodes = popup.find_elements(By.CSS_SELECTOR, "[id*='txt_content']")
+            for node in txt_nodes:
+                txt = node.text.strip()
+                if txt:
+                    return txt
+        except Exception:
+            pass
+
+        try:
+            return popup.text.strip()
+        except Exception:
+            return ""
+
+    def _classify_large_doc_popup(self, popup_text: str) -> str:
+        """
+        Step 9 관련 팝업 타입을 분류합니다.
+        """
+        if "100매 이상" in popup_text:
+            return "100"
+        if "20매 이상" in popup_text or "계속 진행 하시겠습니까" in popup_text:
+            return "20"
+        if "선택하지 않" in popup_text and "그대로 진행" in popup_text:
+            return "missing_selection"
+        return "other"
+
+    def _wait_popup_closed(self, popup_id: str, timeout: float = 10.0) -> bool:
+        """
+        지정 팝업이 닫힐 때까지 대기합니다.
+        """
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            visible = False
+            roots = self.driver.find_elements(By.ID, popup_id)
+            for root in roots:
+                try:
+                    if root.is_displayed():
+                        visible = True
+                        break
+                except Exception:
+                    continue
+            if not visible:
+                return True
+            time.sleep(0.2)
+        return False
+
+    def _click_popup_button(
+        self, popup_id: str, button_id_fragments: list[str], button_name: str
+    ) -> bool:
+        """
+        특정 message_popup 루트 내부에서만 버튼을 찾아 클릭합니다.
+        """
+        roots = self.driver.find_elements(By.ID, popup_id)
+        popup_root: WebElement | None = None
+        for root in roots:
+            try:
+                if root.is_displayed():
+                    popup_root = root
+                    break
+            except Exception:
+                continue
+
+        if popup_root is None and roots:
+            popup_root = roots[0]
+        if popup_root is None:
+            self.logger.warning(f"{button_name} 버튼 클릭 실패: 팝업 루트 없음 ({popup_id})")
+            return False
+
+        for fragment in button_id_fragments:
+            try:
+                buttons = popup_root.find_elements(
+                    By.CSS_SELECTOR, f"a[id*='{fragment}']"
+                )
+            except Exception:
+                continue
+
+            for button in buttons:
+                try:
+                    if not button.is_displayed():
+                        continue
+                    if self.smart_click(button, button_name):
+                        return True
+                except Exception:
+                    continue
+
+        self.logger.warning(
+            f"{button_name} 버튼 클릭 실패: 후보 버튼 없음 ({popup_id}, {button_id_fragments})"
+        )
+        return False
+
+    def _save_step9_popup_snapshot(self, popup_type: str, context: str = "") -> None:
+        """
+        Step9 팝업 디버깅용 스냅샷을 저장합니다.
+        """
+        try:
+            safe_ctx = re.sub(r"[^0-9A-Za-z_]+", "_", context or "ctx")[:80]
+            self.save_screenshot(f"step9_{popup_type}_{safe_ctx}")
+        except Exception as e:
+            self.logger.warning(f"Step9 팝업 스냅샷 저장 실패: {e}")
+
+    def _handle_large_doc_popup(self, context: str = "", capture: bool = False) -> str:
+        """
+        Step 9에서 발생하는 팝업을 감지하고 처리합니다.
+
+        Returns:
+            str: none | 20 | 100 | missing_selection | other
+        """
+        popup = self._get_active_message_popup()
+        if popup is None:
+            return "none"
+
+        popup_id = popup.get_attribute("id") or ""
+        popup_text = self._extract_popup_text(popup)
+        popup_type = self._classify_large_doc_popup(popup_text)
+        ctx = f" [{context}]" if context else ""
+
+        if capture and popup_type in ("100", "20", "missing_selection"):
+            self._save_step9_popup_snapshot(f"popup_{popup_type}_before", context)
+
+        if popup_type == "100":
+            self.logger.info(f"100매↑ 팝업 감지{ctx}: {popup_text}")
+            clicked = self._click_popup_button(
+                popup_id,
+                ["btn_confirm1", "btn_confirm2", "btn_confirm"],
+                "100매 확인",
+            )
+            if clicked:
+                if not self._wait_popup_closed(popup_id, timeout=10):
+                    self.logger.warning(f"100매 팝업 닫힘 대기 타임아웃: {popup_id}")
+                self.wait_for_loading()
+            if capture:
+                self._save_step9_popup_snapshot(f"popup_{popup_type}_after", context)
+            return "100"
+
+        if popup_type == "20":
+            self.logger.info(f"20매↑ 팝업 감지{ctx}: {popup_text}")
+            clicked = self._click_popup_button(
+                popup_id,
+                ["btn_yes3", "btn_yes4", "btn_yes"],
+                "20매 예",
+            )
+            if clicked:
+                if not self._wait_popup_closed(popup_id, timeout=10):
+                    self.logger.warning(f"20매 팝업 닫힘 대기 타임아웃: {popup_id}")
+                self.wait_for_loading()
+            if capture:
+                self._save_step9_popup_snapshot(f"popup_{popup_type}_after", context)
+            return "20"
+
+        if popup_type == "missing_selection":
+            self.logger.warning(f"선택 누락 팝업 감지{ctx}: {popup_text}")
+            # 목표는 '모두 체크'이므로 그대로 진행(예) 대신 아니오로 돌아가 재체크
+            self._click_popup_button(
+                popup_id,
+                ["btn_no3", "btn_cancel3", "btn_no"],
+                "누락팝업 아니오",
+            )
+            self._wait_popup_closed(popup_id, timeout=5)
+            self.wait_for_loading()
+            if capture:
+                self._save_step9_popup_snapshot(f"popup_{popup_type}_after", context)
+            return "missing_selection"
+
+        if popup_text:
+            self.logger.info(f"Step9 비대상 팝업 감지{ctx}: {popup_text[:120]}")
+        return "other"
+
+    def _wait_checkbox_or_popup(
+        self, grid_id: str, row_index: int, timeout: float | None = None
+    ) -> str:
+        """
+        체크박스 클릭 후 결과를 기다립니다.
+
+        Returns:
+            str: checked | 20 | 100 | missing_selection | other | none
+        """
+        wait_timeout = timeout or self.STEP9_CHECK_RESULT_TIMEOUT
+        deadline = time.time() + wait_timeout
+
+        while time.time() < deadline:
+            cb = self._get_visible_grid_checkbox_by_row(grid_id, row_index)
+            if self._is_checkbox_checked(cb):
+                return "checked"
+
+            popup = self._get_active_message_popup()
+            if popup is not None:
+                popup_text = self._extract_popup_text(popup)
+                return self._classify_large_doc_popup(popup_text)
+
+            time.sleep(0.1)
+
+        return "none"
+
+    def _click_grid_row_until_checked(
+        self,
+        grid_id: str,
+        row_index: int,
+        max_retries: int | None = None,
+        defer_after_100: int | None = None,
+    ) -> str:
+        """
+        단일 rowindex 체크박스를 처리합니다.
+
+        Returns:
+            str: checked | deferred_100 | deferred_none | failed
+        """
+        retry_limit = max_retries or self.STEP9_MAX_ROW_RETRIES
+        defer_limit = defer_after_100 or self.STEP9_DEFER_100_RETRY_THRESHOLD
+        hundred_streak = 0
+        none_streak = 0
+        missing_cb_streak = 0
+        click_fail_streak = 0
+
+        self.logger.info(f"Step9 row 처리 시작: grid={grid_id}, row={row_index}")
+
+        for retry in range(retry_limit):
+            cb = self._get_visible_grid_checkbox_by_row(grid_id, row_index)
+            if cb is None:
+                missing_cb_streak += 1
+                if retry == 0 or retry % self.STEP9_RETRY_PROGRESS_LOG_INTERVAL == 0:
+                    self.logger.info(
+                        f"Step9 row 대기(요소 미노출): grid={grid_id}, row={row_index}, "
+                        f"retry={retry}, streak={missing_cb_streak}"
+                    )
+                if missing_cb_streak >= self.STEP9_MISSING_CB_RETRY_THRESHOLD:
+                    self.logger.warning(
+                        f"체크박스 요소 미노출 반복으로 row 보류: "
+                        f"grid={grid_id}, row={row_index}, streak={missing_cb_streak}"
+                    )
+                    return "deferred_none"
+                time.sleep(0.2)
+                continue
+
+            missing_cb_streak = 0
+
+            if self._is_checkbox_checked(cb):
+                return "checked"
+
+            # 클릭 전, 이전 row의 지연 팝업이 활성화되어 있으면 먼저 처리
+            # (지연 팝업이 활성 상태이면 IROS가 다음 클릭을 무시함)
+            pre_outcome = self._handle_large_doc_popup(
+                f"pre-click {grid_id} row={row_index}, retry={retry}"
+            )
+            if pre_outcome not in ("none", "other"):
+                self.logger.info(
+                    f"pre-click 팝업 처리 완료: grid={grid_id}, row={row_index}, "
+                    f"retry={retry}, outcome={pre_outcome}"
+                )
+                cb = self._get_visible_grid_checkbox_by_row(grid_id, row_index)
+                if cb is None:
+                    missing_cb_streak += 1
+                    time.sleep(0.2)
+                    continue
+                if self._is_checkbox_checked(cb):
+                    return "checked"
+
+            clicked = False
+            click_target = cb
+            click_target_name = "input"
+
+            try:
+                cb_id = cb.get_attribute("id") or ""
+                if cb_id:
+                    labels = self.driver.find_elements(
+                        By.CSS_SELECTOR, f"label[for='{cb_id}']"
+                    )
+                    for label in labels:
+                        if label.is_displayed():
+                            click_target = label
+                            click_target_name = "label"
+                            break
+            except Exception:
+                pass
+
+            if click_target is cb:
+                try:
+                    td_target = cb.find_element(By.XPATH, "ancestor::td[1]")
+                    if td_target.is_displayed():
+                        click_target = td_target
+                        click_target_name = "td"
+                except Exception:
+                    pass
+
+            if retry == 0:
+                self.logger.info(
+                    f"Step9 click target: grid={grid_id}, row={row_index}, "
+                    f"target={click_target_name}"
+                )
+
+            try:
+                ActionChains(self.driver).move_to_element(click_target).pause(0.05).click(
+                    click_target
+                ).perform()
+                clicked = True
+            except Exception:
+                clicked = self.smart_click(
+                    click_target,
+                    f"Step9 체크박스 ({grid_id} row={row_index}, retry={retry}, target={click_target_name})",
+                )
+                if not clicked and click_target is not cb:
+                    clicked = self.smart_click(
+                        cb,
+                        f"Step9 체크박스 ({grid_id} row={row_index}, retry={retry}, target=input_fallback)",
+                    )
+
+            if not clicked:
+                click_fail_streak += 1
+                if retry == 0 or retry % self.STEP9_RETRY_PROGRESS_LOG_INTERVAL == 0:
+                    self.logger.info(
+                        f"Step9 row 대기(클릭 실패): grid={grid_id}, row={row_index}, "
+                        f"retry={retry}, streak={click_fail_streak}"
+                    )
+                if click_fail_streak >= self.STEP9_MISSING_CB_RETRY_THRESHOLD:
+                    self.logger.warning(
+                        f"클릭 실패 반복으로 row 보류: "
+                        f"grid={grid_id}, row={row_index}, streak={click_fail_streak}"
+                    )
+                    return "deferred_none"
+                time.sleep(0.2)
+                continue
+
+            click_fail_streak = 0
+
+            time.sleep(self.SLEEP_CLICK)
+            outcome = self._wait_checkbox_or_popup(grid_id, row_index)
+
+            if outcome == "checked":
+                return "checked"
+
+            if outcome in ("20", "100", "missing_selection", "other"):
+                none_streak = 0
+
+                cb_id = ""
+                cb_row_idx = ""
+                try:
+                    cb_id = cb.get_attribute("id") or ""
+                    cb_row_idx = cb.get_attribute("data-rowindex") or ""
+                except Exception:
+                    pass
+
+                if outcome == "100":
+                    hundred_streak += 1
+                    self.logger.info(
+                        f"100매 반복 상태: grid={grid_id}, row={row_index}, "
+                        f"retry={retry}, streak={hundred_streak}, "
+                        f"cb_id={cb_id}, row_idx={cb_row_idx}"
+                    )
+                else:
+                    hundred_streak = 0
+
+                capture = False
+                if outcome == "100" and (
+                    retry == 0 or retry % self.STEP9_POPUP_CAPTURE_INTERVAL == 0
+                ):
+                    capture = True
+                elif outcome in ("20", "missing_selection"):
+                    capture = True
+
+                self._handle_large_doc_popup(
+                    f"{grid_id} row={row_index}, retry={retry}",
+                    capture=capture,
+                )
+
+                # 20매 팝업 수락 = 체크 성공으로 처리
+                # WebSquare는 수락 후 DOM checked 속성이 즉시 갱신되지 않으므로
+                # _is_checkbox_checked 재확인 없이 바로 성공으로 반환
+                if outcome == "20":
+                    self.logger.info(
+                        f"20매 팝업 수락 완료 → checked: grid={grid_id}, row={row_index}"
+                    )
+                    return "checked"
+
+                cb_after = self._get_visible_grid_checkbox_by_row(grid_id, row_index)
+                if self._is_checkbox_checked(cb_after):
+                    return "checked"
+
+                if outcome == "100" and hundred_streak >= defer_limit:
+                    self.logger.warning(
+                        f"100매 팝업 연속 {defer_limit}회로 row 보류: "
+                        f"grid={grid_id}, row={row_index}"
+                    )
+                    return "deferred_100"
+
+            elif outcome == "none":
+                hundred_streak = 0
+                none_streak += 1
+                if retry == 0 or retry % self.STEP9_RETRY_PROGRESS_LOG_INTERVAL == 0:
+                    self.logger.info(
+                        f"Step9 row 대기(무응답): grid={grid_id}, row={row_index}, "
+                        f"retry={retry}, streak={none_streak}"
+                    )
+
+                if none_streak >= self.STEP9_DEFER_NONE_RETRY_THRESHOLD:
+                    self.logger.warning(
+                        f"무응답 반복으로 row 보류: "
+                        f"grid={grid_id}, row={row_index}, streak={none_streak}"
+                    )
+                    self._save_step9_popup_snapshot(
+                        "row_no_response",
+                        f"{grid_id}_row{row_index}_retry{retry}",
+                    )
+                    return "deferred_none"
+            else:
+                hundred_streak = 0
+                none_streak = 0
+
+            time.sleep(0.2)
+
+        self.logger.warning(
+            f"체크박스 재시도 초과 ({grid_id} row={row_index}, max={retry_limit})"
+        )
+        self._save_step9_popup_snapshot(
+            "checkbox_retry_exhausted",
+            f"{grid_id}_row{row_index}_max{retry_limit}",
+        )
+        return "failed"
+
+    def _grid_can_scroll(self, scroll_id: str) -> bool:
+        """
+        가상 스크롤 div가 추가 스크롤 가능한 상태인지 확인합니다.
+        """
+        try:
+            return bool(
+                self.driver.execute_script(
+                    "var el = document.getElementById(arguments[0]);"
+                    "if (!el) return false;"
+                    "return el.scrollTop + el.clientHeight < el.scrollHeight - 1;",
+                    scroll_id,
+                )
+            )
+        except Exception:
+            return False
+
+    def _scroll_grid_down(self, scroll_id: str, delta: int | None = None) -> bool:
+        """
+        가상 스크롤 div를 아래로 이동하고 실제 이동 여부를 반환합니다.
+        """
+        move_delta = delta or self.STEP9_GRID_SCROLL_DELTA
+
+        try:
+            result = self.driver.execute_script(
+                "var el = document.getElementById(arguments[0]);"
+                "if (!el) return {exists:false, moved:false};"
+                "var before = el.scrollTop;"
+                "el.scrollTop = Math.min(el.scrollTop + arguments[1], el.scrollHeight);"
+                "el.dispatchEvent(new Event('scroll'));"
+                "return {exists:true, moved:(el.scrollTop > before)};",
+                scroll_id,
+                move_delta,
+            )
+            return bool(result and result.get("exists") and result.get("moved"))
+        except Exception:
+            return False
+
+    def _set_grid_scroll_top(self, scroll_id: str, top: int = 0) -> bool:
+        """
+        가상 스크롤 div의 scrollTop을 지정값으로 이동합니다.
+        """
+        try:
+            return bool(
+                self.driver.execute_script(
+                    "var el = document.getElementById(arguments[0]);"
+                    "if (!el) return false;"
+                    "el.scrollTop = arguments[1];"
+                    "el.dispatchEvent(new Event('scroll'));"
+                    "return true;",
+                    scroll_id,
+                    top,
+                )
+            )
+        except Exception:
+            return False
+
+    def _reset_grid_to_top(self, grid_id: str, scroll_id: str) -> None:
+        """
+        Step9 처리 시작 전 그리드를 최상단으로 보정합니다.
+        """
+        for _ in range(self.STEP9_SCROLL_TOP_SETTLE_RETRIES):
+            self._set_grid_scroll_top(scroll_id, 0)
+            time.sleep(self.SLEEP_INPUT)
+
+            visible_rows = self._get_visible_grid_rows(grid_id)
+            if visible_rows and min(visible_rows) == 0:
+                break
+
+        visible_rows = self._get_visible_grid_rows(grid_id)
+        if visible_rows:
+            self.logger.info(
+                f"Step9 grid 시작 row 범위: grid={grid_id}, rows={visible_rows}"
+            )
+
+    def _focus_grid_row(self, grid_id: str, scroll_id: str, row_index: int) -> bool:
+        """
+        지정 rowindex가 현재 뷰포트에 나타나도록 스크롤합니다.
+        """
+        if self._get_visible_grid_checkbox_by_row(grid_id, row_index) is not None:
+            return True
+
+        self._set_grid_scroll_top(scroll_id, 0)
+        time.sleep(self.SLEEP_INPUT)
+
+        for _ in range(self.STEP9_MAX_ROW_FOCUS_SCROLLS):
+            if self._get_visible_grid_checkbox_by_row(grid_id, row_index) is not None:
+                return True
+
+            if not self._grid_can_scroll(scroll_id):
+                break
+            if not self._scroll_grid_down(scroll_id):
+                break
+            time.sleep(self.SLEEP_INPUT)
+
+        return self._get_visible_grid_checkbox_by_row(grid_id, row_index) is not None
+
+    def _process_grid_checkboxes(self, grid_id: str, max_passes: int = 1) -> None:
+        """
+        가상 스크롤 그리드의 개별 항목 체크박스를 처리합니다.
+
+        처리 원칙:
+            - 시작 시 스크롤을 최상단으로 보정
+            - visible slot 인덱스가 아닌 data-rowindex 기준으로 추적
+            - 100매 팝업이 연속 임계치에 도달한 row는 보류 후 재방문
+        """
+        scroll_id = f"{grid_id}_scrollY_div"
+
+        for pass_num in range(1, max_passes + 1):
+            attempted_rows: set[int] = set()
+            checked_rows: set[int] = set()
+            failed_rows: set[int] = set()
+            deferred_rows: set[int] = set()
+
+            self._reset_grid_to_top(grid_id, scroll_id)
+
+            while True:
+                visible_rows = self._get_visible_grid_rows(grid_id)
+
+                for row_index in visible_rows:
+                    if row_index in checked_rows or row_index in failed_rows:
+                        continue
+                    if row_index in deferred_rows:
+                        continue
+
+                    cb = self._get_visible_grid_checkbox_by_row(grid_id, row_index)
+                    if self._is_checkbox_checked(cb):
+                        checked_rows.add(row_index)
+                        continue
+
+                    attempted_rows.add(row_index)
+                    outcome = self._click_grid_row_until_checked(
+                        grid_id,
+                        row_index,
+                        max_retries=self.STEP9_MAX_ROW_RETRIES,
+                        defer_after_100=self.STEP9_DEFER_100_RETRY_THRESHOLD,
+                    )
+
+                    if outcome == "checked":
+                        checked_rows.add(row_index)
+                    elif outcome in ("deferred_100", "deferred_none"):
+                        deferred_rows.add(row_index)
+                    else:
+                        failed_rows.add(row_index)
+
+                if not self._grid_can_scroll(scroll_id):
+                    break
+                if not self._scroll_grid_down(scroll_id):
+                    break
+                time.sleep(self.SLEEP_INPUT)
+
+            for revisit_round in range(1, self.STEP9_DEFER_REVISIT_ROUNDS + 1):
+                if not deferred_rows:
+                    break
+
+                self.logger.info(
+                    f"Step9 보류 row 재시도: grid={grid_id}, round={revisit_round}, "
+                    f"rows={sorted(deferred_rows)}"
+                )
+
+                progressed = False
+                next_deferred: set[int] = set()
+
+                for row_index in sorted(deferred_rows):
+                    if not self._focus_grid_row(grid_id, scroll_id, row_index):
+                        self.logger.warning(
+                            f"보류 row 가시화 실패: grid={grid_id}, row={row_index}"
+                        )
+                        next_deferred.add(row_index)
+                        continue
+
+                    cb = self._get_visible_grid_checkbox_by_row(grid_id, row_index)
+                    if self._is_checkbox_checked(cb):
+                        checked_rows.add(row_index)
+                        progressed = True
+                        continue
+
+                    attempted_rows.add(row_index)
+                    outcome = self._click_grid_row_until_checked(
+                        grid_id,
+                        row_index,
+                        max_retries=self.STEP9_MAX_ROW_RETRIES,
+                        defer_after_100=self.STEP9_DEFER_100_RETRY_THRESHOLD,
+                    )
+
+                    if outcome == "checked":
+                        checked_rows.add(row_index)
+                        progressed = True
+                    elif outcome in ("deferred_100", "deferred_none"):
+                        next_deferred.add(row_index)
+                    else:
+                        failed_rows.add(row_index)
+
+                deferred_rows = next_deferred
+
+                if not progressed and deferred_rows:
+                    self.logger.info(
+                        f"보류 row 재시도 무진전: grid={grid_id}, round={revisit_round}"
+                    )
+
+                time.sleep(self.SLEEP_INPUT)
+
+            unresolved_rows = sorted(set(failed_rows) | set(deferred_rows))
+            self.logger.info(
+                f"Step9 grid 처리 완료: grid={grid_id}, pass={pass_num}, "
+                f"attempted={len(attempted_rows)}, checked={len(checked_rows)}, "
+                f"deferred_left={len(deferred_rows)}, failed={len(unresolved_rows)}"
+            )
+
+            if unresolved_rows:
+                self.logger.warning(
+                    f"Step9 미해결 row: grid={grid_id}, rows={unresolved_rows}"
+                )
+
+            if not unresolved_rows:
+                break
+
     def preprocess_address(self, address: str) -> str:
         """
         IROS 검색용 주소를 전처리합니다.
@@ -443,6 +1243,21 @@ class SimpleIrosBot:
         self.logger.info(f"=== Step {step_num} 시작: {step_name} ===")
         try:
             action_fn()
+        except DuplicatePaymentError:
+            self.save_screenshot(f"FAIL_step{step_num}_{step_name}")
+            raise
+        except UnexpectedAlertPresentException:
+            # IROS JS 에러 alert 등 예상치 못한 브라우저 alert 처리
+            try:
+                alert_text = self.driver.switch_to.alert.text
+                self.driver.switch_to.alert.dismiss()
+                self.logger.error(
+                    f"Step {step_num} 예상치 못한 alert → 닫음: {alert_text}"
+                )
+            except Exception:
+                pass
+            self.save_screenshot(f"FAIL_step{step_num}_{step_name}")
+            return False
         except Exception as e:
             self.logger.error(
                 f"Step {step_num} 예외 발생[{type(e).__name__}]: {step_name} - {str(e)}"
@@ -451,7 +1266,27 @@ class SimpleIrosBot:
             return False
 
         if verify_fn:
-            if not verify_fn():
+            try:
+                passed = verify_fn()
+            except UnexpectedAlertPresentException:
+                try:
+                    alert_text = self.driver.switch_to.alert.text
+                    self.driver.switch_to.alert.dismiss()
+                    self.logger.error(
+                        f"Step {step_num} 검증 중 alert → 닫음: {alert_text}"
+                    )
+                except Exception:
+                    pass
+                self.save_screenshot(f"FAIL_step{step_num}_{step_name}")
+                return False
+            except Exception as e:
+                self.logger.error(
+                    f"Step {step_num} 검증 예외[{type(e).__name__}]: {str(e)}"
+                )
+                self.save_screenshot(f"FAIL_step{step_num}_{step_name}")
+                return False
+
+            if not passed:
                 self.logger.error(f"Step {step_num} 검증 실패: {verify_msg}")
                 self.save_screenshot(f"FAIL_step{step_num}_{step_name}")
                 return False
@@ -560,9 +1395,7 @@ class SimpleIrosBot:
 
         # 5단계: 다음 → 소재지번 선택 페이지
         def step5():
-            self.click_by_id(
-                "mf_wfm_potal_main_wfm_content_btn_next", "하단 '다음' 버튼"
-            )
+            self.click_next_button()
             self.wait_for_loading()
             time.sleep(self.SLEEP_PAGE_LOAD)
 
@@ -577,6 +1410,8 @@ class SimpleIrosBot:
 
         # 6단계: 소재지번 행 클릭으로 선택 (grd_loc_srch_rslt 그리드 지정)
         def step6():
+            # WebSquare grd_loc_srch_rslt에서 1번째 셀(체크박스)은 직접 클릭 시
+            # 내부 data model이 갱신되지 않아 2번째 셀(데이터 셀)을 클릭해야 선택됨.
             loc_row = self.wait.until(
                 EC.presence_of_element_located(
                     (
@@ -623,16 +1458,13 @@ class SimpleIrosBot:
             return False
 
         # 8단계: 용도 페이지에서 공동담보/전세목록, 매매목록 체크 + 다음
-        PROP_GRID_ID = "mf_wfm_potal_main_wfm_content_wq_uuid_9553"
-        BTN_AREA_ID = "mf_wfm_potal_main_wfm_content_grp_bottom_btn"
-
         def step8():
             # 집합건물(아파트 등)에서는 발급 옵션 페이지 진입 후 하단 버튼 영역이
             # 숨겨진 채로 나타남. 부동산 그리드 행을 클릭해야 섹션이 활성화됨.
             # (비집합건물은 버튼 영역이 처음부터 visible → 즉시 통과)
             try:
                 WebDriverWait(self.driver, 3).until(
-                    EC.visibility_of_element_located((By.ID, BTN_AREA_ID))
+                    EC.visibility_of_element_located((By.ID, self.BTN_AREA_ID))
                 )
                 self.logger.info("하단 버튼 영역 활성화 상태 확인")
             except TimeoutException:
@@ -640,7 +1472,7 @@ class SimpleIrosBot:
                 try:
                     row = self.driver.find_element(
                         By.CSS_SELECTOR,
-                        f"#{PROP_GRID_ID} .grid_body_row",
+                        f"#{self.PROP_GRID_ID} .grid_body_row",
                     )
                     self.driver.execute_script("arguments[0].click();", row)
                     self.logger.info("부동산 그리드 행 클릭 완료")
@@ -685,28 +1517,21 @@ class SimpleIrosBot:
         ):
             return False
 
-        # 9단계: 주민번호 공개여부 '미공개' 선택 → 다음 (개별 항목 체크 없음)
-        RADIO_MIPUBLIC_ID = "mf_wfm_potal_main_wfm_content_rad_enr_no_publc_yn_input_0"
-
+        # 9단계: 개별 항목 체크 → 다음
         def step9():
-            # (주민)등록번호 공개여부 라디오버튼 '미공개' 선택.
-            # w2grid_embedded_check 개별 체크박스는 의도적으로 클릭하지 않는다.
-            # 클릭하면 IROS가 항목별 공개여부 재확인 페이지를 별도 생성하여
-            # 결제 페이지 도달이 차단된다. step8 카테고리 선택만으로 전체 항목이 포함됨.
-            # 공동담보/매매 항목이 있는 경우 이 radio가 필수 선택이며,
-            # 선택하지 않으면 다음 버튼 클릭이 validation에 막힘.
-            # WebSquare radio는 input 직접 클릭이 아닌 label 클릭으로 이벤트가 발화됨.
-            try:
-                label = self.driver.find_element(
-                    By.CSS_SELECTOR, f"label[for='{RADIO_MIPUBLIC_ID}']"
-                )
-                self.driver.execute_script("arguments[0].click();", label)
-                self.logger.info("공개여부 '미공개' 라디오 선택 완료")
-                time.sleep(self.SLEEP_INPUT)
-            except Exception as e:
-                self.logger.warning(
-                    f"공개여부 라디오 선택 실패 (항목 없을 수 있음): {e}"
-                )
+            # (주민)등록번호 공개여부는 기본값이 '미공개'이므로 별도 라디오 클릭 불필요.
+            # 공동담보/전세/매매 개별 항목 체크박스를 가상 스크롤 전체 범위에서 모두 체크한다.
+            # 100매 팝업은 '확인' 후 동일 항목 재시도, 20매 팝업은 '예' 후 진행한다.
+            grid_ids = [
+                "mf_wfm_potal_main_wfm_content_grd_cmort_list",
+                "mf_wfm_potal_main_wfm_content_grd_trade_list",
+            ]
+
+            for grid_id in grid_ids:
+                self._process_grid_checkboxes(grid_id, max_passes=1)
+
+            self.logger.info("추가사항 개별 항목 체크 완료")
+            self.save_screenshot("step9_checkboxes_after_loop")
 
             self.driver.execute_script(
                 "window.scrollTo(0, document.body.scrollHeight);"
@@ -714,67 +1539,35 @@ class SimpleIrosBot:
             time.sleep(self.SLEEP_SCROLL)
             self.click_next_button()
 
-            # 문서 매수 관련 팝업 처리.
-            # IROS 내부 계산 오류로 동일 항목도 실행 시마다 결과가 달라질 수 있음.
-            # - 20매 이상: "계속 진행 하시겠습니까?" → "예"(btn_yes3) 클릭 → 정상 진행
-            # - 100매 이상: "열람·발급하실 수 없습니다." → 팝업 닫기 후 다음 버튼 재클릭
-            # 팝업 닫으면 동일 페이지(다음 버튼 있는 페이지)로 복귀하므로 loop 내 재시도 가능
-            for attempt in range(1, self.MAX_PAGE_LIMIT_RETRIES + 1):
-                self.wait_for_loading()
-                time.sleep(self.SLEEP_GRID_RENDER)
-
-                yes_btns = self.driver.find_elements(
-                    By.XPATH, "//a[contains(@id, 'btn_yes3')]"
+            # 다음 클릭 직후에도 관련 팝업이 지연 발생할 수 있으므로 재확인
+            self.wait_for_loading()
+            time.sleep(self.SLEEP_GRID_RENDER)
+            for retry in range(5):
+                popup_type = self._handle_large_doc_popup(
+                    f"step9_next retry={retry}"
                 )
-                if yes_btns:
-                    # 20매 이상 팝업 → '예' 클릭 후 정상 진행
-                    self.driver.execute_script("arguments[0].click();", yes_btns[0])
-                    self.logger.info("대용량 문서 확인 팝업(20매↑) → '예' 클릭")
-                    self.wait_for_loading()
-                    time.sleep(self.SLEEP_PAGE_TRANSITION)
-                    break
 
-                block_els = self.driver.find_elements(
-                    By.XPATH,
-                    "//*[contains(., '100매 이상') and contains(., '수 없습니다')]",
-                )
-                if block_els:
-                    # 100매 이상 팝업 → 닫기 후 다음 버튼 재클릭
-                    self.logger.warning(
-                        f"100매↑ 팝업 발생 (attempt {attempt}/{self.MAX_PAGE_LIMIT_RETRIES})"
-                        " — 팝업 닫고 재시도"
+                if popup_type == "missing_selection":
+                    self.logger.warning("누락 팝업으로 인해 항목 재체크를 수행합니다.")
+                    for grid_id in grid_ids:
+                        self._process_grid_checkboxes(grid_id, max_passes=1)
+
+                    self.driver.execute_script(
+                        "window.scrollTo(0, document.body.scrollHeight);"
                     )
-                    close_btn = (
-                        self.find_visible("//a[contains(@id, 'btn_ok')]")
-                        or self.find_visible("//a[contains(@id, 'btn_confirm1')]")
-                        or self.find_visible("//a[contains(@id, 'btn_confirm')]")
-                    )
-                    if close_btn:
-                        self.logger.info(
-                            f"팝업 닫기 버튼 ID: {close_btn.get_attribute('id')}"
-                        )
-                        self.driver.execute_script(
-                            "arguments[0].click();", close_btn
-                        )
-                    else:
-                        self.logger.warning(
-                            "100매↑ 팝업 닫기 버튼을 찾을 수 없음 — ESC 시도"
-                        )
-                        self.driver.find_element(
-                            By.TAG_NAME, "body"
-                        ).send_keys(Keys.ESCAPE)
-                    time.sleep(self.SLEEP_CLICK)
+                    time.sleep(self.SLEEP_SCROLL)
                     self.click_next_button()
+                    self.wait_for_loading()
+                    time.sleep(self.SLEEP_GRID_RENDER)
                     continue
 
-                # 팝업 없음 → 정상 페이지 전환
-                break
-            else:
-                raise RuntimeError(
-                    f"IROS 자동 발급 불가: 100매↑ 팝업이 {self.MAX_PAGE_LIMIT_RETRIES}회 "
-                    "연속 발생했습니다. 수동으로 발급해주세요."
-                )
+                if popup_type in ("none", "other"):
+                    break
 
+                time.sleep(0.2)
+
+            self.wait_for_loading()
+            time.sleep(self.SLEEP_PAGE_TRANSITION)
 
         def verify9():
             # 결제대상 확인 페이지 진입 확인
@@ -799,45 +1592,14 @@ class SimpleIrosBot:
         self.logger.info("===== process_to_payment 성공 완료 =====")
         return True
 
-    def run_test(self) -> None:
-        """
-        결제 전 단계까지의 테스트를 실행합니다.
-
-        Input:
-            없음
-
-        Output:
-            None
-
-        Exception:
-            없음 (내부에서 모두 처리)
-
-        Description:
-            - process_to_payment을 호출하고 결과를 출력합니다.
-            - 예외 발생 시 스크린샷을 저장하고 드라이버를 종료합니다.
-        """
-        try:
-            success = self.process_to_payment()
-            if success:
-                self.logger.info(
-                    f"===== 전체 테스트 성공! 결과는 {self.session_dir} 확인 ====="
-                )
-            else:
-                self.logger.critical("테스트 실패")
-        except Exception as e:
-            self.logger.critical(f"치명적 오류: {e}")
-            self.save_screenshot("fatal_error")
-        finally:
-            self.driver.quit()
-
 
 class PaymentHandler:
     """결제 버튼 클릭 후 로그인 → 결제 완료까지 처리"""
 
     # IROS 요소 ID 상수
     TAB_PP_ID = "mf_wfm_potal_main_wfm_content_tac_bpay_mthd_tab_tab_pp_tabHTML"
-    AGREE_IDS = [
-        "mf_wfm_potal_main_wfm_content_chk_whl_agree_input_0",
+    AGREE_ALL_ID = "mf_wfm_potal_main_wfm_content_chk_whl_agree_input_0"
+    AGREE_ITEM_IDS = [
         "mf_wfm_potal_main_wfm_content_chk_base_agree_input_0",
         "mf_wfm_potal_main_wfm_content_chk_pg_trms1_agree_input_0",
         "mf_wfm_potal_main_wfm_content_chk_pg_trms2_agree_input_0",
@@ -883,14 +1645,9 @@ class PaymentHandler:
             없음
 
         Description:
-            - find_elements로 전체 매칭 후 is_displayed()로 필터링합니다.
-            - WebSquare 기반 IROS에서 숨겨진 중복 요소를 걸러내기 위한 유틸입니다.
+            - SimpleIrosBot.find_visible에 위임합니다.
         """
-        elements = self.driver.find_elements(By.XPATH, xpath)
-        for el in elements:
-            if el.is_displayed():
-                return el
-        return None
+        return self.bot.find_visible(xpath)
 
     def is_login_modal_open(self) -> bool:
         """
@@ -908,7 +1665,6 @@ class PaymentHandler:
         Description:
             - 로그인 ID 입력 필드(popup_user_id)의 visible 여부로 판단합니다.
         """
-        time.sleep(1)
         modal = self.find_visible(
             "//input[contains(@id, 'popup_user_id') and contains(@id, '___input')]"
         )
@@ -998,7 +1754,7 @@ class PaymentHandler:
             return False
         self.logger.info(f"로그인 버튼 클릭 - ID: {login_btn.get_attribute('id')}")
         self.bot.smart_click(login_btn, "비회원 로그인 버튼")
-        time.sleep(3)
+        time.sleep(self.bot.SLEEP_PAGE_LOAD)
 
         # 브라우저 alert 체크 (TOUCHENEX 등 보안 프로그램 alert)
         try:
@@ -1006,14 +1762,16 @@ class PaymentHandler:
             alert_text = alert.text
             self.logger.warning(f"{alert_text}")
             alert.accept()
-            time.sleep(2)
+            time.sleep(self.bot.SLEEP_SCROLL)
         except Exception:
             pass
 
         self.bot.save_screenshot("login_after_submit")
 
         # WebSquare DOM 팝업 처리 — 정보 확인 or 에러 팝업
+        # "숙지하시기 바랍니다": 비회원 로그인 정보 확인 팝업의 본문 문구 (2026-03 기준 IROS UI)
         confirm_popup = self.find_visible("//*[contains(., '숙지하시기 바랍니다')]")
+        # "일치하지 않습니다": 전화번호/비밀번호 불일치 에러 팝업 문구
         error_popup = self.find_visible("//*[contains(., '일치하지 않습니다')]")
 
         if confirm_popup:
@@ -1025,7 +1783,7 @@ class PaymentHandler:
             if confirm_btn:
                 self.logger.info(f"확인 버튼 ID: {confirm_btn.get_attribute('id')}")
                 self.bot.smart_click(confirm_btn, "확인 버튼")
-                time.sleep(3)
+                time.sleep(self.bot.SLEEP_PAGE_LOAD)
             else:
                 self.logger.warning("확인 버튼을 찾을 수 없음")
             self.bot.save_screenshot("login_confirmed")
@@ -1057,7 +1815,8 @@ class PaymentHandler:
             bool: 결제 완료 성공 여부
 
         Exception:
-            없음 (내부에서 모두 처리)
+            DuplicatePaymentError: step12에서 '중복결제 확인' 팝업이 감지된 경우 발생.
+                호출 측에서 S3의 기존 PDF URL을 반환하도록 처리해야 합니다.
 
         Description:
             - step 10~17: 결제 클릭 → 로그인 → 선불전자지급수단 입력
@@ -1069,21 +1828,22 @@ class PaymentHandler:
         # 10단계: 결제 버튼 클릭
         def step10():
             self.bot.click_by_id("mf_wfm_potal_main_wfm_content_btn_bpay", "결제 버튼")
-            time.sleep(3)
+            time.sleep(self.bot.SLEEP_PAGE_LOAD)
             try:
                 alert = self.driver.switch_to.alert
                 self.logger.warning(f"{alert.text}")
                 alert.accept()
-                time.sleep(3)
+                time.sleep(self.bot.SLEEP_PAGE_LOAD)
             except Exception:
                 pass
-            time.sleep(2)
+            time.sleep(self.bot.SLEEP_SCROLL)
 
         if not self.bot.run_step(10, "payment_click", step10):
             return False
 
         # 11단계: 로그인
         def step11():
+            time.sleep(self.bot.SLEEP_CLICK)  # 로그인 모달 등장 대기
             if self.is_login_modal_open():
                 self.logger.info("로그인 모달 감지 → 비회원 로그인 시도")
                 if not self.login():
@@ -1096,7 +1856,11 @@ class PaymentHandler:
 
         # 12단계: 결제 페이지 진입 확인
         def step12():
-            time.sleep(3)
+            self.bot.wait_for_loading()
+            # 중복결제 확인 팝업 감지: 같은 주소 등기부등본이 이미 발급·S3 저장됨
+            if self.bot.element_exists(By.XPATH, "//*[contains(., '중복결제 확인')]"):
+                self.logger.warning("중복결제 확인 팝업 감지 → DuplicatePaymentError")
+                raise DuplicatePaymentError()
 
         def verify12():
             return self.bot.element_exists(
@@ -1111,13 +1875,13 @@ class PaymentHandler:
         # 13단계: 선불전자지급수단 탭 클릭
         def step13():
             self.bot.click_by_id(self.TAB_PP_ID, "선불전자지급수단 탭")
-            time.sleep(3)
+            time.sleep(self.bot.SLEEP_PAGE_LOAD)
 
         if not self.bot.run_step(13, "prepaid_tab", step13):
             return False
 
         # 14단계: 코드 및 비밀번호 입력
-        if not self.enter_prepaid_and_pay():
+        if not self.enter_prepaid_info():
             return False
 
         # 15단계: 약관 전체 동의
@@ -1125,14 +1889,15 @@ class PaymentHandler:
             self.driver.execute_script(
                 "window.scrollTo(0, document.body.scrollHeight);"
             )
-            time.sleep(1)
+            time.sleep(self.bot.SLEEP_CLICK)
             # 전체 동의 먼저 클릭
-            whl = self.driver.find_elements(By.ID, self.AGREE_IDS[0])
+            whl = self.driver.find_elements(By.ID, self.AGREE_ALL_ID)
             if whl and not whl[0].is_selected():
                 self.bot.smart_click(whl[0], "전체 동의 체크박스")
-                time.sleep(1)
-            # 개별 체크 안 된 것 보완
-            for agree_id in self.AGREE_IDS[1:]:
+                time.sleep(self.bot.SLEEP_CLICK)
+            # IROS WebSquare에서 전체 동의 클릭이 개별 항목의 checked 상태를
+            # 자동으로 갱신하지 않는 경우가 있어 개별 항목도 명시적으로 확인·클릭함.
+            for agree_id in self.AGREE_ITEM_IDS:
                 cb = self.driver.find_elements(By.ID, agree_id)
                 if cb and not cb[0].is_selected():
                     self.bot.smart_click(
@@ -1141,7 +1906,7 @@ class PaymentHandler:
                     time.sleep(self.bot.SLEEP_INPUT)
 
         def verify15():
-            for agree_id in self.AGREE_IDS[1:]:
+            for agree_id in self.AGREE_ITEM_IDS:
                 cb = self.driver.find_elements(By.ID, agree_id)
                 if not cb or not cb[0].is_selected():
                     self.logger.error(f"미체크: {agree_id}")
@@ -1155,17 +1920,19 @@ class PaymentHandler:
 
         # 16단계: 결제하기 버튼 클릭
         def step16():
+            # step10의 btn_bpay(결제대상 확인 페이지 결제 버튼)와 동일 ID이나,
+            # 현재 페이지는 선불전자지급수단 입력 완료 후의 최종 결제 실행 버튼임.
             pay_btn = self.driver.find_element(
                 By.ID, "mf_wfm_potal_main_wfm_content_btn_bpay"
             )
             self.bot.smart_click(pay_btn, "결제하기 버튼")
-            time.sleep(5)
+            time.sleep(self.bot.SLEEP_POPUP)
             # 알림/확인 팝업 처리
             try:
                 alert = self.driver.switch_to.alert
                 self.logger.warning(f"{alert.text}")
                 alert.accept()
-                time.sleep(3)
+                time.sleep(self.bot.SLEEP_PAGE_LOAD)
             except Exception:
                 pass
             # WebSquare 확인 팝업 처리 ("수수료 결제를 요청하시겠습니까?")
@@ -1177,14 +1944,14 @@ class PaymentHandler:
                 confirm_btn = self.find_visible("//a[contains(@id, 'btn_confirm2')]")
                 if confirm_btn:
                     self.bot.smart_click(confirm_btn, "결제 확인 버튼")
-                    time.sleep(5)
+                    time.sleep(self.bot.SLEEP_POPUP)
 
         if not self.bot.run_step(16, "pay_submit", step16):
             return False
 
         # 17단계: 결제 완료 팝업 확인 버튼 클릭
         def step17():
-            time.sleep(5)
+            time.sleep(self.bot.SLEEP_POPUP)
             self.logger.info("결제 완료 팝업 확인 버튼 탐색 시작")
 
             # 팝업 확인 버튼은 <input type="button" value="확인"> 형태
@@ -1197,9 +1964,10 @@ class PaymentHandler:
                 btn_id = confirm_btn.get_attribute("id")
                 self.logger.info(f"결제 완료 확인 버튼 발견 - ID: {btn_id}")
                 self.bot.smart_click(confirm_btn, "결제 완료 팝업 확인 버튼")
-                time.sleep(3)
+                time.sleep(self.bot.SLEEP_PAGE_LOAD)
             else:
-                self.logger.warning("확인 버튼을 찾지 못했습니다")
+                self.logger.error("결제 완료 팝업 확인 버튼을 찾지 못했습니다")
+                raise RuntimeError("결제 완료 팝업 확인 버튼 미발견")
 
         if not self.bot.run_step(17, "close_payment_popup", step17):
             return False
@@ -1228,11 +1996,11 @@ class PaymentHandler:
 
         # 18단계: 미열람 항목 선택
         def step18():
-            time.sleep(3)
+            time.sleep(self.bot.SLEEP_PAGE_LOAD)
             # 첫 번째 미열람 항목 체크박스 클릭
             checkbox = self.driver.find_element(By.ID, self.ISSUE_CHECKBOX_ID)
             self.bot.smart_click(checkbox, "첫 번째 미열람 항목 체크박스")
-            time.sleep(1)
+            time.sleep(self.bot.SLEEP_CLICK)
 
         if not self.bot.run_step(
             18,
@@ -1246,13 +2014,13 @@ class PaymentHandler:
         # 19단계: 열람 버튼 클릭
         def step19():
             self.bot.click_by_id("btn_issue", "열람 버튼")
-            time.sleep(5)
+            time.sleep(self.bot.SLEEP_POPUP)
             # alert 처리
             try:
                 alert = self.driver.switch_to.alert
                 self.logger.warning(f"{alert.text}")
                 alert.accept()
-                time.sleep(3)
+                time.sleep(self.bot.SLEEP_PAGE_LOAD)
             except Exception:
                 pass
 
@@ -1261,7 +2029,7 @@ class PaymentHandler:
 
         # 20단계: 열람 팝업에서 저장 버튼 클릭
         def step20():
-            time.sleep(3)
+            time.sleep(self.bot.SLEEP_PAGE_LOAD)
             self.logger.info("열람 팝업 저장 버튼 탐색 시작")
 
             # 저장 버튼은 <input type="button" value="저장"> 형태
@@ -1274,13 +2042,14 @@ class PaymentHandler:
                 btn_id = save_btn.get_attribute("id")
                 self.logger.info(f"저장 버튼 발견 - ID: {btn_id}")
                 self.bot.smart_click(save_btn, "저장 버튼")
-                time.sleep(3)
+                time.sleep(self.bot.SLEEP_PAGE_LOAD)
 
                 # 다운로드 시작 후 추가 대기
                 self.logger.info("파일 다운로드 시작")
-                time.sleep(2)
+                time.sleep(self.bot.SLEEP_SCROLL)
             else:
-                self.logger.warning("저장 버튼을 찾지 못했습니다")
+                self.logger.error("PDF 저장 버튼을 찾지 못했습니다")
+                raise RuntimeError("PDF 저장 버튼 미발견")
 
         if not self.bot.run_step(20, "download_pdf", step20):
             return False
@@ -1288,7 +2057,7 @@ class PaymentHandler:
         self.logger.info("===== process_issue 성공 완료 =====")
         return True
 
-    def enter_prepaid_and_pay(self) -> bool:
+    def enter_prepaid_info(self) -> bool:
         """
         선불전자지급수단 코드 및 비밀번호를 입력합니다.
 
@@ -1305,7 +2074,7 @@ class PaymentHandler:
             - 환경변수 PAYMENT_CODE_1, PAYMENT_CODE_2, PREPAYMENT_PASSWORD를 읽어 입력합니다.
             - 입력 필드를 placeholder/title로 우선 탐색하고, 실패 시 visible input 순서로 폴백합니다.
         """
-        self.logger.info("enter_prepaid_and_pay 시작")
+        self.logger.info("enter_prepaid_info 시작")
         code1 = os.environ.get("PAYMENT_CODE_1")
         code2 = os.environ.get("PAYMENT_CODE_2")
         pw = os.environ.get("PREPAYMENT_PASSWORD")
@@ -1319,7 +2088,7 @@ class PaymentHandler:
             f"결제 환경변수 로드 완료 - 코드1: {code1[:4]}****, 코드2: {code2[:4]}****"
         )
 
-        # step13 HTML에서 input 필드 탐색(디버깅용)
+        # step14 선불전자지급수단 입력 필드 탐색
         def step14():
             # 선불전자지급수단 탭 내 input 필드 탐색
             inputs = self.driver.find_elements(
@@ -1410,7 +2179,7 @@ class PaymentHandler:
 
 if __name__ == "__main__":
     start_time = time.time()
-    bot = SimpleIrosBot(headless=True)
+    bot = SimpleIrosBot(headless=False)
     try:
         success = bot.process_to_payment()
         if success:
@@ -1430,6 +2199,8 @@ if __name__ == "__main__":
                 bot.logger.error("결제 실패")
         else:
             bot.logger.error("열람 신청 실패")
+    except DuplicatePaymentError:
+        bot.logger.warning("중복결제 감지: S3 기존 PDF URL 반환 처리 필요")
     except Exception as e:
         bot.logger.critical(f"치명적 오류[{type(e).__name__}]: {str(e)}")
         bot.save_screenshot("fatal_error")
@@ -1441,3 +2212,23 @@ if __name__ == "__main__":
         )
         bot.logger.info("WebDriver 종료")
         bot.driver.quit()
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
