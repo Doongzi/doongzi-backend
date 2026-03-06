@@ -1,0 +1,29 @@
+{
+  "view": null,
+  "model": {
+    "list": [
+      {
+        "page_no": "1",
+        "year": "2025",
+        "reg": "11680",
+        "eub": "10100",
+        "san": "1",
+        "bun1": "0123",
+        "bun2": "0045",
+        "num": "1",
+        "addr": "서울특별시 강남구 역삼동 718-2",
+        "jibun": "718-2",
+        "hprice": "850,000,000",
+        "area": "230.5",
+        "fllor_area": "180.2",
+        "buse_nm": "단독주택",
+        "bgujo_nm": "철근콘크리트",
+        "road": "테헤란로 212",
+        "row_num": "1"
+      }
+    ],
+    "paging": null,
+    "totalCnt": "1"
+  },
+  "viewName": "jsonView"
+}
