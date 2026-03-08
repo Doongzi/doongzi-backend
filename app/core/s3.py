@@ -1,0 +1,144 @@
+"""AWS S3 클라이언트 및 파일 관련 유틸리티.
+
+S3 오브젝트 키 규칙:
+    issuance/{nest_id}/{doc_type}/{YYYYMMDD_HHmmss}.pdf
+
+    예시:
+        issuance/550e8400-e29b-41d4-a716-446655440000/registry/20260308_222556.pdf
+        issuance/550e8400-e29b-41d4-a716-446655440000/ledger/20260308_222556.pdf
+
+    - 버킷명(S3_BUCKET_NAME)이 환경(local/dev/prod)을 구분하므로 키에 환경 prefix 불필요
+    - 오브젝트는 비공개(private). 클라이언트에 전달 시 pre-signed URL 생성
+    - DB(File.s3_url)에는 키를 저장 (pre-signed URL은 만료되므로 저장 부적합)
+"""
+
+import logging
+
+import boto3
+from botocore.exceptions import BotoCoreError, ClientError
+
+from app.core.config import get_settings
+
+logger = logging.getLogger("s3")
+
+PRESIGNED_URL_EXPIRY = 60 * 60  # pre-signed URL 유효 시간: 1시간
+
+
+def _get_client():
+    """
+    boto3 S3 클라이언트를 생성하여 반환합니다.
+
+    Input:
+        없음
+
+    Output:
+        boto3.client: S3 클라이언트 인스턴스
+
+    Exception:
+        없음
+
+    Description:
+        - local 환경에서는 AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY를 명시적으로 주입합니다.
+        - dev/prod 환경에서는 EC2 IAM Role을 사용하므로 키를 주입하지 않습니다.
+    """
+    settings = get_settings()
+
+    if settings.AWS_ACCESS_KEY_ID and settings.AWS_SECRET_ACCESS_KEY:
+        return boto3.client(
+            "s3",
+            region_name=settings.AWS_REGION,
+            aws_access_key_id=settings.AWS_ACCESS_KEY_ID,
+            aws_secret_access_key=settings.AWS_SECRET_ACCESS_KEY,
+        )
+
+    return boto3.client("s3", region_name=settings.AWS_REGION)
+
+
+def build_s3_key(nest_id: str, doc_type: str, timestamp: str) -> str:
+    """
+    S3 오브젝트 키를 생성합니다.
+
+    Input:
+        nest_id (str): 둥지 UUID 문자열
+        doc_type (str): 문서 종류 ("registry" | "ledger" | "contract")
+        timestamp (str): "YYYYMMDD_HHmmss" 형식 타임스탬프
+
+    Output:
+        str: S3 오브젝트 키
+             예: "issuance/550e8400-.../registry/20260308_222556.pdf"
+
+    Exception:
+        없음
+    """
+    return f"issuance/{nest_id}/{doc_type}/{timestamp}.pdf"
+
+
+def upload_file(local_path: str, s3_key: str) -> None:
+    """
+    로컬 파일을 S3에 업로드합니다.
+
+    Input:
+        local_path (str): 업로드할 로컬 파일 절대 경로
+        s3_key (str): S3 오브젝트 키 (build_s3_key()로 생성)
+
+    Output:
+        None
+
+    Exception:
+        RuntimeError: 업로드 실패 시 발생. 원본 BotoCoreError / ClientError를 래핑합니다.
+
+    Description:
+        - 업로드 오브젝트는 private(기본값)으로 설정됩니다.
+        - ContentType은 application/pdf로 고정합니다.
+    """
+    settings = get_settings()
+    client = _get_client()
+
+    try:
+        client.upload_file(
+            Filename=local_path,
+            Bucket=settings.S3_BUCKET_NAME,
+            Key=s3_key,
+            ExtraArgs={"ContentType": "application/pdf"},
+        )
+        logger.info("S3 업로드 완료: s3://%s/%s", settings.S3_BUCKET_NAME, s3_key)
+
+    except (BotoCoreError, ClientError) as e:
+        logger.error("S3 업로드 실패: %s → %s", local_path, e)
+        raise RuntimeError(f"S3 업로드 실패: {e}") from e
+
+
+def generate_presigned_url(s3_key: str, expiry: int = PRESIGNED_URL_EXPIRY) -> str:
+    """
+    S3 오브젝트에 대한 pre-signed URL을 생성합니다.
+
+    Input:
+        s3_key (str): S3 오브젝트 키 (DB에 저장된 값)
+        expiry (int): URL 유효 시간(초), 기본값 3600(1시간)
+
+    Output:
+        str: 서명된 임시 접근 URL
+
+    Exception:
+        RuntimeError: URL 생성 실패 시 발생.
+
+    Description:
+        - 비공개 오브젝트에 대한 임시 접근 권한을 부여합니다.
+        - 생성된 URL은 expiry 이후 만료되므로 DB에 저장하지 않습니다.
+        - API 응답 시 호출하여 클라이언트에 전달합니다.
+    """
+    settings = get_settings()
+    client = _get_client()
+
+    try:
+        url = client.generate_presigned_url(
+            "get_object",
+            Params={"Bucket": settings.S3_BUCKET_NAME, "Key": s3_key},
+            ExpiresIn=expiry,
+        )
+        logger.info("pre-signed URL 생성: %s (유효 %ds)", s3_key, expiry)
+        return url
+
+    except (BotoCoreError, ClientError) as e:
+        logger.error("pre-signed URL 생성 실패: %s → %s", s3_key, e)
+        raise RuntimeError(f"pre-signed URL 생성 실패: {e}") from e

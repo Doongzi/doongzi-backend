@@ -57,7 +57,7 @@ class BuildingLedgerBot:
     SLEEP_PAGE_LOAD = 3  # 페이지 초기 로딩 대기
     SLEEP_PAGE_TRANSITION = 4  # 페이지 전환 후 대기
 
-    def __init__(self, headless: bool = False, pdf_dir: str | None = None) -> None:
+    def __init__(self, headless: bool = True, pdf_dir: str | None = None) -> None:
         """봇을 초기화한다.
 
         Input:
@@ -124,11 +124,18 @@ class BuildingLedgerBot:
         options.add_argument("--window-size=1920,1080")
         options.add_argument("--no-sandbox")
         options.add_argument("--disable-dev-shm-usage")
+        chrome_bin = os.getenv("CHROME_BIN")
+        if chrome_bin:
+            options.binary_location = chrome_bin
         os.makedirs(self.pdf_dir, exist_ok=True)
 
-        self.driver = webdriver.Chrome(
-            service=Service(ChromeDriverManager().install()), options=options
+        chromedriver_path = os.getenv("CHROMEDRIVER_PATH")
+        service = (
+            Service(chromedriver_path)
+            if chromedriver_path
+            else Service(ChromeDriverManager().install())
         )
+        self.driver = webdriver.Chrome(service=service, options=options)
         self.wait = WebDriverWait(self.driver, 20)
 
     def save_screenshot(self, step_name: str) -> None:
@@ -151,6 +158,23 @@ class BuildingLedgerBot:
         with open(f"{base}.html", "w", encoding="utf-8") as f:
             f.write(self.driver.page_source)
         self.logger.info("스크린샷 저장: %s", step_name)
+
+    def log_browser_context(self, label: str) -> None:
+        """현재 브라우저 실행 환경을 로그로 남긴다."""
+        try:
+            user_agent = self.driver.execute_script("return navigator.userAgent")
+            platform = self.driver.execute_script("return navigator.platform")
+            webdriver_flag = self.driver.execute_script("return navigator.webdriver")
+            self.logger.info(
+                "[%s] browser_context url=%s | ua=%s | platform=%s | webdriver=%s",
+                label,
+                self.driver.current_url,
+                user_agent,
+                platform,
+                webdriver_flag,
+            )
+        except Exception as exc:
+            self.logger.warning("[%s] browser_context logging failed: %s", label, exc)
 
     def run_step(
         self,
@@ -238,6 +262,7 @@ class BuildingLedgerBot:
         def step2():
             self.driver.get(self.AUTH_URL)
             time.sleep(self.SLEEP_PAGE_LOAD)
+            self.log_browser_context("step2_auth_page")
 
         if not self.run_step(
             2,
@@ -251,7 +276,7 @@ class BuildingLedgerBot:
         ):
             return None
 
-        # 3단계: 회원 발급(기본 선택) 상태에서 '로그인 하기' 클릭 → 정부 SSO 페이지 이동
+        # 3단계: 정부 SSO 페이지로 이동
         def step3():
             login_btn = self.wait.until(
                 EC.presence_of_element_located(
@@ -261,20 +286,37 @@ class BuildingLedgerBot:
             self.driver.execute_script("arguments[0].click();", login_btn)
             self.logger.info("로그인 하기 버튼 클릭")
             time.sleep(self.SLEEP_PAGE_LOAD)
-            self.logger.info("클릭 후 URL: %s", self.driver.current_url)
+            try:
+                alert = WebDriverWait(self.driver, 1).until(EC.alert_is_present())
+                self.logger.warning("Step 3 alert 감지: %s", alert.text)
+                alert.accept()
+                self.logger.info("Step 3 alert 닫기 완료")
+                time.sleep(self.SLEEP_INPUT)
+            except TimeoutException:
+                pass
+            self.logger.info("로그인 페이지 URL: %s", self.driver.current_url)
+            self.log_browser_context("step3_sso_page")
 
         if not self.run_step(
             3,
             "sso_page",
             step3,
-            lambda: "awp" in self.driver.current_url,
-            "정부 SSO 페이지 이동 확인",
+            lambda: (
+                "awp" in self.driver.current_url
+                or len(
+                    self.driver.find_elements(
+                        By.XPATH,
+                        "//*[contains(., '아이디 로그인') and not(*[contains(., '아이디 로그인')])]",
+                    )
+                )
+                > 0
+            ),
+            "SSO 또는 아이디 로그인 선택 페이지 이동 확인",
         ):
             return None
 
-        # 4단계: '아이디 로그인' 선택 → ID/PW 입력 후 로그인
+        # 4단계: 아이디 로그인 선택
         def step4():
-            # SPA 렌더링 대기 — '아이디 로그인' 버튼이 나타날 때까지 명시적 대기
             id_login_btn = self.wait.until(
                 EC.presence_of_element_located(
                     (
@@ -286,7 +328,10 @@ class BuildingLedgerBot:
             self.driver.execute_script("arguments[0].click();", id_login_btn)
             self.logger.info("아이디 로그인 선택")
             time.sleep(self.SLEEP_PAGE_LOAD)
-            self.logger.info("아이디 로그인 클릭 후 URL: %s", self.driver.current_url)
+            self.logger.info(
+                "아이디 로그인 버튼 클릭 후 URL: %s", self.driver.current_url
+            )
+            self.log_browser_context("step4_id_login_page")
 
         if not self.run_step(
             4,
@@ -296,7 +341,7 @@ class BuildingLedgerBot:
                 len(self.driver.find_elements(By.XPATH, "//input[@type='password']"))
                 > 0
             ),
-            "아이디/비밀번호 입력 폼 확인",
+            "아이디 로그인 페이지 이동 확인",
         ):
             return None
 

@@ -120,12 +120,19 @@ class SimpleIrosBot:
         options.add_argument("--window-size=1920,1080")
         options.add_argument("--no-sandbox")
         options.add_argument("--disable-dev-shm-usage")
+        chrome_bin = os.getenv("CHROME_BIN")
+        if chrome_bin:
+            options.binary_location = chrome_bin
 
         os.makedirs(self.download_dir, exist_ok=True)
 
-        self.driver = webdriver.Chrome(
-            service=Service(ChromeDriverManager().install()), options=options
+        chromedriver_path = os.getenv("CHROMEDRIVER_PATH")
+        service = (
+            Service(chromedriver_path)
+            if chromedriver_path
+            else Service(ChromeDriverManager().install())
         )
+        self.driver = webdriver.Chrome(service=service, options=options)
         self.wait = WebDriverWait(self.driver, 20)
 
     def save_screenshot(self, step_name: str) -> None:
@@ -1535,7 +1542,7 @@ class PaymentHandler:
 
 if __name__ == "__main__":
     start_time = time.time()
-    bot = SimpleIrosBot(headless=False)
+    bot = SimpleIrosBot(headless=True)
     try:
         pdf = bot.run("서울특별시 금천구 디지털로12길 15, 제11층 제1130호")
         if pdf:
