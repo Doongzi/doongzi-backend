@@ -405,3 +405,23 @@ async def reissue_access_token(redis: Redis, refresh_token: str) -> tuple[str, s
     )
 
     return new_access_token, new_refresh_token
+
+
+async def process_logout(redis: Redis, user_id: str) -> None:
+    """
+    Input:
+        - redis (Redis): 비동기 레디스 클라이언트
+        - user_id (str): 로그아웃할 유저의 UUID 문자열
+
+    Output:
+        - None
+
+    Exception:
+        - 없음 (이미 로그아웃된 상태여도 정상 처리)
+
+    Description:
+        - Redis 화이트리스트에서 리프레시 토큰을 삭제하여 토큰 재발급을 차단합니다.
+        - 액세스 토큰은 Stateless JWT이므로 자연 만료에 맡깁니다.
+        - 키가 존재하지 않아도(이미 만료·로그아웃) 예외 없이 정상 처리합니다.
+    """
+    await redis.delete(f"auth:refresh_token:{user_id}")

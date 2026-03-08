@@ -114,3 +114,8 @@ class TokenRefreshData(BaseModel):
         default=_settings.ACCESS_TOKEN_EXPIRE_MINUTES * 60,
         description="액세스 토큰 만료 시간 (초 단위)",
     )
+
+
+# 로그아웃
+class LogoutData(BaseModel):
+    logged_out: bool = Field(..., description="로그아웃 성공 여부")

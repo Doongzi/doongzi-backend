@@ -5,6 +5,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.db.session import get_db
 from app.core.redis import get_redis
 from app.core.schemas import BaseResponse
+from app.core.dependencies import get_current_user_id
 from app.domains.auth.schemas import (
     EmailSendRequest,
     EmailSendData,
@@ -17,6 +18,7 @@ from app.domains.auth.schemas import (
     LoginData,
     TokenRefreshRequest,
     TokenRefreshData,
+    LogoutData,
 )
 from app.domains.auth.service import (
     process_email_sending,
@@ -27,6 +29,7 @@ from app.domains.auth.service import (
     process_signup,
     process_login,
     reissue_access_token,
+    process_logout,
 )
 from app.models.enums import EmailPurposeEnum
 
@@ -226,3 +229,31 @@ async def refresh_token(
             refresh_token=new_refresh_token,
         )
     )
+
+
+@router.post(
+    "/logout",
+    response_model=BaseResponse[LogoutData],
+    status_code=status.HTTP_200_OK,
+)
+async def logout(
+    redis: Redis = Depends(get_redis),
+    user_id: str = Depends(get_current_user_id),
+) -> BaseResponse[LogoutData]:
+    """
+    Input:
+        - redis (Redis): 레디스 클라이언트
+        - user_id (str): Authorization 헤더 액세스 토큰에서 추출한 유저 ID
+
+    Output:
+        - BaseResponse[LogoutData]: 로그아웃 성공 여부
+
+    Exception:
+        - UnauthorizedException(401): 액세스 토큰이 없거나 유효하지 않은 경우
+
+    Description:
+        - Redis 화이트리스트에서 리프레시 토큰을 삭제하여 토큰 재발급을 차단합니다.
+        - 액세스 토큰은 Stateless JWT로 자연 만료에 맡깁니다.
+    """
+    await process_logout(redis=redis, user_id=user_id)
+    return BaseResponse(data=LogoutData(logged_out=True))
