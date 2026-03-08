@@ -6,6 +6,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 from app.main import app
 from app.db.session import get_db
+from app.core.redis import get_redis
 from app.core.security import get_password_hash, create_refresh_token
 from app.models.enums import ProviderEnum
 
@@ -58,6 +59,31 @@ def _db_override_for_login(user=None, has_nest: bool = False):
     return _override
 
 
+def _redis_override(stored_token: str | None = None):
+    """
+    Input:
+        stored_token (str | None): redis.get 호출 시 반환할 저장된 토큰값
+
+    Output:
+        tuple[callable, AsyncMock]: (의존성 오버라이드 함수, mock 객체)
+
+    Exception: 없음
+
+    Description:
+        Redis 의존성을 AsyncMock으로 교체하는 팩토리입니다.
+        - redis.get: stored_token 반환 (화이트리스트 조회 모킹)
+        - redis.set: 성공 반환 (화이트리스트 저장 모킹)
+    """
+    mock_redis = AsyncMock()
+    mock_redis.get.return_value = stored_token
+    mock_redis.set.return_value = True
+
+    def _override():
+        return mock_redis
+
+    return _override, mock_redis
+
+
 VALID_PAYLOAD = {
     "email": "login@example.com",
     "password": "Password123!",
@@ -83,9 +109,12 @@ async def test_login_success_with_nest(client: AsyncClient) -> None:
 
     Description:
         Nest가 존재하는 유저로 로그인 시 200 OK와 redirect_url="/"을 반환하는지 검증합니다.
+        리프레시 토큰이 Redis에 저장(set) 호출되는지도 확인합니다.
     """
     user = _FakeUser()
+    redis_override, mock_redis = _redis_override()
     app.dependency_overrides[get_db] = _db_override_for_login(user=user, has_nest=True)
+    app.dependency_overrides[get_redis] = redis_override
 
     response = await client.post("/api/v1/auth/login", json=VALID_PAYLOAD)
 
@@ -96,6 +125,12 @@ async def test_login_success_with_nest(client: AsyncClient) -> None:
     assert "refresh_token" in data
     assert data["token_type"] == "Bearer"
     assert data["redirect_url"] == "/"
+
+    # 리프레시 토큰이 Redis에 저장되었는지 검증
+    mock_redis.set.assert_called_once()
+    call_args = mock_redis.set.call_args
+    assert call_args.args[0] == f"auth:refresh_token:{user.id}"
+    assert call_args.args[1] == data["refresh_token"]
 
 
 @pytest.mark.asyncio
@@ -114,7 +149,9 @@ async def test_login_success_without_nest(client: AsyncClient) -> None:
         Nest가 없는 유저로 로그인 시 200 OK와 redirect_url="/profile/nests/new"를 반환하는지 검증합니다.
     """
     user = _FakeUser()
+    redis_override, _ = _redis_override()
     app.dependency_overrides[get_db] = _db_override_for_login(user=user, has_nest=False)
+    app.dependency_overrides[get_redis] = redis_override
 
     response = await client.post("/api/v1/auth/login", json=VALID_PAYLOAD)
 
@@ -213,13 +250,18 @@ async def test_token_refresh_success(client: AsyncClient) -> None:
         None
 
     Exception:
-        AssertionError: 응답 코드가 200이 아니거나 access_token이 없을 경우 발생
+        AssertionError: 응답 코드가 200이 아니거나 토큰이 없을 경우 발생
 
     Description:
-        유효한 리프레시 토큰으로 재발급 요청 시 200 OK와 새로운 access_token을 반환하는지 검증합니다.
+        Redis 화이트리스트에 등록된 유효한 리프레시 토큰으로 재발급 요청 시
+        200 OK와 새로운 access_token, refresh_token(Rotation)을 반환하는지 검증합니다.
     """
     user_id = str(uuid.uuid4())
     refresh_token = create_refresh_token({"sub": user_id})
+
+    # Redis 화이트리스트에 토큰이 저장되어 있는 상태 모킹
+    redis_override, mock_redis = _redis_override(stored_token=refresh_token)
+    app.dependency_overrides[get_redis] = redis_override
 
     response = await client.post(
         "/api/v1/auth/token/refresh", json={"refresh_token": refresh_token}
@@ -229,8 +271,45 @@ async def test_token_refresh_success(client: AsyncClient) -> None:
 
     data = response.json()["data"]
     assert "access_token" in data
+    assert "refresh_token" in data
     assert data["token_type"] == "Bearer"
     assert "expires_in" in data
+
+    # Rotation: Redis에 응답으로 반환된 리프레시 토큰이 저장되었는지 검증
+    mock_redis.set.assert_called_once()
+    call_args = mock_redis.set.call_args
+    assert call_args.args[0] == f"auth:refresh_token:{user_id}"
+    assert call_args.args[1] == data["refresh_token"]
+
+
+@pytest.mark.asyncio
+async def test_token_refresh_not_in_whitelist(client: AsyncClient) -> None:
+    """
+    Input:
+        client (AsyncClient): 비동기 HTTP 테스트 클라이언트
+
+    Output:
+        None
+
+    Exception:
+        AssertionError: 응답 코드가 401이 아닐 경우 발생
+
+    Description:
+        서명은 유효하지만 Redis 화이트리스트에 없는 리프레시 토큰으로
+        재발급 요청 시 401 Unauthorized를 반환하는지 확인합니다.
+    """
+    user_id = str(uuid.uuid4())
+    refresh_token = create_refresh_token({"sub": user_id})
+
+    # Redis에 저장된 토큰 없음 (로그아웃 또는 만료 상태)
+    redis_override, _ = _redis_override(stored_token=None)
+    app.dependency_overrides[get_redis] = redis_override
+
+    response = await client.post(
+        "/api/v1/auth/token/refresh", json={"refresh_token": refresh_token}
+    )
+
+    assert response.status_code == status.HTTP_401_UNAUTHORIZED
 
 
 @pytest.mark.asyncio

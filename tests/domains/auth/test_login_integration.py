@@ -94,12 +94,13 @@ VALID_PASSWORD = "Password123!"
 
 @pytest.mark.asyncio
 async def test_login_integration_success_without_nest(
-    client_with_db: AsyncClient, db_session: AsyncSession
+    client_with_db: AsyncClient, db_session: AsyncSession, redis
 ) -> None:
     """
     Input:
         client_with_db (AsyncClient): 실제 DB/Redis가 연동된 비동기 HTTP 테스트 클라이언트
         db_session (AsyncSession): 테스트 롤백용 비동기 DB 세션
+        redis: 테스트 격리용 Redis 클라이언트
 
     Output:
         None
@@ -109,8 +110,9 @@ async def test_login_integration_success_without_nest(
 
     Description:
         Nest가 없는 유저로 로그인 시 200 OK, JWT 토큰 쌍 발급, redirect_url="/profile/nests/new" 반환을 검증합니다.
+        발급된 리프레시 토큰이 Redis 화이트리스트에 실제로 저장되는지도 확인합니다.
     """
-    await _create_local_user(db_session)
+    user = await _create_local_user(db_session)
 
     response = await client_with_db.post(
         "/api/v1/auth/login",
@@ -125,6 +127,10 @@ async def test_login_integration_success_without_nest(
     assert data["token_type"] == "Bearer"
     assert isinstance(data["expires_in"], int) and data["expires_in"] > 0
     assert data["redirect_url"] == "/profile/nests/new"
+
+    # 리프레시 토큰이 Redis 화이트리스트에 저장되었는지 검증
+    stored = await redis.get(f"auth:refresh_token:{user.id}")
+    assert stored == data["refresh_token"]
 
 
 @pytest.mark.asyncio
@@ -259,6 +265,52 @@ async def test_login_integration_fail_social_account(
 
 @pytest.mark.asyncio
 async def test_token_refresh_integration_success(
+    client_with_db: AsyncClient, redis
+) -> None:
+    """
+    Input:
+        client_with_db (AsyncClient): 실제 DB/Redis가 연동된 비동기 HTTP 테스트 클라이언트
+        redis: 테스트 격리용 Redis 클라이언트
+
+    Output:
+        None
+
+    Exception:
+        AssertionError: 응답 코드가 200이 아니거나 토큰이 없을 경우 발생
+
+    Description:
+        Redis 화이트리스트에 등록된 유효한 리프레시 토큰으로 재발급 요청 시
+        200 OK와 새로운 access_token 및 교체된 refresh_token(Rotation)을 반환하는지 검증합니다.
+        재발급 후 Redis에 새 토큰이 저장되고 기존 토큰은 무효화되는지도 확인합니다.
+    """
+    import uuid
+
+    user_id = str(uuid.uuid4())
+    old_refresh_token = create_refresh_token({"sub": user_id})
+
+    # Redis 화이트리스트에 토큰 사전 등록
+    await redis.set(f"auth:refresh_token:{user_id}", old_refresh_token, ex=604800)
+
+    response = await client_with_db.post(
+        "/api/v1/auth/token/refresh",
+        json={"refresh_token": old_refresh_token},
+    )
+
+    assert response.status_code == 200
+
+    data = response.json()["data"]
+    assert isinstance(data["access_token"], str) and data["access_token"]
+    assert isinstance(data["refresh_token"], str) and data["refresh_token"]
+    assert data["token_type"] == "Bearer"
+    assert isinstance(data["expires_in"], int) and data["expires_in"] > 0
+
+    # Rotation: Redis에 응답으로 반환된 리프레시 토큰이 저장되었는지 검증
+    stored = await redis.get(f"auth:refresh_token:{user_id}")
+    assert stored == data["refresh_token"]
+
+
+@pytest.mark.asyncio
+async def test_token_refresh_integration_fail_not_in_whitelist(
     client_with_db: AsyncClient,
 ) -> None:
     """
@@ -269,26 +321,23 @@ async def test_token_refresh_integration_success(
         None
 
     Exception:
-        AssertionError: 응답 코드가 200이 아니거나 access_token이 없을 경우 발생
+        AssertionError: 응답 코드가 401이 아닐 경우 발생
 
     Description:
-        유효한 리프레시 토큰으로 재발급 요청 시 200 OK와 새로운 access_token을 반환하는지 검증합니다.
+        서명은 유효하지만 Redis 화이트리스트에 등록되지 않은 리프레시 토큰으로
+        재발급 요청 시 401 Unauthorized를 반환하는지 검증합니다.
     """
     import uuid
 
     refresh_token = create_refresh_token({"sub": str(uuid.uuid4())})
+    # Redis에 사전 등록하지 않음
 
     response = await client_with_db.post(
         "/api/v1/auth/token/refresh",
         json={"refresh_token": refresh_token},
     )
 
-    assert response.status_code == 200
-
-    data = response.json()["data"]
-    assert isinstance(data["access_token"], str) and data["access_token"]
-    assert data["token_type"] == "Bearer"
-    assert isinstance(data["expires_in"], int) and data["expires_in"] > 0
+    assert response.status_code == 401
 
 
 @pytest.mark.asyncio
