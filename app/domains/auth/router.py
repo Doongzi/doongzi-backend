@@ -5,11 +5,22 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.db.session import get_db
 from app.core.redis import get_redis
 from app.core.schemas import BaseResponse
-from app.domains.auth.schemas import EmailSendRequest, EmailSendData
+from app.domains.auth.schemas import (
+    EmailSendRequest,
+    EmailSendData,
+    EmailVerifyRequest,
+    EmailVerifyData,
+    RandomNicknameData,
+    SignUpRequest,
+    SignUpData,
+)
 from app.domains.auth.service import (
     process_email_sending,
     EMAIL_VERIFY_TTL,
     PASSWORD_RESET_TTL,
+    verify_email_code,
+    generate_random_nickname,
+    process_signup,
 )
 from app.models.enums import EmailPurposeEnum
 
@@ -49,3 +60,88 @@ async def send_email(
         expires_in = PASSWORD_RESET_TTL
 
     return BaseResponse(data=EmailSendData(expires_in_sec=expires_in))
+
+
+@router.post(
+    "/email/verify",
+    response_model=BaseResponse[EmailVerifyData],
+    status_code=status.HTTP_200_OK,
+)
+async def verify_email(
+    request: EmailVerifyRequest,
+    redis: Redis = Depends(get_redis),
+) -> BaseResponse[EmailVerifyData]:
+    """
+    Input:
+        - request (EmailVerifyRequest): 인증 요청 이메일 및 6자리 인증 코드
+        - redis (Redis): 레디스 클라이언트
+
+    Output:
+        - BaseResponse[EmailVerifyData]: 인증 성공 여부(verified=True) 포함 응답
+
+    Exception:
+        - AppBaseException(404): 인증 코드가 존재하지 않거나 만료된 경우
+        - AppBaseException(400): 인증 코드가 일치하지 않는 경우
+
+    Description:
+        - 사용자가 입력한 6자리 코드를 Redis에 저장된 코드와 비교하여 이메일 인증을 완료하는 API입니다.
+    """
+    await verify_email_code(redis=redis, email=request.email, code=request.code)
+
+    return BaseResponse(data=EmailVerifyData(verified=True))
+
+
+@router.get(
+    "/nickname/random",
+    response_model=BaseResponse[RandomNicknameData],
+    status_code=status.HTTP_200_OK,
+)
+async def get_random_nickname(
+    db: AsyncSession = Depends(get_db),
+) -> BaseResponse[RandomNicknameData]:
+    """
+    Input:
+        db (AsyncSession): 데이터베이스 비동기 세션
+    Output:
+        BaseResponse[RandomNicknameData]: 생성된 랜덤 닉네임 데이터가 담긴 표준 응답 객체
+    Exception:
+        None
+    Description:
+        회원가입 시 사용자에게 제안할 고유한 랜덤 닉네임(형용사+새 이름+3자리 난수)을 생성하여 반환합니다.
+        내부적으로 DB 중복 검사를 거친 안전한 닉네임이 제공됩니다.
+    """
+    nickname = await generate_random_nickname(db=db)
+
+    return BaseResponse(data=RandomNicknameData(nickname=nickname))
+
+
+@router.post(
+    "/signup",
+    response_model=BaseResponse[SignUpData],
+    status_code=status.HTTP_201_CREATED,
+)
+async def signup(
+    request: SignUpRequest,
+    db: AsyncSession = Depends(get_db),
+    redis: Redis = Depends(get_redis),
+) -> BaseResponse[SignUpData]:
+    """
+    Input:
+        - request (SignUpRequest): 이메일, 비밀번호, 닉네임, 생년월일
+        - db (AsyncSession): 데이터베이스 세션
+        - redis (Redis): 레디스 클라이언트
+
+    Output:
+        - BaseResponse[SignUpData]: 가입 성공 후 리다이렉트할 프론트엔드 URL
+
+    Exception:
+        - 비즈니스 로직(process_signup) 내 예외 위임
+
+    Description:
+        - 로컬 회원가입을 처리하는 API입니다.
+        - 성공 시 집 주소 등록 페이지(PR-021) URL을 반환합니다.
+    """
+    await process_signup(db=db, redis=redis, payload=request)
+
+    # TODO: 프론트엔드의 집 주소 입력 페이지(PR-021) 라우팅 주소로 변경
+    return BaseResponse(data=SignUpData(url="/profile/nests/new"))

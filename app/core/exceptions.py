@@ -48,7 +48,7 @@ class BadRequestException(AppBaseException):
         super().__init__(status_code=status.HTTP_400_BAD_REQUEST, detail=detail)
 
 
-class CredentialsException(AppBaseException):
+class UnauthorizedException(AppBaseException):
     """
     401 Unauthorized 상황을 위한 예외 클래스입니다.
 

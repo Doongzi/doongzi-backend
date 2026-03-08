@@ -1,16 +1,24 @@
 import secrets
 import uuid
+from datetime import date
 from redis.asyncio import Redis
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import InternalServerErrorException
+from app.core.security import get_password_hash
 from app.domains.auth.exceptions import (
     EmailRateLimitException,
     EmailAlreadyExistsException,
     UserNotFoundByEmailException,
     SocialUserPasswordResetException,
+    VerificationCodeNotFoundException,
+    InvalidVerificationCodeException,
+    UnderAgeSignupException,
+    EmailNotVerifiedException,
+    NicknameAlreadyExistsException,
 )
+from app.domains.auth.schemas import SignUpRequest
 from app.models.enums import EmailPurposeEnum, ProviderEnum
 from app.models.user import User
 from app.domains.auth.tasks import send_email_task
@@ -19,6 +27,7 @@ from app.domains.auth.tasks import send_email_task
 EMAIL_SEND_RATE_LIMIT = 60  # 1분(60초) 동안 동일 이메일로 발송 제한
 EMAIL_VERIFY_TTL = 180  # 이메일 인증 코드의 TTL(Time To Live, 유효 기간) (3분)
 PASSWORD_RESET_TTL = 1800  # 비밀번호 재설정 토큰의 TTL(Time To Live, 유효 기간) (30분)
+SIGNUP_VERIFY_TTL = 1800  # 이메일 인증 후 회원가입 시 유효시간
 
 
 async def process_email_sending(
@@ -113,3 +122,173 @@ async def process_email_sending(
         raise InternalServerErrorException(
             detail="이메일 발송 대기열(Queue) 등록에 실패했습니다. 잠시 후 다시 시도해 주세요."
         )
+
+
+async def verify_email_code(redis: Redis, email: str, code: str) -> None:
+    """
+    Input:
+        - redis (Redis): 비동기 레디스 클라이언트
+        - email (str): 인증을 요청한 이메일 주소
+        - code (str): 사용자가 입력한 6자리 인증 코드
+
+    Output:
+        - None: 인증 성공 시 반환값 없음
+
+    Exception:
+        - VerificationCodeNotFoundException(404): 인증 코드가 존재하지 않거나 만료된 경우
+        - InvalidVerificationCodeException(400): 인증 코드가 일치하지 않는 경우
+
+    Description:
+        - Redis에서 이메일에 해당하는 인증 코드를 조회하여 일치 여부를 검증합니다.
+        - 인증 성공 시 기존 코드 키를 삭제하고 인증 완료 키(auth:email_verified)를 원자적으로 적재합니다.
+    """
+    verify_key = f"auth:email_verify:{email}"
+    saved_code = await redis.get(verify_key)
+
+    # 코드가 존재하지 않거나 만료된 경우
+    if not saved_code:
+        raise VerificationCodeNotFoundException()
+
+    # 코드가 일치하지 않는 경우
+    if isinstance(saved_code, bytes):
+        saved_code = saved_code.decode("utf-8")
+    if saved_code != code:
+        raise InvalidVerificationCodeException()
+
+    # 인증 성공 시 기존 키 삭제 및 인증 완료 키 적재
+    verified_key = f"auth:email_verified:{email}"
+
+    async with redis.pipeline(transaction=True) as pipe:
+        pipe.delete(verify_key)
+        pipe.set(verified_key, "1", ex=SIGNUP_VERIFY_TTL)
+        await pipe.execute()
+
+
+ADJECTIVES = [
+    "포근한",
+    "용감한",
+    "부지런한",
+    "지혜로운",
+    "노래하는",
+    "행복한",
+    "단정한",
+]
+BIRDS = [
+    "직박구리",
+    "오목눈이",
+    "참새",
+    "딱새",
+    "동박새",
+    "제비",
+    "파랑새",
+]
+
+
+async def generate_random_nickname(db: AsyncSession) -> str:
+    """
+    Input:
+        db (AsyncSession): 데이터베이스 비동기 세션
+    Output:
+        str: 데이터베이스 중복 검사를 통과한 고유한 닉네임 문자열 (예: 포근한 오목눈이 123)
+    Exception:
+        None: 예외 발생 없음
+    Description:
+        형용사, 새 이름, 4자리 난수를 조합하여 닉네임을 생성합니다.
+        DB 조회를 통해 중복 여부를 최대 5회 확인하며, 희박한 확률로 모두 중복될 경우 안전한 난수 기반 Fallback 닉네임을 반환합니다.
+    """
+    max_retries = 5
+    for _ in range(max_retries):
+        # 생성 예시: "용감한 직박구리 4567", "지혜로운 참새 7890"
+        nickname = f"{secrets.choice(ADJECTIVES)} {secrets.choice(BIRDS)} {secrets.randbelow(9000) + 1000}"
+
+        # DB 중복 검증
+        stmt = select(User.id).where(User.nickname == nickname)
+        result = await db.execute(stmt)
+        if not result.scalar_one_or_none():
+            return nickname
+
+    # 생성 예시: "아기새1a2b3c"
+    return f"아기새{secrets.token_hex(3)}"
+
+
+def _calculate_age(birth: date) -> int:
+    """
+    Input:
+        - birth (date): 사용자 생년월일
+
+    Output:
+        - int: 만 나이
+
+    Exception: 없음
+
+    Description:
+        - 오늘 날짜 기준으로 생년월일을 비교해 만 나이를 계산합니다.
+        - 생일이 아직 지나지 않은 경우 1을 빼서 정확한 만 나이를 반환합니다.
+    """
+    today = date.today()
+    return (
+        today.year - birth.year - ((today.month, today.day) < (birth.month, birth.day))
+    )
+
+
+async def process_signup(
+    db: AsyncSession, redis: Redis, payload: SignUpRequest
+) -> None:
+    """
+    Input:
+        - db (AsyncSession): 데이터베이스 비동기 세션
+        - redis (Redis): 비동기 레디스 클라이언트
+        - payload (SignUpRequest): 회원가입 요청 데이터 (이메일, 비밀번호, 닉네임, 생년월일)
+
+    Output:
+        - None: 회원가입 성공 시 반환값 없음
+
+    Exception:
+        - UnderAgeSignupException(400): 만 14세 미만인 경우
+        - EmailNotVerifiedException(401): 이메일 인증이 완료되지 않은 경우
+        - EmailAlreadyExistsException(400): 이미 가입된 이메일인 경우
+        - NicknameAlreadyExistsException(400): 이미 사용 중인 닉네임인 경우
+
+    Description:
+        - 나이·이메일 인증 완료 여부·이메일·닉네임 중복을 순서대로 검증한 뒤 유저를 DB에 저장합니다.
+        - 가입 성공 후 Redis의 이메일 인증 완료 키를 즉시 파기하여 재사용을 방지합니다.
+    """
+    # 만 14세 미만인 경우
+    if _calculate_age(payload.birth) < 14:
+        raise UnderAgeSignupException()
+
+    # Redis 이메일 인증 완료 여부 검증
+    verified_key = f"auth:email_verified:{payload.email}"
+    is_verified = await redis.get(verified_key)
+    if not is_verified:
+        raise EmailNotVerifiedException()
+
+    # DB 이메일 및 닉네임 중복 검증
+    stmt = select(User).where(
+        (User.email == payload.email) | (User.nickname == payload.nickname)
+    )
+    result = await db.execute(stmt)
+    existing_users = result.scalars().all()
+
+    for user in existing_users:
+        if user.email == payload.email:
+            raise EmailAlreadyExistsException()
+        if user.nickname == payload.nickname:
+            raise NicknameAlreadyExistsException()
+
+    # 비밀번호 해싱
+    hashed_password = get_password_hash(payload.password)
+
+    # DB 저장
+    new_user = User(
+        email=payload.email,
+        password=hashed_password,
+        nickname=payload.nickname,
+        provider=ProviderEnum.LOCAL,
+    )
+
+    db.add(new_user)
+    await db.commit()
+
+    # 가입 성공 시 재사용 방지를 위해 인증 완료 키 즉시 파기
+    await redis.delete(verified_key)
