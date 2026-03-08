@@ -5,7 +5,11 @@ from redis.asyncio import Redis
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.exceptions import InternalServerErrorException, InvalidTokenException, WrongTokenTypeException
+from app.core.exceptions import (
+    InternalServerErrorException,
+    InvalidTokenException,
+    WrongTokenTypeException,
+)
 from app.core.security import (
     get_password_hash,
     verify_password,
@@ -414,8 +418,12 @@ async def reissue_access_token(redis: Redis, refresh_token: str) -> tuple[str, s
 
     # Lua 스크립트로 "기존 토큰 검증 + 새 토큰 저장"을 원자적으로 처리 (경쟁 상태 방지)
     result = await redis.eval(
-        _ROTATE_TOKEN_SCRIPT, 1, key,
-        refresh_token, new_refresh_token, str(REFRESH_TOKEN_TTL),
+        _ROTATE_TOKEN_SCRIPT,
+        1,
+        key,
+        refresh_token,
+        new_refresh_token,
+        str(REFRESH_TOKEN_TTL),
     )
     if result == 0 or result == -1:
         raise InvalidTokenException()

@@ -1,7 +1,11 @@
 from fastapi import Depends
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 
-from app.core.exceptions import MissingTokenException, InvalidTokenException, WrongTokenTypeException
+from app.core.exceptions import (
+    MissingTokenException,
+    InvalidTokenException,
+    WrongTokenTypeException,
+)
 from app.core.security import verify_token
 
 _bearer = HTTPBearer(auto_error=False)
