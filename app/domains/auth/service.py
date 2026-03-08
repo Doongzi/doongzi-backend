@@ -336,13 +336,17 @@ async def process_login(
     result = await db.execute(stmt)
     user = result.scalar_one_or_none()
 
-    # 이메일 없음 또는 비밀번호 불일치 (보안상 동일 메시지)
-    if not user or not verify_password(payload.password, user.password):
+    # 이메일 없음
+    if not user:
         raise InvalidCredentialsException()
 
     # 소셜 로그인 계정 로컬 로그인 시도
     if user.provider != ProviderEnum.LOCAL:
         raise SocialLoginAttemptException()
+
+    # 비밀번호 불일치
+    if not verify_password(payload.password, user.password):
+        raise InvalidCredentialsException()
 
     # Nest 존재 여부로 리다이렉트 URL 결정
     nest_stmt = select(Nest.id).where(Nest.user_id == user.id).limit(1)

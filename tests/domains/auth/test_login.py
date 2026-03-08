@@ -22,7 +22,7 @@ class _FakeUser:
     def __init__(self, provider: ProviderEnum = ProviderEnum.LOCAL) -> None:
         self.id = uuid.uuid4()
         self.email = "login@example.com"
-        self.password = get_password_hash("Password123!")
+        self.password = get_password_hash("Password123!") if provider == ProviderEnum.LOCAL else None
         self.provider = provider
 
 
