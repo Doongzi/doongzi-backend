@@ -119,3 +119,47 @@ class TokenRefreshData(BaseModel):
 # 로그아웃
 class LogoutData(BaseModel):
     logged_out: bool = Field(..., description="로그아웃 성공 여부")
+
+
+# 비밀번호 재설정(초기화)
+class PasswordResetRequest(BaseModel):
+    email: EmailStr = Field(..., description="비밀번호를 재설정할 이메일 주소")
+    token: str = Field(..., description="이메일로 수신한 재설정 토큰")
+    new_password: str = Field(
+        ...,
+        min_length=10,
+        description="새 비밀번호 (영문/숫자/특수문자 혼합 10자 이상, 공백 불가)",
+    )
+
+    @field_validator("new_password")
+    @classmethod
+    def validate_new_password(cls, v: str) -> str:
+        """
+        Input:
+            v (str): 사용자가 입력한 새 비밀번호
+
+        Output:
+            str: 유효성 검증을 통과한 새 비밀번호
+
+        Exception:
+            ValueError: 영문(ASCII), 숫자, 특수문자 중 하나라도 없거나 공백이 포함된 경우 발생
+
+        Description:
+            - Pydantic v2의 pydantic-core는 Rust regex 크레이트를 사용하여 lookahead를 지원하지 않으므로
+              field_validator로 조건을 직접 검증합니다.
+            - 한글 등 비ASCII 문자는 영문으로 인정하지 않습니다.
+            - 공백은 특수문자로 인정하지 않으며, 비밀번호 내 포함 자체를 금지합니다.
+        """
+        has_letter = any(c.isascii() and c.isalpha() for c in v)
+        has_digit = any(c.isdigit() for c in v)
+        has_special = any(not c.isalnum() and not c.isspace() for c in v)
+        has_no_space = not any(c.isspace() for c in v)
+        if not has_letter or not has_digit or not has_special or not has_no_space:
+            raise ValueError(
+                "비밀번호는 영문, 숫자, 특수문자를 모두 포함해야 하며 공백은 허용되지 않습니다."
+            )
+        return v
+
+
+class PasswordResetData(BaseModel):
+    password_updated: bool = Field(..., description="비밀번호 재설정 성공 여부")

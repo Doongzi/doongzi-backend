@@ -25,6 +25,8 @@ from app.domains.auth.exceptions import (
     NicknameAlreadyExistsException,
     InvalidCredentialsException,
     SocialLoginAttemptException,
+    PasswordResetTokenNotFoundException,
+    InvalidPasswordResetTokenException,
 )
 from app.domains.auth.schemas import SignUpRequest, LoginRequest
 from app.models.enums import EmailPurposeEnum, ProviderEnum
@@ -405,6 +407,56 @@ async def reissue_access_token(redis: Redis, refresh_token: str) -> tuple[str, s
     )
 
     return new_access_token, new_refresh_token
+
+
+async def reset_password_by_token(
+    db: AsyncSession, redis: Redis, email: str, token: str, new_password: str
+) -> None:
+    """
+    Input:
+        - db (AsyncSession): 데이터베이스 비동기 세션
+        - redis (Redis): 비동기 레디스 클라이언트
+        - email (str): 비밀번호를 재설정할 이메일 주소
+        - token (str): 이메일로 수신한 UUID 재설정 토큰
+        - new_password (str): 새 비밀번호 (평문)
+
+    Output:
+        - None: 성공 시 반환값 없음
+
+    Exception:
+        - PasswordResetTokenNotFoundException(404): 토큰이 존재하지 않거나 만료된 경우
+        - InvalidPasswordResetTokenException(401): 토큰이 저장된 값과 일치하지 않는 경우
+        - UserNotFoundByEmailException(404): 해당 이메일로 가입된 유저가 없는 경우
+
+    Description:
+        - Redis에서 토큰을 조회하여 일치 여부를 검증합니다.
+        - 검증 통과 후 유저 비밀번호를 해싱하여 DB에 저장합니다.
+        - 사용된 토큰은 즉시 삭제하여 단일 사용을 보장합니다.
+    """
+    reset_key = f"auth:password_reset:{email}"
+    stored = await redis.get(reset_key)
+
+    if not stored:
+        raise PasswordResetTokenNotFoundException()
+
+    # 토큰이 일치하지 않는 경우
+    if isinstance(stored, bytes):
+        stored = stored.decode("utf-8")
+    if stored != token:
+        raise InvalidPasswordResetTokenException()
+
+    stmt = select(User).where(User.email == email)
+    result = await db.execute(stmt)
+    user = result.scalar_one_or_none()
+
+    # DB에서 유저를 조회할 수 없는 경우
+    if not user:
+        raise UserNotFoundByEmailException()
+
+    user.password = get_password_hash(new_password)
+    await db.commit()
+
+    await redis.delete(reset_key)
 
 
 async def process_logout(redis: Redis, user_id: str) -> None:
