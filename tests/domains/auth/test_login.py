@@ -59,10 +59,11 @@ def _db_override_for_login(user=None, has_nest: bool = False):
     return _override
 
 
-def _redis_override(stored_token: str | None = None):
+def _redis_override(stored_token: str | None = None, eval_result: int = 1):
     """
     Input:
         stored_token (str | None): redis.get 호출 시 반환할 저장된 토큰값
+        eval_result (int): redis.eval 호출 시 반환할 Lua 스크립트 결과값 (1=성공, 0/-1=실패)
 
     Output:
         tuple[callable, AsyncMock]: (의존성 오버라이드 함수, mock 객체)
@@ -73,10 +74,12 @@ def _redis_override(stored_token: str | None = None):
         Redis 의존성을 AsyncMock으로 교체하는 팩토리입니다.
         - redis.get: stored_token 반환 (화이트리스트 조회 모킹)
         - redis.set: 성공 반환 (화이트리스트 저장 모킹)
+        - redis.eval: eval_result 반환 (Lua 스크립트 원자적 rotation 모킹)
     """
     mock_redis = AsyncMock()
     mock_redis.get.return_value = stored_token
     mock_redis.set.return_value = True
+    mock_redis.eval.return_value = eval_result
 
     def _override():
         return mock_redis
@@ -275,11 +278,11 @@ async def test_token_refresh_success(client: AsyncClient) -> None:
     assert data["token_type"] == "Bearer"
     assert "expires_in" in data
 
-    # Rotation: Redis에 응답으로 반환된 리프레시 토큰이 저장되었는지 검증
-    mock_redis.set.assert_called_once()
-    call_args = mock_redis.set.call_args
-    assert call_args.args[0] == f"auth:refresh_token:{user_id}"
-    assert call_args.args[1] == data["refresh_token"]
+    # Rotation: Lua 스크립트로 Redis 원자적 교체가 호출되었는지 검증
+    mock_redis.eval.assert_called_once()
+    call_args = mock_redis.eval.call_args
+    assert call_args.args[2] == f"auth:refresh_token:{user_id}"  # key
+    assert call_args.args[4] == data["refresh_token"]  # new_refresh_token
 
 
 @pytest.mark.asyncio
@@ -301,8 +304,8 @@ async def test_token_refresh_not_in_whitelist(client: AsyncClient) -> None:
     user_id = str(uuid.uuid4())
     refresh_token = create_refresh_token({"sub": user_id})
 
-    # Redis에 저장된 토큰 없음 (로그아웃 또는 만료 상태)
-    redis_override, _ = _redis_override(stored_token=None)
+    # Redis에 저장된 토큰 없음 (로그아웃 또는 만료 상태) → Lua 스크립트가 0 반환
+    redis_override, _ = _redis_override(eval_result=0)
     app.dependency_overrides[get_redis] = redis_override
 
     response = await client.post(

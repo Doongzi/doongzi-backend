@@ -35,6 +35,15 @@ from app.core.config import get_settings
 
 _settings = get_settings()
 
+# Lua 스크립트: 저장된 토큰 검증 + 새 토큰 저장을 원자적으로 처리 (경쟁 상태 방지)
+_ROTATE_TOKEN_SCRIPT = """
+local stored = redis.call('GET', KEYS[1])
+if stored == false then return 0 end
+if stored ~= ARGV[1] then return -1 end
+redis.call('SET', KEYS[1], ARGV[2], 'EX', ARGV[3])
+return 1
+"""
+
 EMAIL_SEND_RATE_LIMIT = 60  # 1분(60초) 동안 동일 이메일로 발송 제한
 EMAIL_VERIFY_TTL = 180  # 이메일 인증 코드의 TTL(Time To Live, 유효 기간) (3분)
 PASSWORD_RESET_TTL = 1800  # 비밀번호 재설정 토큰의 TTL(Time To Live, 유효 기간) (30분)
@@ -393,20 +402,19 @@ async def reissue_access_token(redis: Redis, refresh_token: str) -> tuple[str, s
         raise UnauthorizedException("유효하지 않은 토큰입니다.")
 
     user_id = token_payload["sub"]
-
-    # Redis 화이트리스트 검증
-    stored_token = await redis.get(f"auth:refresh_token:{user_id}")
-    if not stored_token or stored_token != refresh_token:
-        raise UnauthorizedException("유효하지 않은 토큰입니다.")
+    key = f"auth:refresh_token:{user_id}"
 
     # 토큰 Rotation: 액세스 토큰 + 리프레시 토큰 모두 새로 발급
     new_access_token = create_access_token({"sub": user_id})
     new_refresh_token = create_refresh_token({"sub": user_id})
 
-    # Redis 화이트리스트 원자적 교체 (TTL 갱신)
-    await redis.set(
-        f"auth:refresh_token:{user_id}", new_refresh_token, ex=REFRESH_TOKEN_TTL
+    # Lua 스크립트로 "기존 토큰 검증 + 새 토큰 저장"을 원자적으로 처리 (경쟁 상태 방지)
+    result = await redis.eval(
+        _ROTATE_TOKEN_SCRIPT, 1, key,
+        refresh_token, new_refresh_token, str(REFRESH_TOKEN_TTL),
     )
+    if result == 0 or result == -1:
+        raise UnauthorizedException("유효하지 않은 토큰입니다.")
 
     return new_access_token, new_refresh_token
 
