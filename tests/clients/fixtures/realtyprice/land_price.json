@@ -1,0 +1,26 @@
+{
+  "view": null,
+  "model": {
+    "list": [
+      {
+        "page_no": "1",
+        "year": "2025",
+        "reg": "11680",
+        "eub": "10100",
+        "san": "1",
+        "bun1": "0123",
+        "bun2": "0045",
+        "num": "1",
+        "addr": "서울특별시 강남구 역삼동 718-2",
+        "jibun": "718-2",
+        "gakuka_w": "15,200,000",
+        "base_year": "2025",
+        "base_md": "0101",
+        "notice_ymd": "2025.05.29",
+        "totalCnt": "1"
+      }
+    ],
+    "totalCnt": "1"
+  },
+  "viewName": "jsonView"
+}
