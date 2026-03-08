@@ -31,12 +31,17 @@ from app.models.enums import EmailPurposeEnum, ProviderEnum
 from app.models.user import User
 from app.models.nest import Nest
 from app.domains.auth.tasks import send_email_task
+from app.core.config import get_settings
 
+_settings = get_settings()
 
 EMAIL_SEND_RATE_LIMIT = 60  # 1분(60초) 동안 동일 이메일로 발송 제한
 EMAIL_VERIFY_TTL = 180  # 이메일 인증 코드의 TTL(Time To Live, 유효 기간) (3분)
 PASSWORD_RESET_TTL = 1800  # 비밀번호 재설정 토큰의 TTL(Time To Live, 유효 기간) (30분)
 SIGNUP_VERIFY_TTL = 1800  # 이메일 인증 후 회원가입 시 유효시간
+REFRESH_TOKEN_TTL = (
+    _settings.REFRESH_TOKEN_EXPIRE_DAYS * 86400
+)  # 리프레시 토큰 TTL (초 단위)
 
 
 async def process_email_sending(
@@ -304,13 +309,14 @@ async def process_signup(
 
 
 async def process_login(
-    db: AsyncSession, payload: LoginRequest
+    db: AsyncSession, redis: Redis, payload: LoginRequest
 ) -> tuple[str, str, str]:
     """
     로컬 로그인 전용
 
     Input:
         - db (AsyncSession): 데이터베이스 비동기 세션
+        - redis (Redis): 비동기 레디스 클라이언트
         - payload (LoginRequest): 로그인 요청 데이터 (이메일, 비밀번호)
 
     Output:
@@ -322,6 +328,7 @@ async def process_login(
 
     Description:
         - 이메일/비밀번호 검증 후 JWT 액세스 토큰과 리프레시 토큰을 발급합니다.
+        - 발급한 리프레시 토큰을 Redis 화이트리스트(auth:refresh_token:{user_id})에 저장합니다.
         - Nest 존재 여부에 따라 리다이렉트 URL을 결정합니다.
     """
     # 유저 조회
@@ -345,30 +352,56 @@ async def process_login(
     redirect_url = "/" if has_nest else "/profile/nests/new"
 
     # 토큰 발급
-    access_token = create_access_token({"sub": str(user.id)})
-    refresh_token = create_refresh_token({"sub": str(user.id)})
+    user_id = str(user.id)
+    access_token = create_access_token({"sub": user_id})
+    refresh_token = create_refresh_token({"sub": user_id})
+
+    # 리프레시 토큰 Redis 화이트리스트 저장 (기존 토큰 덮어쓰기)
+    await redis.set(
+        f"auth:refresh_token:{user_id}", refresh_token, ex=REFRESH_TOKEN_TTL
+    )
 
     return access_token, refresh_token, redirect_url
 
 
-async def reissue_access_token(refresh_token: str) -> str:
+async def reissue_access_token(redis: Redis, refresh_token: str) -> tuple[str, str]:
     """
     Input:
+        - redis (Redis): 비동기 레디스 클라이언트
         - refresh_token (str): 클라이언트가 전달한 JWT 리프레시 토큰
 
     Output:
-        - str: 새로 발급된 JWT 액세스 토큰
+        - tuple[str, str]: (새로 발급된 access_token, 교체된 refresh_token)
 
     Exception:
         - UnauthorizedException(401): 토큰이 만료되었거나 유효하지 않은 경우
         - UnauthorizedException(401): refresh 타입 토큰이 아닌 경우
+        - UnauthorizedException(401): Redis 화이트리스트에 없는 토큰인 경우
 
     Description:
-        - 리프레시 토큰을 검증한 뒤 새로운 액세스 토큰을 발급합니다.
+        - 리프레시 토큰의 서명·타입·Redis 화이트리스트를 모두 검증합니다.
+        - 검증 통과 후 액세스 토큰과 리프레시 토큰을 모두 새로 발급(Rotation)하고
+          Redis의 화이트리스트를 원자적으로 교체합니다.
     """
     token_payload = verify_token(refresh_token)
 
     if token_payload.get("type") != "refresh":
         raise UnauthorizedException("유효하지 않은 토큰입니다.")
 
-    return create_access_token({"sub": token_payload["sub"]})
+    user_id = token_payload["sub"]
+
+    # Redis 화이트리스트 검증
+    stored_token = await redis.get(f"auth:refresh_token:{user_id}")
+    if not stored_token or stored_token != refresh_token:
+        raise UnauthorizedException("유효하지 않은 토큰입니다.")
+
+    # 토큰 Rotation: 액세스 토큰 + 리프레시 토큰 모두 새로 발급
+    new_access_token = create_access_token({"sub": user_id})
+    new_refresh_token = create_refresh_token({"sub": user_id})
+
+    # Redis 화이트리스트 원자적 교체 (TTL 갱신)
+    await redis.set(
+        f"auth:refresh_token:{user_id}", new_refresh_token, ex=REFRESH_TOKEN_TTL
+    )
+
+    return new_access_token, new_refresh_token

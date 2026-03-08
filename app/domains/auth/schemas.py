@@ -108,6 +108,7 @@ class TokenRefreshRequest(BaseModel):
 
 class TokenRefreshData(BaseModel):
     access_token: str = Field(..., description="새로 발급된 JWT 액세스 토큰")
+    refresh_token: str = Field(..., description="교체된 JWT 리프레시 토큰")
     token_type: str = Field(default="Bearer", description="토큰 타입")
     expires_in: int = Field(
         default=_settings.ACCESS_TOKEN_EXPIRE_MINUTES * 60,

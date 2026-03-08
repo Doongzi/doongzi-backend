@@ -161,11 +161,13 @@ async def signup(
 async def login(
     request: LoginRequest,
     db: AsyncSession = Depends(get_db),
+    redis: Redis = Depends(get_redis),
 ) -> BaseResponse[LoginData]:
     """
     Input:
         - request (LoginRequest): 이메일, 비밀번호
         - db (AsyncSession): 데이터베이스 세션
+        - redis (Redis): 레디스 클라이언트
 
     Output:
         - BaseResponse[LoginData]: 액세스 토큰, 리프레시 토큰, 리다이렉트 URL
@@ -176,9 +178,10 @@ async def login(
     Description:
         - 로컬 로그인을 처리하는 API입니다.
         - 성공 시 JWT 토큰 쌍과 리다이렉트 URL을 반환합니다.
+        - 리프레시 토큰은 Redis 화이트리스트에 저장됩니다.
     """
     access_token, refresh_token, redirect_url = await process_login(
-        db=db, payload=request
+        db=db, redis=redis, payload=request
     )
 
     return BaseResponse(
@@ -197,20 +200,29 @@ async def login(
 )
 async def refresh_token(
     request: TokenRefreshRequest,
+    redis: Redis = Depends(get_redis),
 ) -> BaseResponse[TokenRefreshData]:
     """
     Input:
         - request (TokenRefreshRequest): 리프레시 토큰
+        - redis (Redis): 레디스 클라이언트
 
     Output:
-        - BaseResponse[TokenRefreshData]: 새로 발급된 액세스 토큰
+        - BaseResponse[TokenRefreshData]: 새로 발급된 액세스 토큰 및 교체된 리프레시 토큰
 
     Exception:
         - UnauthorizedException(401): 토큰이 만료되었거나 유효하지 않은 경우
 
     Description:
-        - 리프레시 토큰을 검증하여 새로운 액세스 토큰을 재발급하는 API입니다.
+        - 리프레시 토큰을 검증하여 액세스 토큰과 리프레시 토큰을 모두 재발급(Rotation)하는 API입니다.
     """
-    access_token = await reissue_access_token(refresh_token=request.refresh_token)
+    new_access_token, new_refresh_token = await reissue_access_token(
+        redis=redis, refresh_token=request.refresh_token
+    )
 
-    return BaseResponse(data=TokenRefreshData(access_token=access_token))
+    return BaseResponse(
+        data=TokenRefreshData(
+            access_token=new_access_token,
+            refresh_token=new_refresh_token,
+        )
+    )
