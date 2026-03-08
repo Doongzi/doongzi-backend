@@ -314,7 +314,11 @@ async def process_signup(
     await db.commit()
 
     # 가입 성공 시 재사용 방지를 위해 인증 완료 키 즉시 파기
-    await redis.delete(verified_key)
+    # Redis 장애 시에도 계정 생성은 성공으로 처리 (인증 완료 마커는 TTL 만료 시 자동 파기)
+    try:
+        await redis.delete(verified_key)
+    except Exception:
+        pass
 
 
 async def process_login(
