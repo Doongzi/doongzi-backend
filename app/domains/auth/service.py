@@ -5,8 +5,14 @@ from redis.asyncio import Redis
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.exceptions import InternalServerErrorException
-from app.core.security import get_password_hash
+from app.core.exceptions import InternalServerErrorException, UnauthorizedException
+from app.core.security import (
+    get_password_hash,
+    verify_password,
+    create_access_token,
+    create_refresh_token,
+    verify_token,
+)
 from app.domains.auth.exceptions import (
     EmailRateLimitException,
     EmailAlreadyExistsException,
@@ -17,10 +23,13 @@ from app.domains.auth.exceptions import (
     UnderAgeSignupException,
     EmailNotVerifiedException,
     NicknameAlreadyExistsException,
+    InvalidCredentialsException,
+    SocialLoginAttemptException,
 )
-from app.domains.auth.schemas import SignUpRequest
+from app.domains.auth.schemas import SignUpRequest, LoginRequest
 from app.models.enums import EmailPurposeEnum, ProviderEnum
 from app.models.user import User
+from app.models.nest import Nest
 from app.domains.auth.tasks import send_email_task
 
 
@@ -292,3 +301,74 @@ async def process_signup(
 
     # 가입 성공 시 재사용 방지를 위해 인증 완료 키 즉시 파기
     await redis.delete(verified_key)
+
+
+async def process_login(
+    db: AsyncSession, payload: LoginRequest
+) -> tuple[str, str, str]:
+    """
+    로컬 로그인 전용
+
+    Input:
+        - db (AsyncSession): 데이터베이스 비동기 세션
+        - payload (LoginRequest): 로그인 요청 데이터 (이메일, 비밀번호)
+
+    Output:
+        - tuple[str, str, str]: (access_token, refresh_token, redirect_url)
+
+    Exception:
+        - InvalidCredentialsException(401): 이메일이 존재하지 않거나 비밀번호가 불일치한 경우
+        - SocialLoginAttemptException(400): 소셜 로그인 계정으로 로컬 로그인을 시도한 경우
+
+    Description:
+        - 이메일/비밀번호 검증 후 JWT 액세스 토큰과 리프레시 토큰을 발급합니다.
+        - Nest 존재 여부에 따라 리다이렉트 URL을 결정합니다.
+    """
+    # 유저 조회
+    stmt = select(User).where(User.email == payload.email)
+    result = await db.execute(stmt)
+    user = result.scalar_one_or_none()
+
+    # 이메일 없음 또는 비밀번호 불일치 (보안상 동일 메시지)
+    if not user or not verify_password(payload.password, user.password):
+        raise InvalidCredentialsException()
+
+    # 소셜 로그인 계정 로컬 로그인 시도
+    if user.provider != ProviderEnum.LOCAL:
+        raise SocialLoginAttemptException()
+
+    # Nest 존재 여부로 리다이렉트 URL 결정
+    nest_stmt = select(Nest.id).where(Nest.user_id == user.id).limit(1)
+    nest_result = await db.execute(nest_stmt)
+    has_nest = nest_result.scalar_one_or_none() is not None
+    # TODO: 프론트엔드의 집 주소 입력 페이지(PR-021) 라우팅 주소로 변경
+    redirect_url = "/" if has_nest else "/profile/nests/new"
+
+    # 토큰 발급
+    access_token = create_access_token({"sub": str(user.id)})
+    refresh_token = create_refresh_token({"sub": str(user.id)})
+
+    return access_token, refresh_token, redirect_url
+
+
+async def reissue_access_token(refresh_token: str) -> str:
+    """
+    Input:
+        - refresh_token (str): 클라이언트가 전달한 JWT 리프레시 토큰
+
+    Output:
+        - str: 새로 발급된 JWT 액세스 토큰
+
+    Exception:
+        - UnauthorizedException(401): 토큰이 만료되었거나 유효하지 않은 경우
+        - UnauthorizedException(401): refresh 타입 토큰이 아닌 경우
+
+    Description:
+        - 리프레시 토큰을 검증한 뒤 새로운 액세스 토큰을 발급합니다.
+    """
+    token_payload = verify_token(refresh_token)
+
+    if token_payload.get("type") != "refresh":
+        raise UnauthorizedException("유효하지 않은 토큰입니다.")
+
+    return create_access_token({"sub": token_payload["sub"]})

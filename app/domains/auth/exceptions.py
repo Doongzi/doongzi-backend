@@ -55,7 +55,29 @@ class NicknameAlreadyExistsException(BadRequestException):
         super().__init__(detail=detail)
 
 
+class SocialLoginAttemptException(BadRequestException):
+    """
+    소셜 로그인으로 가입된 계정으로 로컬 로그인을 시도할 경우 발생합니다.
+    """
+
+    def __init__(
+        self, detail: str = "소셜 로그인으로 가입된 계정입니다. 다시 시도해주세요."
+    ):
+        super().__init__(detail=detail)
+
+
 # ==== 401 Unauthorized ====
+class InvalidCredentialsException(UnauthorizedException):
+    """
+    로그인 시 이메일 또는 비밀번호가 틀린 경우 발생합니다.
+    """
+
+    def __init__(
+        self, detail: str = "아이디 또는 비밀번호가 틀렸습니다. 다시 시도해주세요."
+    ):
+        super().__init__(detail=detail)
+
+
 class EmailNotVerifiedException(UnauthorizedException):
     """
     이메일 인증이 완료되지 않은 경우 발생합니다.

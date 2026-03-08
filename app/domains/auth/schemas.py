@@ -1,6 +1,9 @@
 from datetime import date
 from pydantic import BaseModel, EmailStr, Field, field_validator
 from app.models.enums import EmailPurposeEnum as EmailPurpose
+from app.core.config import get_settings
+
+_settings = get_settings()
 
 
 # 이메일 전송
@@ -79,3 +82,34 @@ class SignUpRequest(BaseModel):
 
 class SignUpData(BaseModel):
     url: str = Field(..., description="가입 성공 후 리다이렉트할 프론트엔드 URL")
+
+
+# 로그인
+class LoginRequest(BaseModel):
+    email: EmailStr = Field(..., description="로그인할 이메일 주소")
+    password: str = Field(..., description="로그인 비밀번호")
+
+
+class LoginData(BaseModel):
+    access_token: str = Field(..., description="발급된 JWT 액세스 토큰")
+    refresh_token: str = Field(..., description="발급된 JWT 리프레시 토큰")
+    token_type: str = Field(default="Bearer", description="토큰 타입")
+    expires_in: int = Field(
+        default=_settings.ACCESS_TOKEN_EXPIRE_MINUTES * 60,
+        description="액세스 토큰 만료 시간 (초 단위)",
+    )
+    redirect_url: str = Field(..., description="로그인 성공 후 리다이렉트할 URL")
+
+
+# JWT 재발급
+class TokenRefreshRequest(BaseModel):
+    refresh_token: str = Field(..., description="재발급에 사용할 JWT 리프레시 토큰")
+
+
+class TokenRefreshData(BaseModel):
+    access_token: str = Field(..., description="새로 발급된 JWT 액세스 토큰")
+    token_type: str = Field(default="Bearer", description="토큰 타입")
+    expires_in: int = Field(
+        default=_settings.ACCESS_TOKEN_EXPIRE_MINUTES * 60,
+        description="액세스 토큰 만료 시간 (초 단위)",
+    )
