@@ -5,7 +5,7 @@ from redis.asyncio import Redis
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.exceptions import InternalServerErrorException, UnauthorizedException
+from app.core.exceptions import InternalServerErrorException, InvalidTokenException, WrongTokenTypeException
 from app.core.security import (
     get_password_hash,
     verify_password,
@@ -391,9 +391,9 @@ async def reissue_access_token(redis: Redis, refresh_token: str) -> tuple[str, s
         - tuple[str, str]: (새로 발급된 access_token, 교체된 refresh_token)
 
     Exception:
-        - UnauthorizedException(401): 토큰이 만료되었거나 유효하지 않은 경우
-        - UnauthorizedException(401): refresh 타입 토큰이 아닌 경우
-        - UnauthorizedException(401): Redis 화이트리스트에 없는 토큰인 경우
+        - TokenExpiredException(401): 토큰이 만료된 경우
+        - InvalidTokenException(401): 토큰이 유효하지 않거나 Redis 화이트리스트에 없는 경우
+        - WrongTokenTypeException(401): refresh 타입 토큰이 아닌 경우
 
     Description:
         - 리프레시 토큰의 서명·타입·Redis 화이트리스트를 모두 검증합니다.
@@ -403,7 +403,7 @@ async def reissue_access_token(redis: Redis, refresh_token: str) -> tuple[str, s
     token_payload = verify_token(refresh_token)
 
     if token_payload.get("type") != "refresh":
-        raise UnauthorizedException("유효하지 않은 토큰입니다.")
+        raise WrongTokenTypeException()
 
     user_id = token_payload["sub"]
     key = f"auth:refresh_token:{user_id}"
@@ -418,7 +418,7 @@ async def reissue_access_token(redis: Redis, refresh_token: str) -> tuple[str, s
         refresh_token, new_refresh_token, str(REFRESH_TOKEN_TTL),
     )
     if result == 0 or result == -1:
-        raise UnauthorizedException("유효하지 않은 토큰입니다.")
+        raise InvalidTokenException()
 
     return new_access_token, new_refresh_token
 

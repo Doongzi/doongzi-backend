@@ -2,7 +2,7 @@ from datetime import datetime, timedelta, timezone
 import bcrypt
 import jwt
 from app.core.config import get_settings
-from app.core.exceptions import UnauthorizedException
+from app.core.exceptions import TokenExpiredException, InvalidTokenException
 
 
 settings = get_settings()
@@ -144,6 +144,6 @@ def verify_token(token: str) -> dict:
         )
         return payload
     except jwt.ExpiredSignatureError:
-        raise UnauthorizedException("토큰이 만료되었습니다.")
+        raise TokenExpiredException()
     except jwt.PyJWTError:
-        raise UnauthorizedException("유효하지 않은 토큰입니다.")
+        raise InvalidTokenException()

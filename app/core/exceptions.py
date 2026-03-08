@@ -69,6 +69,90 @@ class UnauthorizedException(AppBaseException):
         super().__init__(status_code=status.HTTP_401_UNAUTHORIZED, detail=detail)
 
 
+class MissingTokenException(UnauthorizedException):
+    """
+    Authorization 헤더가 없는 경우 발생합니다.
+
+    Input:
+        detail (str): 에러 상세 메시지 (기본값: "인증이 필요합니다.")
+
+    Output:
+        None: 결과값 없음
+
+    Exception:
+        None: 발생 가능한 예외 상황 없음
+
+    Description:
+        - Authorization: Bearer 헤더가 아예 없는 요청에 사용합니다.
+    """
+
+    def __init__(self, detail: str = "인증이 필요합니다."):
+        super().__init__(detail=detail)
+
+
+class TokenExpiredException(UnauthorizedException):
+    """
+    JWT 토큰이 만료된 경우 발생합니다.
+
+    Input:
+        detail (str): 에러 상세 메시지 (기본값: "토큰이 만료되었습니다.")
+
+    Output:
+        None: 결과값 없음
+
+    Exception:
+        None: 발생 가능한 예외 상황 없음
+
+    Description:
+        - jwt.ExpiredSignatureError 발생 시 사용합니다.
+    """
+
+    def __init__(self, detail: str = "토큰이 만료되었습니다."):
+        super().__init__(detail=detail)
+
+
+class InvalidTokenException(UnauthorizedException):
+    """
+    JWT 토큰이 위변조되었거나 화이트리스트에 없는 경우 발생합니다.
+
+    Input:
+        detail (str): 에러 상세 메시지 (기본값: "유효하지 않은 토큰입니다.")
+
+    Output:
+        None: 결과값 없음
+
+    Exception:
+        None: 발생 가능한 예외 상황 없음
+
+    Description:
+        - jwt.PyJWTError 발생 시 또는 Redis 화이트리스트 불일치 시 사용합니다.
+    """
+
+    def __init__(self, detail: str = "유효하지 않은 토큰입니다."):
+        super().__init__(detail=detail)
+
+
+class WrongTokenTypeException(UnauthorizedException):
+    """
+    액세스 토큰이 필요한 자리에 리프레시 토큰을 전달한 경우 발생합니다.
+
+    Input:
+        detail (str): 에러 상세 메시지 (기본값: "액세스 토큰이 필요합니다.")
+
+    Output:
+        None: 결과값 없음
+
+    Exception:
+        None: 발생 가능한 예외 상황 없음
+
+    Description:
+        - type 클레임이 "refresh"인 토큰을 액세스 토큰 자리에 사용한 경우에 사용합니다.
+    """
+
+    def __init__(self, detail: str = "액세스 토큰이 필요합니다."):
+        super().__init__(detail=detail)
+
+
 class NotFoundException(AppBaseException):
     """
     404 Not Found 상황을 위한 예외 클래스입니다.
