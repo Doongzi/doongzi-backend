@@ -251,14 +251,16 @@ async def test_signup_invalid_password(client: AsyncClient) -> None:
         AssertionError: 응답 코드가 422가 아니거나 에러 필드가 password가 아닐 경우 발생
 
     Description:
-        비밀번호 정책(영문/숫자/특수문자 혼합 10자 이상)을 위반하는 값으로 회원가입 요청 시
-        422 Unprocessable Content와 함께 password 필드 에러가 반환되는지 검증합니다.
+        비밀번호 정책(영문(ASCII)/숫자/특수문자 혼합 10자 이상, 공백 불가)을 위반하는 값으로
+        회원가입 요청 시 422 Unprocessable Content와 함께 password 필드 에러가 반환되는지 검증합니다.
     """
     invalid_passwords = [
         "onlyletters!",  # 숫자 없음
         "1234567890!",  # 영문 없음
         "password123",  # 특수문자 없음
         "short1!",  # 10자 미만
+        "비밀번호123!",  # 한글은 영문으로 불인정
+        "pass word123!",  # 공백 포함
     ]
 
     for pw in invalid_passwords:
@@ -349,7 +351,7 @@ async def test_get_random_nickname_success(client: AsyncClient) -> None:
 
     Description:
         DB에 중복 닉네임이 없는 상황에서 랜덤 닉네임 생성 요청 시
-        200 OK와 함께 "형용사 새이름 3자리숫자" 형식의 닉네임을 반환하는지 검증합니다.
+        200 OK와 함께 "형용사 새이름 4자리숫자" 형식의 닉네임을 반환하는지 검증합니다.
     """
     app.dependency_overrides[get_db] = _db_override_for_nickname(duplicate=False)
 
@@ -362,8 +364,8 @@ async def test_get_random_nickname_success(client: AsyncClient) -> None:
 
     nickname = data["nickname"]
     assert isinstance(nickname, str)
-    # "형용사 새이름 3자리숫자" 형식 검증 (예: "포근한 오목눈이 123")
-    assert re.match(r"^.+ .+ \d{3}$", nickname), (
+    # "형용사 새이름 4자리숫자" 형식 검증 (예: "포근한 오목눈이 1234")
+    assert re.match(r"^.+ .+ \d{4}$", nickname), (
         f"닉네임 '{nickname}'이 올바른 형식(형용사 새이름 숫자)이 아닙니다."
     )
 

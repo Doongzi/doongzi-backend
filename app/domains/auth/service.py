@@ -193,13 +193,13 @@ async def generate_random_nickname(db: AsyncSession) -> str:
     Exception:
         None: 예외 발생 없음
     Description:
-        형용사, 새 이름, 3자리 난수를 조합하여 닉네임을 생성합니다.
+        형용사, 새 이름, 4자리 난수를 조합하여 닉네임을 생성합니다.
         DB 조회를 통해 중복 여부를 최대 5회 확인하며, 희박한 확률로 모두 중복될 경우 안전한 난수 기반 Fallback 닉네임을 반환합니다.
     """
     max_retries = 5
     for _ in range(max_retries):
-        # 생성 예시: "용감한 직박구리 456", "지혜로운 참새 789"
-        nickname = f"{secrets.choice(ADJECTIVES)} {secrets.choice(BIRDS)} {secrets.randbelow(900) + 100}"
+        # 생성 예시: "용감한 직박구리 4567", "지혜로운 참새 7890"
+        nickname = f"{secrets.choice(ADJECTIVES)} {secrets.choice(BIRDS)} {secrets.randbelow(9000) + 1000}"
 
         # DB 중복 검증
         stmt = select(User.id).where(User.nickname == nickname)
