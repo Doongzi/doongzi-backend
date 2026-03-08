@@ -1,3 +1,4 @@
+import re
 import pytest
 from datetime import date
 from httpx import AsyncClient
@@ -62,7 +63,7 @@ def _db_override(existing_users: list | None = None):
 
 VALID_PAYLOAD = {
     "email": "signup@example.com",
-    "password": "password123456",
+    "password": "password123!",
     "nickname": "테스트유저",
     "birth": _adult_birth(),
 }
@@ -250,15 +251,14 @@ async def test_signup_invalid_password(client: AsyncClient) -> None:
         AssertionError: 응답 코드가 422가 아니거나 에러 필드가 password가 아닐 경우 발생
 
     Description:
-        비밀번호 정책(영문/숫자 혼합 12자 이상)을 위반하는 값으로 회원가입 요청 시
+        비밀번호 정책(영문/숫자/특수문자 혼합 10자 이상)을 위반하는 값으로 회원가입 요청 시
         422 Unprocessable Content와 함께 password 필드 에러가 반환되는지 검증합니다.
     """
     invalid_passwords = [
-        "onlyletters",  # 숫자 없음
-        "12345678901",  # 영문 없음 (11자)
-        "123456789012",  # 영문 없음 (12자)
-        "short1",  # 12자 미만
-        "abc123",  # 12자 미만
+        "onlyletters!",  # 숫자 없음
+        "1234567890!",  # 영문 없음
+        "password123",  # 특수문자 없음
+        "short1!",  # 10자 미만
     ]
 
     for pw in invalid_passwords:
@@ -303,6 +303,104 @@ async def test_signup_invalid_email(client: AsyncClient) -> None:
         response_data = response.json()
         assert response_data["status"] == 422
         assert response_data["data"][0]["field"] == "email"
+
+
+# ---------------------------------------------------------------------------
+# 랜덤 닉네임 생성
+# ---------------------------------------------------------------------------
+
+
+def _db_override_for_nickname(duplicate: bool = False):
+    """
+    Input:
+        duplicate (bool): True이면 모든 닉네임 조회에 중복 결과를 반환
+
+    Output:
+        async generator: scalar_one_or_none를 제어하는 AsyncMock DB 세션
+
+    Exception: 없음
+
+    Description:
+        generate_random_nickname 서비스가 사용하는 scalar_one_or_none 호출을
+        제어하기 위한 DB 의존성 오버라이드 팩토리입니다.
+    """
+    mock_db = AsyncMock()
+    mock_result = MagicMock()
+    mock_result.scalar_one_or_none.return_value = "existing-id" if duplicate else None
+    mock_db.execute.return_value = mock_result
+
+    async def _override():
+        yield mock_db
+
+    return _override
+
+
+@pytest.mark.asyncio
+async def test_get_random_nickname_success(client: AsyncClient) -> None:
+    """
+    Input:
+        client (AsyncClient): 비동기 HTTP 테스트 클라이언트
+
+    Output:
+        None
+
+    Exception:
+        AssertionError: 응답 코드가 200이 아니거나 닉네임 형식이 올바르지 않을 경우 발생
+
+    Description:
+        DB에 중복 닉네임이 없는 상황에서 랜덤 닉네임 생성 요청 시
+        200 OK와 함께 "형용사 새이름 3자리숫자" 형식의 닉네임을 반환하는지 검증합니다.
+    """
+    app.dependency_overrides[get_db] = _db_override_for_nickname(duplicate=False)
+
+    response = await client.get("/api/v1/auth/nickname/random")
+
+    assert response.status_code == status.HTTP_200_OK
+
+    data = response.json()["data"]
+    assert "nickname" in data
+
+    nickname = data["nickname"]
+    assert isinstance(nickname, str)
+    # "형용사 새이름 3자리숫자" 형식 검증 (예: "포근한 오목눈이 123")
+    assert re.match(r"^.+ .+ \d{3}$", nickname), (
+        f"닉네임 '{nickname}'이 올바른 형식(형용사 새이름 숫자)이 아닙니다."
+    )
+
+
+@pytest.mark.asyncio
+async def test_get_random_nickname_fallback_on_all_duplicates(
+    client: AsyncClient,
+) -> None:
+    """
+    Input:
+        client (AsyncClient): 비동기 HTTP 테스트 클라이언트
+
+    Output:
+        None
+
+    Exception:
+        AssertionError: 응답 코드가 200이 아니거나 fallback 닉네임 형식이 올바르지 않을 경우 발생
+
+    Description:
+        DB 조회 시 5회 모두 중복으로 반환되는 상황에서 랜덤 닉네임 생성 요청 시
+        200 OK와 함께 "아기새{6자리 hex}" 형식의 fallback 닉네임을 반환하는지 검증합니다.
+    """
+    app.dependency_overrides[get_db] = _db_override_for_nickname(duplicate=True)
+
+    response = await client.get("/api/v1/auth/nickname/random")
+
+    assert response.status_code == status.HTTP_200_OK
+
+    data = response.json()["data"]
+    assert "nickname" in data
+
+    nickname = data["nickname"]
+    assert isinstance(nickname, str)
+    # "아기새{6자리 hex}" 형식 검증 (예: "아기새1a2b3c")
+    assert re.match(r"^아기새[0-9a-f]{6}$", nickname), (
+        f"닉네임 '{nickname}'이 fallback 형식(아기새+6자리hex)이 아닙니다."
+    )
 
 
 @pytest.mark.asyncio
