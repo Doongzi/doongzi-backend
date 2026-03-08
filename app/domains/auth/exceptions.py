@@ -96,6 +96,18 @@ class InvalidPasswordResetTokenException(UnauthorizedException):
         super().__init__(detail=detail)
 
 
+class InvalidRefreshTokenException(UnauthorizedException):
+    """
+    리프레시 토큰이 만료되었거나 유효하지 않은 경우 발생합니다.
+    """
+
+    def __init__(
+        self,
+        detail: str = "JWT 리프레시 토큰이 만료되었거나 유효하지 않습니다. 다시 로그인해주세요.",
+    ):
+        super().__init__(detail=detail)
+
+
 # ==== 404 Not Found ====
 class UserNotFoundByEmailException(NotFoundException):
     """

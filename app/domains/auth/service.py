@@ -5,7 +5,7 @@ from redis.asyncio import Redis
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.exceptions import InternalServerErrorException, UnauthorizedException
+from app.core.exceptions import InternalServerErrorException
 from app.core.security import (
     get_password_hash,
     verify_password,
@@ -27,6 +27,7 @@ from app.domains.auth.exceptions import (
     SocialLoginAttemptException,
     PasswordResetTokenNotFoundException,
     InvalidPasswordResetTokenException,
+    InvalidRefreshTokenException,
 )
 from app.domains.auth.schemas import SignUpRequest, LoginRequest
 from app.models.enums import EmailPurposeEnum, ProviderEnum
@@ -60,10 +61,11 @@ async def process_email_sending(
         - None: 발송 처리가 정상적으로 완료되면 반환값 없음
 
     Exception:
-        - AppBaseException(429): 1분 이내에 이메일 발송을 재요청한 경우
-        - AppBaseException(400): 회원가입 시 이미 존재하는 이메일인 경우
-        - AppBaseException(400): 비밀번호 재설정 시 가입되지 않았거나 소셜 계정인 경우
-        - AppBaseException(500): 브로커 연결 장애 등으로 태스크 발행 실패 시
+        - EmailRateLimitException(429): 1분 이내에 이메일 발송을 재요청한 경우
+        - EmailAlreadyExistsException(400): 회원가입 시 이미 존재하는 이메일인 경우
+        - UserNotFoundByEmailException(404): 비밀번호 재설정 시 가입되지 않은 경우
+        - SocialUserPasswordResetException(400): 비밀번호 재설정 시 소셜 계정인 경우
+        - InternalServerErrorException(500): 브로커 연결 장애 등으로 태스크 발행 실패 시
 
     Description:
         - 이메일 발송 전 Redis SET NX를 이용해 원자적으로 1분 Rate Limiting을 확인합니다.
@@ -376,9 +378,9 @@ async def reissue_access_token(redis: Redis, refresh_token: str) -> tuple[str, s
         - tuple[str, str]: (새로 발급된 access_token, 교체된 refresh_token)
 
     Exception:
-        - UnauthorizedException(401): 토큰이 만료되었거나 유효하지 않은 경우
-        - UnauthorizedException(401): refresh 타입 토큰이 아닌 경우
-        - UnauthorizedException(401): Redis 화이트리스트에 없는 토큰인 경우
+        - InvalidRefreshTokenException(401): refresh 타입 토큰이 아닌 경우
+        - InvalidRefreshTokenException(401): Redis 화이트리스트에 없거나 값이 일치하지 않는 경우
+        - (verify_token 내부 예외 위임): 토큰이 만료되었거나 서명이 유효하지 않은 경우
 
     Description:
         - 리프레시 토큰의 서명·타입·Redis 화이트리스트를 모두 검증합니다.
@@ -388,14 +390,14 @@ async def reissue_access_token(redis: Redis, refresh_token: str) -> tuple[str, s
     token_payload = verify_token(refresh_token)
 
     if token_payload.get("type") != "refresh":
-        raise UnauthorizedException("유효하지 않은 토큰입니다.")
+        raise InvalidRefreshTokenException()
 
     user_id = token_payload["sub"]
 
     # Redis 화이트리스트 검증
     stored_token = await redis.get(f"auth:refresh_token:{user_id}")
     if not stored_token or stored_token != refresh_token:
-        raise UnauthorizedException("유효하지 않은 토큰입니다.")
+        raise InvalidRefreshTokenException()
 
     # 토큰 Rotation: 액세스 토큰 + 리프레시 토큰 모두 새로 발급
     new_access_token = create_access_token({"sub": user_id})
