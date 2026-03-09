@@ -216,9 +216,7 @@ class PresaleClient(BaseClient):
         )
         return None
 
-    async def _fetch_presale_list(
-        self, area_code: str, year: str
-    ) -> list[dict] | None:
+    async def _fetch_presale_list(self, area_code: str, year: str) -> list[dict] | None:
         """
         HUG 분양이력정보 API를 호출하여 목록을 가져옵니다.
 

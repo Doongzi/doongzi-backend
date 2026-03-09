@@ -132,14 +132,46 @@ class TestHugAreaMappings:
     def test_all_16_areas(self):
         """16개 지역 모두 매핑되어 있는지 확인."""
         assert len(HUG_AREA_NAMES) == 16
-        for code in ["01", "02", "03", "04", "05", "06", "07", "08",
-                     "09", "10", "11", "12", "13", "14", "15", "16"]:
+        for code in [
+            "01",
+            "02",
+            "03",
+            "04",
+            "05",
+            "06",
+            "07",
+            "08",
+            "09",
+            "10",
+            "11",
+            "12",
+            "13",
+            "14",
+            "15",
+            "16",
+        ]:
             assert code in HUG_AREA_NAMES
 
     def test_sido_to_hug_completeness(self):
         """주요 시도코드가 모두 매핑되어 있는지 확인."""
-        expected_sidos = ["11", "26", "27", "28", "29", "30", "31",
-                         "41", "42", "43", "44", "45", "46", "47", "48", "50"]
+        expected_sidos = [
+            "11",
+            "26",
+            "27",
+            "28",
+            "29",
+            "30",
+            "31",
+            "41",
+            "42",
+            "43",
+            "44",
+            "45",
+            "46",
+            "47",
+            "48",
+            "50",
+        ]
         for sido in expected_sidos:
             assert sido in SIDO_TO_HUG_AREA
 
@@ -416,7 +448,9 @@ class TestDoFetch:
         )
 
     @pytest.mark.asyncio
-    async def test_do_fetch_success(self, mock_client: PresaleClient, base_query: EnrichedPriceQuery):
+    async def test_do_fetch_success(
+        self, mock_client: PresaleClient, base_query: EnrichedPriceQuery
+    ):
         """정상 조회 흐름."""
         result = await mock_client._do_fetch(base_query)
 
@@ -427,7 +461,9 @@ class TestDoFetch:
         assert result.price == 2_102_753_668
 
     @pytest.mark.asyncio
-    async def test_do_fetch_no_area_code(self, mock_client: PresaleClient, base_query: EnrichedPriceQuery):
+    async def test_do_fetch_no_area_code(
+        self, mock_client: PresaleClient, base_query: EnrichedPriceQuery
+    ):
         """지역코드 변환 실패."""
         # 잘못된 시군구 코드로 수정
         base_query.address.sigungu_code = "99999"
@@ -437,7 +473,9 @@ class TestDoFetch:
         assert result is None
 
     @pytest.mark.asyncio
-    async def test_do_fetch_no_match(self, mock_client: PresaleClient, base_query: EnrichedPriceQuery):
+    async def test_do_fetch_no_match(
+        self, mock_client: PresaleClient, base_query: EnrichedPriceQuery
+    ):
         """건물명 미매칭."""
         # 존재하지 않는 건물명으로 수정
         base_query.address.building_name = "존재하지않는건물"
@@ -479,6 +517,7 @@ class TestHealthCheck:
     @pytest.mark.asyncio
     async def test_health_check_http_error(self):
         """HTTP 에러."""
+
         def error_handler(request):
             raise httpx.ConnectError("connection refused")
 

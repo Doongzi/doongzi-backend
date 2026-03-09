@@ -84,11 +84,13 @@ class TestPresaleIntegration:
                     silt_pwn = int(item.get("SILT_PWN", "0").replace(",", ""))
                     tot_hoco = int(item.get("TOT_HOCO", "1").replace(",", ""))
                     per_unit = silt_pwn / tot_hoco if tot_hoco > 0 else 0
-                    print(f"지역: {item.get('AREA_DTL_DCD_NM')}, "
-                          f"사업명: {item.get('BSU_NM')}, "
-                          f"총액: {silt_pwn:,}만원, "
-                          f"세대수: {tot_hoco}, "
-                          f"세대당: {per_unit:,.0f}만원({per_unit/10000:.1f}억)")
+                    print(
+                        f"지역: {item.get('AREA_DTL_DCD_NM')}, "
+                        f"사업명: {item.get('BSU_NM')}, "
+                        f"총액: {silt_pwn:,}만원, "
+                        f"세대수: {tot_hoco}, "
+                        f"세대당: {per_unit:,.0f}만원({per_unit / 10000:.1f}억)"
+                    )
                 print("===================================\n")
                 # --- 임시 출력 코드 끝 ---
 
