@@ -70,6 +70,9 @@ class Settings(BaseSettings):
     # [도로명주소 API]
     JUSO_API_KEY: str
 
+    # [시세조회 로직 - HUG 분양이력정보(지역별)]
+    KHUG_PRESALE_API_KEY: str = ""
+
     # [등본 발급 자동화]
     IROS_PHONE_NUMBER: str
     IROS_TEMPORARY_PASSWORD: str
