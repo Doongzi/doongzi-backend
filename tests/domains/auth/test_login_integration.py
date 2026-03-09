@@ -39,7 +39,9 @@ async def _create_local_user(
     """
     user = User(
         email=email,
-        password=get_password_hash(password),
+        password=get_password_hash(password)
+        if provider == ProviderEnum.LOCAL
+        else None,
         nickname=nickname,
         provider=provider,
     )

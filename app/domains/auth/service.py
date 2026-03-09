@@ -4,8 +4,14 @@ from datetime import date
 from redis.asyncio import Redis
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+from redis.exceptions import RedisError
 
-from app.core.exceptions import InternalServerErrorException
+from app.core.exceptions import (
+    AppBaseException,
+    InternalServerErrorException,
+    InvalidTokenException,
+    WrongTokenTypeException,
+)
 from app.core.security import (
     get_password_hash,
     verify_password,
@@ -38,6 +44,15 @@ from app.core.config import get_settings
 
 _settings = get_settings()
 
+# Lua 스크립트: 저장된 토큰 검증 + 새 토큰 저장을 원자적으로 처리 (경쟁 상태 방지)
+_ROTATE_TOKEN_SCRIPT = """
+local stored = redis.call('GET', KEYS[1])
+if stored == false then return 0 end
+if stored ~= ARGV[1] then return -1 end
+redis.call('SET', KEYS[1], ARGV[2], 'EX', ARGV[3])
+return 1
+"""
+
 EMAIL_SEND_RATE_LIMIT = 60  # 1분(60초) 동안 동일 이메일로 발송 제한
 EMAIL_VERIFY_TTL = 180  # 이메일 인증 코드의 TTL(Time To Live, 유효 기간) (3분)
 PASSWORD_RESET_TTL = 1800  # 비밀번호 재설정 토큰의 TTL(Time To Live, 유효 기간) (30분)
@@ -63,13 +78,15 @@ async def process_email_sending(
     Exception:
         - EmailRateLimitException(429): 1분 이내에 이메일 발송을 재요청한 경우
         - EmailAlreadyExistsException(400): 회원가입 시 이미 존재하는 이메일인 경우
-        - UserNotFoundByEmailException(404): 비밀번호 재설정 시 가입되지 않은 경우
+        - UserNotFoundByEmailException(404): 비밀번호 재설정 시 가입되지 않은 이메일인 경우
         - SocialUserPasswordResetException(400): 비밀번호 재설정 시 소셜 계정인 경우
-        - InternalServerErrorException(500): 브로커 연결 장애 등으로 태스크 발행 실패 시
+        - InternalServerErrorException(500): 브로커 연결 장애 등 예측하지 못한 시스템 에러 발생 시
 
     Description:
         - 이메일 발송 전 Redis SET NX를 이용해 원자적으로 1분 Rate Limiting을 확인합니다.
         - 목적에 맞는 DB 상태 검증 후, 안전한 난수(secrets) 또는 UUID를 생성해 Redis에 적재하고 Celery 큐를 호출합니다.
+        - 예외 발생 시 Rate Limit 키와 스토리지 키를 파이프라인으로 롤백하여 유저의 재시도를 보장합니다.
+        - 롤백 파이프라인 자체가 실패해도 원래 예외를 우선 처리합니다.
     """
     rate_limit_key = f"auth:rate_limit:email_send:{email}"
 
@@ -119,24 +136,21 @@ async def process_email_sending(
     except Exception as e:
         # 비즈니스 예외(400)나 Celery 브로커 장애 발생 시,
         # 이미 설정된 Rate Limit 키와 스토리지 키를 즉시 삭제(롤백)하여 유저의 재시도를 보장합니다.
-        async with redis.pipeline() as pipe:
-            pipe.delete(rate_limit_key)
-            if "storage_key" in locals():
-                pipe.delete(storage_key)
-            await pipe.execute()
+        try:
+            async with redis.pipeline() as pipe:
+                pipe.delete(rate_limit_key)
+                if "storage_key" in locals():
+                    pipe.delete(storage_key)
+                await pipe.execute()
+        except Exception:
+            # Redis 장애로 롤백 자체가 실패해도 원래 예외를 우선 처리
+            pass
 
-        # 이미 우리가 정의한 비즈니스 커스텀 예외라면 그대로 다시 던짐
-        if isinstance(
-            e,
-            (
-                EmailAlreadyExistsException,
-                UserNotFoundByEmailException,
-                SocialUserPasswordResetException,
-            ),
-        ):
+        # 커스텀 비즈니스 예외는 그대로 re-raise (전역 핸들러가 적절한 상태코드로 처리)
+        if isinstance(e, AppBaseException):
             raise e
 
-        # 그 외에 예측하지 못한 시스템/브로커 에러는 500 에러로 감싸서 던짐
+        # 예측하지 못한 시스템/브로커 에러는 500으로 감싸 일관된 응답 포맷 보장
         raise InternalServerErrorException(
             detail="이메일 발송 대기열(Queue) 등록에 실패했습니다. 잠시 후 다시 시도해 주세요."
         )
@@ -309,7 +323,11 @@ async def process_signup(
     await db.commit()
 
     # 가입 성공 시 재사용 방지를 위해 인증 완료 키 즉시 파기
-    await redis.delete(verified_key)
+    # Redis 장애 시에도 계정 생성은 성공으로 처리 (인증 완료 마커는 TTL 만료 시 자동 파기)
+    try:
+        await redis.delete(verified_key)
+    except Exception:
+        pass
 
 
 async def process_login(
@@ -340,13 +358,17 @@ async def process_login(
     result = await db.execute(stmt)
     user = result.scalar_one_or_none()
 
-    # 이메일 없음 또는 비밀번호 불일치 (보안상 동일 메시지)
-    if not user or not verify_password(payload.password, user.password):
+    # 이메일 없음
+    if not user:
         raise InvalidCredentialsException()
 
     # 소셜 로그인 계정 로컬 로그인 시도
     if user.provider != ProviderEnum.LOCAL:
         raise SocialLoginAttemptException()
+
+    # 비밀번호 불일치
+    if not verify_password(payload.password, user.password):
+        raise InvalidCredentialsException()
 
     # Nest 존재 여부로 리다이렉트 URL 결정
     nest_stmt = select(Nest.id).where(Nest.user_id == user.id).limit(1)
@@ -378,35 +400,46 @@ async def reissue_access_token(redis: Redis, refresh_token: str) -> tuple[str, s
         - tuple[str, str]: (새로 발급된 access_token, 교체된 refresh_token)
 
     Exception:
-        - InvalidRefreshTokenException(401): refresh 타입 토큰이 아닌 경우
-        - InvalidRefreshTokenException(401): Redis 화이트리스트에 없거나 값이 일치하지 않는 경우
-        - (verify_token 내부 예외 위임): 토큰이 만료되었거나 서명이 유효하지 않은 경우
+        - TokenExpiredException(401): 토큰이 만료된 경우
+        - InvalidTokenException(401): 토큰이 유효하지 않거나 Redis 화이트리스트에 없는 경우
+        - WrongTokenTypeException(401): refresh 타입 토큰이 아닌 경우
+        - InternalServerErrorException(500): Redis 장애로 Lua 스크립트 실행에 실패한 경우
 
     Description:
         - 리프레시 토큰의 서명·타입·Redis 화이트리스트를 모두 검증합니다.
         - 검증 통과 후 액세스 토큰과 리프레시 토큰을 모두 새로 발급(Rotation)하고
-          Redis의 화이트리스트를 원자적으로 교체합니다.
+          Lua 스크립트로 화이트리스트 검증과 새 토큰 저장을 원자적으로 처리합니다.
+        - Redis 장애 시 InternalServerErrorException을 발생시키며, 이 경우 발급된 토큰은 반환되지 않습니다.
     """
     token_payload = verify_token(refresh_token)
 
     if token_payload.get("type") != "refresh":
-        raise InvalidRefreshTokenException()
+        raise WrongTokenTypeException()
 
     user_id = token_payload["sub"]
-
-    # Redis 화이트리스트 검증
-    stored_token = await redis.get(f"auth:refresh_token:{user_id}")
-    if not stored_token or stored_token != refresh_token:
-        raise InvalidRefreshTokenException()
+    key = f"auth:refresh_token:{user_id}"
 
     # 토큰 Rotation: 액세스 토큰 + 리프레시 토큰 모두 새로 발급
     new_access_token = create_access_token({"sub": user_id})
     new_refresh_token = create_refresh_token({"sub": user_id})
 
-    # Redis 화이트리스트 원자적 교체 (TTL 갱신)
-    await redis.set(
-        f"auth:refresh_token:{user_id}", new_refresh_token, ex=REFRESH_TOKEN_TTL
-    )
+    try:
+        # Lua 스크립트로 "기존 토큰 검증 + 새 토큰 저장"을 원자적으로 처리 (경쟁 상태 방지)
+        result = await redis.eval(
+            _ROTATE_TOKEN_SCRIPT,
+            1,
+            key,
+            refresh_token,
+            new_refresh_token,
+            str(REFRESH_TOKEN_TTL),
+        )
+    except RedisError:
+        raise InternalServerErrorException(
+            detail="토큰 재발급 중 오류가 발생했습니다. 잠시 후 다시 시도해 주세요."
+        )
+
+    if result == 0 or result == -1:
+        raise InvalidTokenException()
 
     return new_access_token, new_refresh_token
 
