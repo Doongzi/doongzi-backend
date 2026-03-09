@@ -1,11 +1,11 @@
 """AWS S3 클라이언트 및 파일 관련 유틸리티.
 
 S3 오브젝트 키 규칙:
-    issuance/{nest_id}/{doc_type}/{YYYYMMDD_HHmmss}.pdf
+    issuance/{doc_type}/{nest_id}/{YYYYMMDD_HHmmss}.pdf
 
     예시:
-        issuance/550e8400-e29b-41d4-a716-446655440000/registry/20260308_222556.pdf
-        issuance/550e8400-e29b-41d4-a716-446655440000/ledger/20260308_222556.pdf
+        issuance/registry/550e8400-e29b-41d4-a716-446655440000/20260308_222556.pdf
+        issuance/ledger/550e8400-e29b-41d4-a716-446655440000/20260308_222556.pdf
 
     - 버킷명(S3_BUCKET_NAME)이 환경(local/dev/prod)을 구분하므로 키에 환경 prefix 불필요
     - 오브젝트는 비공개(private). 클라이언트에 전달 시 pre-signed URL 생성
@@ -65,12 +65,12 @@ def build_s3_key(nest_id: str, doc_type: str, timestamp: str) -> str:
 
     Output:
         str: S3 오브젝트 키
-             예: "issuance/550e8400-.../registry/20260308_222556.pdf"
+             예: "issuance/registry/550e8400-.../20260308_222556.pdf"
 
     Exception:
         없음
     """
-    return f"issuance/{nest_id}/{doc_type}/{timestamp}.pdf"
+    return f"issuance/{doc_type}/{nest_id}/{timestamp}.pdf"
 
 
 def upload_file(local_path: str, s3_key: str) -> None:
