@@ -41,6 +41,10 @@ down:
 test:
 	docker compose $(ENV_FILE) $(COMPOSE_BASE) $(COMPOSE_LOCAL) exec app pytest tests/
 
+# 더미 데이터 주입
+seed:
+	MSYS_NO_PATHCONV=1 docker compose $(ENV_FILE) $(COMPOSE_BASE) $(COMPOSE_LOCAL) exec app sh -lc 'cd /app && uv run python -m scripts.create_dummy_nest'
+
 # 청소 (컨테이너, 볼륨, 이미지 찌꺼기 제거)
 # 개발하다가 DB 꼬였을 때 'make clean' 하면 초기화됨!
 clean:
