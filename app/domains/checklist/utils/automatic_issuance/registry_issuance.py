@@ -3,10 +3,10 @@ import logging
 import os
 import re
 import shutil
+import tempfile
 import time
 from collections.abc import Callable
 
-from dotenv import find_dotenv, load_dotenv
 from selenium import webdriver
 from selenium.common.exceptions import TimeoutException, UnexpectedAlertPresentException
 from selenium.webdriver.chrome.options import Options
@@ -19,7 +19,7 @@ from selenium.webdriver.support import expected_conditions as EC
 from selenium.webdriver.support.ui import WebDriverWait
 from webdriver_manager.chrome import ChromeDriverManager
 
-load_dotenv(find_dotenv(".env.local"))
+from app.core.config import get_settings
 
 
 class DuplicatePaymentError(Exception):
@@ -80,9 +80,10 @@ class SimpleIrosBot:
             else os.path.join(os.path.expanduser("~"), "Downloads")
         )
         self.timestamp = time.strftime("%Y%m%d_%H%M%S")
-        _script_dir = os.path.dirname(os.path.abspath(__file__))
         self.session_dir = os.path.join(
-            _script_dir, f"debug_outputs/simple_run_{self.timestamp}"
+            tempfile.gettempdir(),
+            "doongzi_debug_outputs",
+            f"simple_run_{self.timestamp}",
         )
         os.makedirs(self.session_dir, exist_ok=True)
 
@@ -842,37 +843,6 @@ class SimpleIrosBot:
         self.logger.info("===== process_to_payment 성공 완료 =====")
         return True
 
-    def run_test(self) -> None:
-        """
-        결제 전 단계까지의 테스트를 실행합니다.
-
-        Input:
-            없음
-
-        Output:
-            None
-
-        Exception:
-            없음 (내부에서 모두 처리)
-
-        Description:
-            - process_to_payment을 호출하고 결과를 출력합니다.
-            - 예외 발생 시 스크린샷을 저장하고 드라이버를 종료합니다.
-        """
-        try:
-            success = self.process_to_payment()
-            if success:
-                self.logger.info(
-                    f"===== 전체 테스트 성공! 결과는 {self.session_dir} 확인 ====="
-                )
-            else:
-                self.logger.critical("테스트 실패")
-        except Exception as e:
-            self.logger.critical(f"치명적 오류: {e}")
-            self.save_screenshot("fatal_error")
-        finally:
-            self.driver.quit()
-
     def run(self, address: str) -> str | None:
         """
         주소를 받아 등기부등본 PDF를 발급하고 로컬 저장 경로를 반환합니다.
@@ -1362,6 +1332,7 @@ class PaymentHandler:
 
         # 20단계: 열람 팝업에서 저장 버튼 클릭 → PDF 다운로드 완료 대기
         def step20():
+            self.bot.pdf_path = None
             time.sleep(self.bot.SLEEP_PAGE_LOAD)
             self.logger.info("열람 팝업 저장 버튼 탐색 시작")
 
@@ -1415,7 +1386,13 @@ class PaymentHandler:
             else:
                 self.logger.error("PDF 다운로드 타임아웃 (60초)")
 
-        if not self.bot.run_step(20, "download_pdf", step20):
+        if not self.bot.run_step(
+            20,
+            "download_pdf",
+            step20,
+            lambda: self.bot.pdf_path is not None,
+            "PDF 다운로드 확인",
+        ):
             return False
 
         self.logger.info("===== process_issue 성공 완료 =====")
@@ -1439,9 +1416,10 @@ class PaymentHandler:
             - 입력 필드를 placeholder/title로 우선 탐색하고, 실패 시 visible input 순서로 폴백합니다.
         """
         self.logger.info("enter_prepaid_info 시작")
-        code1 = os.environ.get("PAYMENT_CODE_1")
-        code2 = os.environ.get("PAYMENT_CODE_2")
-        pw = os.environ.get("PREPAYMENT_PASSWORD")
+        settings = get_settings()
+        code1 = settings.PAYMENT_CODE_1
+        code2 = settings.PAYMENT_CODE_2
+        pw = settings.PREPAYMENT_PASSWORD
 
         if not all([code1, code2, pw]):
             self.logger.error(

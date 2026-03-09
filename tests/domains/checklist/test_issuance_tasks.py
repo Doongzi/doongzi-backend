@@ -1,5 +1,4 @@
 import uuid
-from types import SimpleNamespace
 from unittest.mock import ANY, AsyncMock, MagicMock, patch
 
 from app.domains.checklist.tasks import issue_ledger_task, issue_registry_task
@@ -12,7 +11,6 @@ from app.models.enums import DocumentTypeEnum, IssuanceErrorCodeEnum
 def test_issue_registry_task_success_flow() -> None:
     issuance_task_id = str(uuid.uuid4())
     nest_id = uuid.uuid4()
-    mocked_task = SimpleNamespace(nest_id=nest_id)
     mock_bot = MagicMock()
     mock_bot.run.return_value = "C:\\temp\\registry.pdf"
     mock_bot.timestamp = "20260309_010203"
@@ -20,11 +18,7 @@ def test_issue_registry_task_success_flow() -> None:
     with (
         patch(
             "app.domains.checklist.tasks._set_task_processing",
-            new=AsyncMock(return_value="서울특별시 금천구 디지털로12길 15"),
-        ),
-        patch(
-            "app.domains.checklist.tasks._get_issuance_task",
-            new=AsyncMock(return_value=mocked_task),
+            new=AsyncMock(return_value=("서울특별시 금천구 디지털로12길 15", nest_id)),
         ),
         patch(
             "app.domains.checklist.tasks._save_success",
@@ -63,21 +57,34 @@ def test_issue_registry_task_success_flow() -> None:
     mock_bot.quit.assert_called_once()
 
 
+def test_issue_registry_task_skips_when_task_is_not_pending() -> None:
+    issuance_task_id = str(uuid.uuid4())
+
+    with (
+        patch(
+            "app.domains.checklist.tasks._set_task_processing",
+            new=AsyncMock(return_value=None),
+        ) as mock_set_processing,
+        patch(
+            "app.domains.checklist.utils.automatic_issuance.registry_issuance.SimpleIrosBot",
+        ) as mock_bot_cls,
+    ):
+        issue_registry_task.run(issuance_task_id)
+
+    mock_set_processing.assert_awaited_once_with(issuance_task_id)
+    mock_bot_cls.assert_not_called()
+
+
 def test_issue_registry_task_handles_duplicate_payment() -> None:
     issuance_task_id = str(uuid.uuid4())
     nest_id = uuid.uuid4()
-    mocked_task = SimpleNamespace(nest_id=nest_id)
     mock_bot = MagicMock()
     mock_bot.run.side_effect = DuplicatePaymentError()
 
     with (
         patch(
             "app.domains.checklist.tasks._set_task_processing",
-            new=AsyncMock(return_value="서울특별시 금천구 디지털로12길 15"),
-        ),
-        patch(
-            "app.domains.checklist.tasks._get_issuance_task",
-            new=AsyncMock(return_value=mocked_task),
+            new=AsyncMock(return_value=("서울특별시 금천구 디지털로12길 15", nest_id)),
         ),
         patch(
             "app.domains.checklist.tasks._save_failure",
@@ -100,18 +107,13 @@ def test_issue_registry_task_handles_duplicate_payment() -> None:
 def test_issue_registry_task_marks_unknown_when_pdf_missing() -> None:
     issuance_task_id = str(uuid.uuid4())
     nest_id = uuid.uuid4()
-    mocked_task = SimpleNamespace(nest_id=nest_id)
     mock_bot = MagicMock()
     mock_bot.run.return_value = None
 
     with (
         patch(
             "app.domains.checklist.tasks._set_task_processing",
-            new=AsyncMock(return_value="서울특별시 금천구 디지털로12길 15"),
-        ),
-        patch(
-            "app.domains.checklist.tasks._get_issuance_task",
-            new=AsyncMock(return_value=mocked_task),
+            new=AsyncMock(return_value=("서울특별시 금천구 디지털로12길 15", nest_id)),
         ),
         patch(
             "app.domains.checklist.tasks._save_failure",
@@ -134,7 +136,6 @@ def test_issue_registry_task_marks_unknown_when_pdf_missing() -> None:
 def test_issue_ledger_task_success_flow() -> None:
     issuance_task_id = str(uuid.uuid4())
     nest_id = uuid.uuid4()
-    mocked_task = SimpleNamespace(nest_id=nest_id)
     mock_bot = MagicMock()
     mock_bot.run.return_value = "C:\\temp\\ledger.pdf"
     mock_bot.timestamp = "20260309_010203"
@@ -142,11 +143,7 @@ def test_issue_ledger_task_success_flow() -> None:
     with (
         patch(
             "app.domains.checklist.tasks._set_task_processing",
-            new=AsyncMock(return_value="서울특별시 금천구 디지털로12길 15"),
-        ),
-        patch(
-            "app.domains.checklist.tasks._get_issuance_task",
-            new=AsyncMock(return_value=mocked_task),
+            new=AsyncMock(return_value=("서울특별시 금천구 디지털로12길 15", nest_id)),
         ),
         patch(
             "app.domains.checklist.tasks._save_success",

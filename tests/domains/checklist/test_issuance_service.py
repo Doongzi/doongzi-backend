@@ -97,6 +97,37 @@ async def test_request_issuance_registry_success(db_session: AsyncSession) -> No
 
 
 @pytest.mark.asyncio
+async def test_request_issuance_reuses_active_task(db_session: AsyncSession) -> None:
+    user = await _create_user(db_session, "issuance-service-reuse@example.com")
+    nest = await _create_nest(db_session, user.id)
+
+    existing_task = IssuanceTask(
+        nest_id=nest.id,
+        document_type=DocumentTypeEnum.REGISTRY,
+        status=TaskStatusEnum.PENDING,
+    )
+    db_session.add(existing_task)
+    await db_session.commit()
+
+    with patch("app.domains.checklist.tasks.issue_registry_task.delay") as mock_delay:
+        issuance_task = await request_issuance(
+            db=db_session,
+            nest_id=nest.id,
+            user_id=user.id,
+            doc_type=DocumentTypeEnum.REGISTRY,
+        )
+
+    assert issuance_task.id == existing_task.id
+    mock_delay.assert_not_called()
+
+    result = await db_session.execute(
+        select(IssuanceTask).where(IssuanceTask.nest_id == nest.id)
+    )
+    saved_tasks = result.scalars().all()
+    assert len(saved_tasks) == 1
+
+
+@pytest.mark.asyncio
 async def test_request_issuance_marks_failed_when_dispatch_fails(
     db_session: AsyncSession,
 ) -> None:
@@ -150,6 +181,32 @@ async def test_get_issuance_status_raises_when_task_not_found(
             nest_id=uuid.uuid4(),
             task_id=uuid.uuid4(),
             user_id=None,
+            doc_type=DocumentTypeEnum.REGISTRY,
+        )
+
+
+@pytest.mark.asyncio
+async def test_get_issuance_status_raises_when_doc_type_mismatches(
+    db_session: AsyncSession,
+) -> None:
+    user = await _create_user(db_session, "issuance-mismatch@example.com")
+    nest = await _create_nest(db_session, user.id)
+
+    issuance_task = IssuanceTask(
+        nest_id=nest.id,
+        document_type=DocumentTypeEnum.REGISTRY,
+        status=TaskStatusEnum.PENDING,
+    )
+    db_session.add(issuance_task)
+    await db_session.commit()
+
+    with pytest.raises(IssuanceTaskNotFoundException):
+        await get_issuance_status(
+            db=db_session,
+            nest_id=nest.id,
+            task_id=issuance_task.id,
+            user_id=None,
+            doc_type=DocumentTypeEnum.LEDGER,
         )
 
 
@@ -173,4 +230,5 @@ async def test_get_issuance_status_checks_owner(db_session: AsyncSession) -> Non
             nest_id=nest.id,
             task_id=issuance_task.id,
             user_id=other.id,
+            doc_type=DocumentTypeEnum.REGISTRY,
         )

@@ -15,6 +15,10 @@ from app.domains.checklist.exceptions import (
 )
 
 logger = logging.getLogger(__name__)
+ACTIVE_ISSUANCE_TASK_STATUSES = (
+    TaskStatusEnum.PENDING,
+    TaskStatusEnum.PROCESSING,
+)
 
 
 async def request_issuance(
@@ -45,7 +49,10 @@ async def request_issuance(
         - 태스크 import는 순환 참조 방지를 위해 지연 import합니다.
     """
     # 둥지 존재 확인 + 소유권 검증
-    nest = await db.get(Nest, nest_id)
+    nest_result = await db.execute(
+        select(Nest).where(Nest.id == nest_id).with_for_update()
+    )
+    nest = nest_result.scalar_one_or_none()
     if not nest:
         raise NestNotFoundException()
     # TODO: JWT 인증 구현 후 user_id=None 분기 제거 — 항상 소유권 검증
@@ -53,6 +60,27 @@ async def request_issuance(
         raise NestPermissionException()
 
     # IssuanceTask 레코드 생성 후 먼저 commit해서 워커가 항상 조회 가능하게 합니다.
+    existing_task_result = await db.execute(
+        select(IssuanceTask)
+        .where(
+            IssuanceTask.nest_id == nest_id,
+            IssuanceTask.document_type == doc_type,
+            IssuanceTask.status.in_(ACTIVE_ISSUANCE_TASK_STATUSES),
+        )
+        .order_by(IssuanceTask.created_at.desc())
+        .limit(1)
+    )
+    existing_task = existing_task_result.scalar_one_or_none()
+    if existing_task is not None:
+        logger.info(
+            "Reusing active issuance task: nest_id=%s, doc_type=%s, task_id=%s, status=%s",
+            nest_id,
+            doc_type,
+            existing_task.id,
+            existing_task.status,
+        )
+        return existing_task
+
     issuance_task = IssuanceTask(
         nest_id=nest_id,
         document_type=doc_type,
@@ -101,6 +129,7 @@ async def get_issuance_status(
     nest_id: uuid.UUID,
     task_id: uuid.UUID,
     user_id: uuid.UUID | None,
+    doc_type: DocumentTypeEnum,
 ) -> IssuanceTask:
     """
     발급 태스크의 현재 상태를 조회합니다.
@@ -126,6 +155,7 @@ async def get_issuance_status(
         select(IssuanceTask).where(
             IssuanceTask.id == task_id,
             IssuanceTask.nest_id == nest_id,
+            IssuanceTask.document_type == doc_type,
         )
     )
     issuance_task = result.scalar_one_or_none()

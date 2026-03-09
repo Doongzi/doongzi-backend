@@ -13,6 +13,7 @@ from app.core.config import get_settings
 from app.models.analysis import File
 from app.models.enums import DocumentTypeEnum, IssuanceErrorCodeEnum, TaskStatusEnum
 from app.models.issuance import IssuanceTask
+from app.models.nest import Nest
 
 logger = logging.getLogger(__name__)
 
@@ -54,35 +55,34 @@ def _get_task_session_factory() -> async_sessionmaker:
     return _task_session_factory
 
 
-async def _get_issuance_task(task_id: str) -> IssuanceTask | None:
+async def _set_task_processing(task_id: str) -> tuple[str, uuid.UUID] | None:
     session_factory = _get_task_session_factory()
     async with session_factory() as session:
         result = await session.execute(
-            select(IssuanceTask).where(IssuanceTask.id == uuid.UUID(task_id))
-        )
-        return result.scalar_one_or_none()
-
-
-async def _set_task_processing(task_id: str) -> str:
-    session_factory = _get_task_session_factory()
-    async with session_factory() as session:
-        result = await session.execute(
-            select(IssuanceTask).where(IssuanceTask.id == uuid.UUID(task_id))
+            select(IssuanceTask)
+            .where(IssuanceTask.id == uuid.UUID(task_id))
+            .with_for_update()
         )
         issuance_task = result.scalar_one_or_none()
         if issuance_task is None:
             raise RuntimeError(f"IssuanceTask not found: {task_id}")
 
-        issuance_task.status = TaskStatusEnum.PROCESSING
-        await session.commit()
-
-        from app.models.nest import Nest
+        if issuance_task.status != TaskStatusEnum.PENDING:
+            logger.info(
+                "Skipping issuance task transition: issuance_task_id=%s, status=%s",
+                task_id,
+                issuance_task.status,
+            )
+            return None
 
         nest = await session.get(Nest, issuance_task.nest_id)
         if nest is None:
             raise RuntimeError(f"Nest not found: {issuance_task.nest_id}")
 
-        return nest.address_road
+        issuance_task.status = TaskStatusEnum.PROCESSING
+        await session.commit()
+
+        return nest.address_road, issuance_task.nest_id
 
 
 async def _save_success(
@@ -149,12 +149,12 @@ async def _issue_registry_task_async(issuance_task_id: str) -> None:
 
     logger.info("등기부등본 발급 태스크 시작: issuance_task_id=%s", issuance_task_id)
 
-    address = await _set_task_processing(issuance_task_id)
-    issuance_task = await _get_issuance_task(issuance_task_id)
-    if issuance_task is None:
-        raise RuntimeError(f"IssuanceTask not found: {issuance_task_id}")
+    processing_context = await _set_task_processing(issuance_task_id)
+    if processing_context is None:
+        return
 
-    nest_id = str(issuance_task.nest_id)
+    address, nest_uuid = processing_context
+    nest_id = str(nest_uuid)
 
     with tempfile.TemporaryDirectory() as tmp_dir:
         bot = SimpleIrosBot(headless=True, download_dir=tmp_dir)
@@ -173,7 +173,7 @@ async def _issue_registry_task_async(issuance_task_id: str) -> None:
 
             await _save_success(
                 issuance_task_id,
-                issuance_task.nest_id,
+                nest_uuid,
                 DocumentTypeEnum.REGISTRY,
                 s3_key,
             )
@@ -199,12 +199,12 @@ async def _issue_ledger_task_async(issuance_task_id: str) -> None:
 
     logger.info("건축물대장 발급 태스크 시작: issuance_task_id=%s", issuance_task_id)
 
-    address = await _set_task_processing(issuance_task_id)
-    issuance_task = await _get_issuance_task(issuance_task_id)
-    if issuance_task is None:
-        raise RuntimeError(f"IssuanceTask not found: {issuance_task_id}")
+    processing_context = await _set_task_processing(issuance_task_id)
+    if processing_context is None:
+        return
 
-    nest_id = str(issuance_task.nest_id)
+    address, nest_uuid = processing_context
+    nest_id = str(nest_uuid)
 
     with tempfile.TemporaryDirectory() as tmp_dir:
         bot = BuildingLedgerBot(headless=True, pdf_dir=tmp_dir)
@@ -223,7 +223,7 @@ async def _issue_ledger_task_async(issuance_task_id: str) -> None:
 
             await _save_success(
                 issuance_task_id,
-                issuance_task.nest_id,
+                nest_uuid,
                 DocumentTypeEnum.LEDGER,
                 s3_key,
             )

@@ -179,3 +179,25 @@ async def test_get_ledger_issue_status_returns_failure_info(
         "file_url": None,
         "error_code": "UNKNOWN",
     }
+
+
+@pytest.mark.asyncio
+async def test_get_issue_status_rejects_mismatched_document_type(
+    client_with_db: AsyncClient,
+    db_session: AsyncSession,
+) -> None:
+    nest = await _create_nest(db_session)
+    issuance_task = IssuanceTask(
+        nest_id=nest.id,
+        document_type=DocumentTypeEnum.REGISTRY,
+        status=TaskStatusEnum.SUCCESS,
+    )
+    db_session.add(issuance_task)
+    await db_session.commit()
+
+    response = await client_with_db.get(
+        f"/api/v1/nests/{nest.id}/analysis/ledger/issue/{issuance_task.id}"
+    )
+
+    assert response.status_code == 404
+    assert response.json()["data"] is None
