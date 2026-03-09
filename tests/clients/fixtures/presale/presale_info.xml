@@ -1,0 +1,74 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<response>
+    <header>
+        <resultCode>00</resultCode>
+        <resultMsg>NORMAL SERVICE.</resultMsg>
+    </header>
+    <body>
+        <items>
+            <item>
+                <OPRN_ETPR_NM>도곡삼호아파트 재건축정비사업조합</OPRN_ETPR_NM>
+                <OWET_ETPR_NM>삼성물산(주),</OWET_ETPR_NM>
+                <BSU_NM>도곡삼호아파트 재건축정비사업</BSU_NM>
+                <AREA_DCD>01</AREA_DCD>
+                <AREA_DTL_DCD>0135</AREA_DTL_DCD>
+                <AREA_DCD_NM>서울특별시</AREA_DCD_NM>
+                <AREA_DTL_DCD_NM>서울 강남구</AREA_DTL_DCD_NM>
+                <BIZ_SCAL_CNTS>최저 -3 층 ~ 최고 18층, 4동</BIZ_SCAL_CNTS>
+                <BIZ_DIVN_NM>재건축</BIZ_DIVN_NM>
+                <TOT_HOCO>308</TOT_HOCO>
+                <GNRL_SILT_HOCO>133</GNRL_SILT_HOCO>
+                <MOTA_HOCO>127</MOTA_HOCO>
+                <LEAS_GUAR_HOCO>48</LEAS_GUAR_HOCO>
+                <SILT_PWN>64764813</SILT_PWN>
+                <COLL_ANNO_APVL_DT>20240723</COLL_ANNO_APVL_DT>
+                <SILT_OPEN_DT>20240827</SILT_OPEN_DT>
+                <GUAR_FRST_ISSE_DT>20240715</GUAR_FRST_ISSE_DT>
+                <M_EPPS_REG_NO>3068801055</M_EPPS_REG_NO>
+                <EPPS_REG_NO>2028145975</EPPS_REG_NO>
+            </item>
+            <item>
+                <OPRN_ETPR_NM>코리아신탁(주)</OPRN_ETPR_NM>
+                <OWET_ETPR_NM>양우건설(주),</OWET_ETPR_NM>
+                <BSU_NM>연신내 주거복합시설 신축공사(연신내 양우내안애 퍼스티지)</BSU_NM>
+                <AREA_DCD>01</AREA_DCD>
+                <AREA_DTL_DCD>0122</AREA_DTL_DCD>
+                <AREA_DCD_NM>서울특별시</AREA_DCD_NM>
+                <AREA_DTL_DCD_NM>서울 은평구</AREA_DTL_DCD_NM>
+                <BIZ_SCAL_CNTS>최저 -4 층 ~ 최고 22층, 2동</BIZ_SCAL_CNTS>
+                <BIZ_DIVN_NM>일반분양</BIZ_DIVN_NM>
+                <TOT_HOCO>260</TOT_HOCO>
+                <GNRL_SILT_HOCO>239</GNRL_SILT_HOCO>
+                <MOTA_HOCO>0</MOTA_HOCO>
+                <LEAS_GUAR_HOCO>21</LEAS_GUAR_HOCO>
+                <SILT_PWN>33213362</SILT_PWN>
+                <COLL_ANNO_APVL_DT>20240829</COLL_ANNO_APVL_DT>
+                <SILT_OPEN_DT>20241001</SILT_OPEN_DT>
+                <GUAR_FRST_ISSE_DT>20240828</GUAR_FRST_ISSE_DT>
+                <M_EPPS_REG_NO>2158652007</M_EPPS_REG_NO>
+                <EPPS_REG_NO>2298119773</EPPS_REG_NO>
+            </item>
+            <item>
+                <OPRN_ETPR_NM>(주)코람코자산신탁</OPRN_ETPR_NM>
+                <OWET_ETPR_NM>디엘이앤씨(주),</OWET_ETPR_NM>
+                <BSU_NM>성내5재정비촉진구역 도시정비형 재개발정비사업(그란츠 리버파크)</BSU_NM>
+                <AREA_DCD>01</AREA_DCD>
+                <AREA_DTL_DCD>0134</AREA_DTL_DCD>
+                <AREA_DCD_NM>서울특별시</AREA_DCD_NM>
+                <AREA_DTL_DCD_NM>서울 강동구</AREA_DTL_DCD_NM>
+                <BIZ_SCAL_CNTS>최저 -7 층 ~ 최고 42층, 2동</BIZ_SCAL_CNTS>
+                <BIZ_DIVN_NM>재개발</BIZ_DIVN_NM>
+                <TOT_HOCO>407</TOT_HOCO>
+                <GNRL_SILT_HOCO>327</GNRL_SILT_HOCO>
+                <MOTA_HOCO>0</MOTA_HOCO>
+                <LEAS_GUAR_HOCO>80</LEAS_GUAR_HOCO>
+                <SILT_PWN>52968339</SILT_PWN>
+                <COLL_ANNO_APVL_DT>20240724</COLL_ANNO_APVL_DT>
+                <SILT_OPEN_DT>20240826</SILT_OPEN_DT>
+                <GUAR_FRST_ISSE_DT>20240719</GUAR_FRST_ISSE_DT>
+                <M_EPPS_REG_NO>1078607628</M_EPPS_REG_NO>
+                <EPPS_REG_NO>6768701904</EPPS_REG_NO>
+            </item>
+        </items>
+    </body>
+</response>

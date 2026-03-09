@@ -57,6 +57,10 @@ services:
         target: SMTP_PASSWORD
         uid: '1000'
         mode: 0400
+      - source: KHUG_PRESALE_API_KEY
+        target: KHUG_PRESALE_API_KEY
+        uid: '1000'
+        mode: 0400
 
     environment:
       # ENV_MODE는 .env.dev / .env.prod 에서 주입 (dev | prod)
@@ -143,6 +147,10 @@ services:
         target: SMTP_PASSWORD
         uid: '1000'
         mode: 0400
+      - source: KHUG_PRESALE_API_KEY`
+        target: KHUG_PRESALE_API_KEY
+        uid: '1000'
+        mode: 0400
 
     environment:
       - ENV_MODE=${ENV_MODE}
@@ -195,3 +203,5 @@ secrets:
     file: ../secrets/JWT_SECRET_KEY.txt
   SMTP_PASSWORD:
     file: ../secrets/SMTP_PASSWORD.txt
+  KHUG_PRESALE_API_KEY:
+    file: ../secrets/KHUG_PRESALE_API_KEY.txt
