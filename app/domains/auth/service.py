@@ -4,6 +4,7 @@ from datetime import date
 from redis.asyncio import Redis
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+from redis.exceptions import RedisError
 
 from app.core.exceptions import (
     InternalServerErrorException,
@@ -416,15 +417,21 @@ async def reissue_access_token(redis: Redis, refresh_token: str) -> tuple[str, s
     new_access_token = create_access_token({"sub": user_id})
     new_refresh_token = create_refresh_token({"sub": user_id})
 
-    # Lua 스크립트로 "기존 토큰 검증 + 새 토큰 저장"을 원자적으로 처리 (경쟁 상태 방지)
-    result = await redis.eval(
-        _ROTATE_TOKEN_SCRIPT,
-        1,
-        key,
-        refresh_token,
-        new_refresh_token,
-        str(REFRESH_TOKEN_TTL),
-    )
+    try:
+        # Lua 스크립트로 "기존 토큰 검증 + 새 토큰 저장"을 원자적으로 처리 (경쟁 상태 방지)
+        result = await redis.eval(
+            _ROTATE_TOKEN_SCRIPT,
+            1,
+            key,
+            refresh_token,
+            new_refresh_token,
+            str(REFRESH_TOKEN_TTL),
+        )
+    except RedisError:
+        raise InternalServerErrorException(
+            detail="토큰 재발급 중 오류가 발생했습니다. 잠시 후 다시 시도해 주세요."
+        )
+
     if result == 0 or result == -1:
         raise InvalidTokenException()
 
