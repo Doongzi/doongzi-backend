@@ -87,6 +87,27 @@ class EmailNotVerifiedException(UnauthorizedException):
         super().__init__(detail=detail)
 
 
+class InvalidPasswordResetTokenException(UnauthorizedException):
+    """
+    비밀번호 재설정 토큰이 저장된 값과 일치하지 않는 경우 발생합니다.
+    """
+
+    def __init__(self, detail: str = "비밀번호 재설정 토큰이 일치하지 않습니다."):
+        super().__init__(detail=detail)
+
+
+class InvalidRefreshTokenException(UnauthorizedException):
+    """
+    리프레시 토큰이 만료되었거나 유효하지 않은 경우 발생합니다.
+    """
+
+    def __init__(
+        self,
+        detail: str = "JWT 리프레시 토큰이 만료되었거나 유효하지 않습니다. 다시 로그인해주세요.",
+    ):
+        super().__init__(detail=detail)
+
+
 # ==== 404 Not Found ====
 class UserNotFoundByEmailException(NotFoundException):
     """
@@ -103,6 +124,17 @@ class VerificationCodeNotFoundException(NotFoundException):
     """
 
     def __init__(self, detail: str = "인증 코드가 만료되었거나 존재하지 않습니다."):
+        super().__init__(detail=detail)
+
+
+class PasswordResetTokenNotFoundException(NotFoundException):
+    """
+    비밀번호 재설정 토큰이 존재하지 않거나 만료된 경우 발생합니다.
+    """
+
+    def __init__(
+        self, detail: str = "비밀번호 재설정 토큰이 만료되었거나 존재하지 않습니다."
+    ):
         super().__init__(detail=detail)
 
 

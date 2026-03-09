@@ -19,6 +19,8 @@ from app.domains.auth.schemas import (
     TokenRefreshRequest,
     TokenRefreshData,
     LogoutData,
+    PasswordResetRequest,
+    PasswordResetData,
 )
 from app.domains.auth.service import (
     process_email_sending,
@@ -30,6 +32,7 @@ from app.domains.auth.service import (
     process_login,
     reissue_access_token,
     process_logout,
+    reset_password_by_token,
 )
 from app.models.enums import EmailPurposeEnum
 
@@ -257,3 +260,39 @@ async def logout(
     """
     await process_logout(redis=redis, user_id=user_id)
     return BaseResponse(data=LogoutData(logged_out=True))
+
+
+@router.post(
+    "/password/reset",
+    response_model=BaseResponse[PasswordResetData],
+    status_code=status.HTTP_200_OK,
+)
+async def reset_password(
+    request: PasswordResetRequest,
+    db: AsyncSession = Depends(get_db),
+    redis: Redis = Depends(get_redis),
+) -> BaseResponse[PasswordResetData]:
+    """
+    Input:
+        - request (PasswordResetRequest): 이메일, 재설정 토큰, 새 비밀번호
+        - db (AsyncSession): 데이터베이스 세션
+        - redis (Redis): 레디스 클라이언트
+
+    Output:
+        - BaseResponse[PasswordResetData]: 비밀번호 재설정 성공 여부
+
+    Exception:
+        - 비즈니스 로직(reset_password_by_token) 내 예외 위임
+
+    Description:
+        - 이메일로 수신한 UUID 토큰을 검증하여 새 비밀번호를 설정하는 API입니다.
+        - 토큰은 단일 사용 후 즉시 삭제됩니다.
+    """
+    await reset_password_by_token(
+        db=db,
+        redis=redis,
+        email=request.email,
+        token=request.token,
+        new_password=request.new_password,
+    )
+    return BaseResponse(data=PasswordResetData(password_updated=True))

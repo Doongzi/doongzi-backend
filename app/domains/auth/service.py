@@ -1,3 +1,4 @@
+import logging
 import secrets
 import uuid
 from datetime import date
@@ -31,6 +32,8 @@ from app.domains.auth.exceptions import (
     NicknameAlreadyExistsException,
     InvalidCredentialsException,
     SocialLoginAttemptException,
+    PasswordResetTokenNotFoundException,
+    InvalidPasswordResetTokenException,
 )
 from app.domains.auth.schemas import SignUpRequest, LoginRequest
 from app.models.enums import EmailPurposeEnum, ProviderEnum
@@ -39,6 +42,7 @@ from app.models.nest import Nest
 from app.domains.auth.tasks import send_email_task
 from app.core.config import get_settings
 
+logger = logging.getLogger("auth.service")
 _settings = get_settings()
 
 # Lua 스크립트: 저장된 토큰 검증 + 새 토큰 저장을 원자적으로 처리 (경쟁 상태 방지)
@@ -47,6 +51,15 @@ local stored = redis.call('GET', KEYS[1])
 if stored == false then return 0 end
 if stored ~= ARGV[1] then return -1 end
 redis.call('SET', KEYS[1], ARGV[2], 'EX', ARGV[3])
+return 1
+"""
+
+# Lua 스크립트: 비밀번호 재설정 토큰 검증 + 삭제를 원자적으로 처리 (단일 사용 보장)
+_VALIDATE_AND_DELETE_TOKEN_SCRIPT = """
+local stored = redis.call('GET', KEYS[1])
+if stored == false then return 0 end
+if stored ~= ARGV[1] then return -1 end
+redis.call('DEL', KEYS[1])
 return 1
 """
 
@@ -139,9 +152,14 @@ async def process_email_sending(
                 if "storage_key" in locals():
                     pipe.delete(storage_key)
                 await pipe.execute()
-        except Exception:
+        except Exception as rollback_error:
             # Redis 장애로 롤백 자체가 실패해도 원래 예외를 우선 처리
-            pass
+            logger.warning(
+                "이메일 발송 롤백 실패 — Rate Limit/스토리지 키가 TTL 만료 전까지 잔존할 수 있음: "
+                "email=%s, rollback_error=%s",
+                email,
+                rollback_error,
+            )
 
         # 커스텀 비즈니스 예외는 그대로 re-raise (전역 핸들러가 적절한 상태코드로 처리)
         if isinstance(e, AppBaseException):
@@ -323,8 +341,13 @@ async def process_signup(
     # Redis 장애 시에도 계정 생성은 성공으로 처리 (인증 완료 마커는 TTL 만료 시 자동 파기)
     try:
         await redis.delete(verified_key)
-    except Exception:
-        pass
+    except Exception as e:
+        logger.warning(
+            "회원가입 성공 후 이메일 인증 완료 키 삭제 실패 (TTL 만료 시 자동 파기): "
+            "key=%s, error=%s",
+            verified_key,
+            e,
+        )
 
 
 async def process_login(
@@ -439,6 +462,77 @@ async def reissue_access_token(redis: Redis, refresh_token: str) -> tuple[str, s
         raise InvalidTokenException()
 
     return new_access_token, new_refresh_token
+
+
+async def reset_password_by_token(
+    db: AsyncSession, redis: Redis, email: str, token: str, new_password: str
+) -> None:
+    """
+    Input:
+        - db (AsyncSession): 데이터베이스 비동기 세션
+        - redis (Redis): 비동기 레디스 클라이언트
+        - email (str): 비밀번호를 재설정할 이메일 주소
+        - token (str): 이메일로 수신한 UUID 재설정 토큰
+        - new_password (str): 새 비밀번호 (평문)
+
+    Output:
+        - None: 성공 시 반환값 없음
+
+    Exception:
+        - PasswordResetTokenNotFoundException(404): 토큰이 존재하지 않거나 만료된 경우
+        - InvalidPasswordResetTokenException(401): 토큰이 저장된 값과 일치하지 않는 경우
+        - UserNotFoundByEmailException(404): 해당 이메일로 가입된 유저가 없는 경우
+
+    Description:
+        - Lua 스크립트로 토큰 검증과 삭제를 원자적으로 처리하여 단일 사용을 보장합니다.
+          (비원자적 GET → 비교 → DEL은 동시 요청 시 토큰이 두 번 사용되는 경쟁 상태 발생)
+        - 토큰 불일치 시 저장된 토큰을 삭제하지 않아 정상 사용자의 재시도를 보장합니다.
+        - 검증 통과 후 유저 비밀번호를 해싱하여 DB에 저장합니다.
+        - 비밀번호 변경 성공 후 기존 세션(refresh token)을 무효화하여
+          공격자가 이전 세션을 재사용하는 것을 방지합니다.
+    """
+    reset_key = f"auth:password_reset:{email}"
+
+    try:
+        # Lua 스크립트로 토큰 검증·삭제를 원자적으로 처리 (단일 사용 보장, 경쟁 상태 방지)
+        result = await redis.eval(
+            _VALIDATE_AND_DELETE_TOKEN_SCRIPT, 1, reset_key, token
+        )
+    except RedisError:
+        raise InternalServerErrorException(
+            detail="비밀번호 재설정 중 오류가 발생했습니다. 잠시 후 다시 시도해 주세요."
+        )
+
+    # 토큰이 존재하지 않거나 만료된 경우
+    if result == 0:
+        raise PasswordResetTokenNotFoundException()
+
+    # 토큰이 일치하지 않는 경우 (삭제하지 않아 정상 사용자의 재시도 허용)
+    if result == -1:
+        raise InvalidPasswordResetTokenException()
+
+    stmt = select(User).where(User.email == email)
+    db_result = await db.execute(stmt)
+    user = db_result.scalar_one_or_none()
+
+    # DB에서 유저를 조회할 수 없는 경우
+    if not user:
+        raise UserNotFoundByEmailException()
+
+    user.password = get_password_hash(new_password)
+    await db.commit()
+
+    # 비밀번호 변경 성공 후 기존 세션 무효화 (refresh token 화이트리스트 삭제)
+    # Redis 장애 시에도 비밀번호 변경 자체는 성공으로 처리
+    try:
+        await redis.delete(f"auth:refresh_token:{user.id}")
+    except Exception as e:
+        logger.warning(
+            "비밀번호 재설정 성공 후 기존 세션 무효화 실패 — 해당 refresh token이 만료 전까지 유효할 수 있음: "
+            "user_id=%s, error=%s",
+            user.id,
+            e,
+        )
 
 
 async def process_logout(redis: Redis, user_id: str) -> None:
