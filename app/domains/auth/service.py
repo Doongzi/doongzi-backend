@@ -33,7 +33,6 @@ from app.domains.auth.exceptions import (
     SocialLoginAttemptException,
     PasswordResetTokenNotFoundException,
     InvalidPasswordResetTokenException,
-    InvalidRefreshTokenException,
 )
 from app.domains.auth.schemas import SignUpRequest, LoginRequest
 from app.models.enums import EmailPurposeEnum, ProviderEnum
@@ -50,6 +49,15 @@ local stored = redis.call('GET', KEYS[1])
 if stored == false then return 0 end
 if stored ~= ARGV[1] then return -1 end
 redis.call('SET', KEYS[1], ARGV[2], 'EX', ARGV[3])
+return 1
+"""
+
+# Lua 스크립트: 비밀번호 재설정 토큰 검증 + 삭제를 원자적으로 처리 (단일 사용 보장)
+_VALIDATE_AND_DELETE_TOKEN_SCRIPT = """
+local stored = redis.call('GET', KEYS[1])
+if stored == false then return 0 end
+if stored ~= ARGV[1] then return -1 end
+redis.call('DEL', KEYS[1])
 return 1
 """
 
@@ -464,25 +472,36 @@ async def reset_password_by_token(
         - UserNotFoundByEmailException(404): 해당 이메일로 가입된 유저가 없는 경우
 
     Description:
-        - Redis에서 토큰을 조회하여 일치 여부를 검증합니다.
+        - Lua 스크립트로 토큰 검증과 삭제를 원자적으로 처리하여 단일 사용을 보장합니다.
+          (비원자적 GET → 비교 → DEL은 동시 요청 시 토큰이 두 번 사용되는 경쟁 상태 발생)
+        - 토큰 불일치 시 저장된 토큰을 삭제하지 않아 정상 사용자의 재시도를 보장합니다.
         - 검증 통과 후 유저 비밀번호를 해싱하여 DB에 저장합니다.
-        - 사용된 토큰은 즉시 삭제하여 단일 사용을 보장합니다.
+        - 비밀번호 변경 성공 후 기존 세션(refresh token)을 무효화하여
+          공격자가 이전 세션을 재사용하는 것을 방지합니다.
     """
     reset_key = f"auth:password_reset:{email}"
-    stored = await redis.get(reset_key)
 
-    if not stored:
+    try:
+        # Lua 스크립트로 토큰 검증·삭제를 원자적으로 처리 (단일 사용 보장, 경쟁 상태 방지)
+        result = await redis.eval(
+            _VALIDATE_AND_DELETE_TOKEN_SCRIPT, 1, reset_key, token
+        )
+    except RedisError:
+        raise InternalServerErrorException(
+            detail="비밀번호 재설정 중 오류가 발생했습니다. 잠시 후 다시 시도해 주세요."
+        )
+
+    # 토큰이 존재하지 않거나 만료된 경우
+    if result == 0:
         raise PasswordResetTokenNotFoundException()
 
-    # 토큰이 일치하지 않는 경우
-    if isinstance(stored, bytes):
-        stored = stored.decode("utf-8")
-    if stored != token:
+    # 토큰이 일치하지 않는 경우 (삭제하지 않아 정상 사용자의 재시도 허용)
+    if result == -1:
         raise InvalidPasswordResetTokenException()
 
     stmt = select(User).where(User.email == email)
-    result = await db.execute(stmt)
-    user = result.scalar_one_or_none()
+    db_result = await db.execute(stmt)
+    user = db_result.scalar_one_or_none()
 
     # DB에서 유저를 조회할 수 없는 경우
     if not user:
@@ -491,7 +510,12 @@ async def reset_password_by_token(
     user.password = get_password_hash(new_password)
     await db.commit()
 
-    await redis.delete(reset_key)
+    # 비밀번호 변경 성공 후 기존 세션 무효화 (refresh token 화이트리스트 삭제)
+    # Redis 장애 시에도 비밀번호 변경 자체는 성공으로 처리
+    try:
+        await redis.delete(f"auth:refresh_token:{user.id}")
+    except Exception:
+        pass
 
 
 async def process_logout(redis: Redis, user_id: str) -> None:

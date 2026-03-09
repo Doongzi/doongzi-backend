@@ -3,7 +3,7 @@ import pytest
 from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.security import get_password_hash, verify_password
+from app.core.security import get_password_hash, verify_password, create_refresh_token
 from app.models.enums import ProviderEnum
 from app.models.user import User
 
@@ -213,3 +213,61 @@ async def test_password_reset_integration_token_mismatch(
     )
 
     assert response.status_code == 401
+
+
+@pytest.mark.asyncio
+async def test_password_reset_integration_invalidates_existing_session(
+    client_with_db: AsyncClient, db_session: AsyncSession, redis
+) -> None:
+    """
+    Input:
+        client_with_db (AsyncClient): 실제 DB/Redis가 연동된 비동기 HTTP 테스트 클라이언트
+        db_session (AsyncSession): 테스트 롤백용 비동기 DB 세션
+        redis: 테스트 격리용 Redis 클라이언트
+
+    Output:
+        None
+
+    Exception:
+        AssertionError: 비밀번호 재설정 후 기존 refresh token으로 재발급이 가능한 경우 발생
+
+    Description:
+        비밀번호 재설정 성공 후 기존 refresh token이 Redis 화이트리스트에서 삭제되어
+        토큰 재발급(/token/refresh)이 401로 차단되는지 검증합니다.
+        (공격자가 이전 세션의 refresh token을 보유해도 계속 사용 불가함을 보장)
+    """
+    user = await _create_local_user(
+        db_session,
+        email="session_invalidate@example.com",
+        nickname="세션무효화테스트유저",
+    )
+
+    # 비밀번호 재설정 전 로그인 상태 시뮬레이션: refresh token을 화이트리스트에 등록
+    old_refresh_token = create_refresh_token({"sub": str(user.id)})
+    await redis.set(f"auth:refresh_token:{user.id}", old_refresh_token, ex=604800)
+
+    # 비밀번호 재설정 수행
+    reset_token = str(uuid.uuid4())
+    await redis.set(
+        "auth:password_reset:session_invalidate@example.com", reset_token, ex=1800
+    )
+    reset_response = await client_with_db.post(
+        "/api/v1/auth/password/reset",
+        json={
+            "email": "session_invalidate@example.com",
+            "token": reset_token,
+            "new_password": "NewSecurePass1@",
+        },
+    )
+    assert reset_response.status_code == 200
+
+    # 기존 refresh token이 화이트리스트에서 삭제되었는지 검증
+    stored = await redis.get(f"auth:refresh_token:{user.id}")
+    assert stored is None
+
+    # 기존 refresh token으로 재발급 시도 시 401 반환 검증
+    reissue_response = await client_with_db.post(
+        "/api/v1/auth/token/refresh",
+        json={"refresh_token": old_refresh_token},
+    )
+    assert reissue_response.status_code == 401

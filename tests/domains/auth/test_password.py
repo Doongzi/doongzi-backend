@@ -53,10 +53,11 @@ def _db_override(user=None):
     return _override
 
 
-def _redis_override(stored_token: str | None = None):
+def _redis_override(eval_result: int = 1):
     """
     Input:
-        stored_token (str | None): redis.get 호출 시 반환할 저장된 토큰값
+        eval_result (int): redis.eval 호출 시 반환할 Lua 스크립트 결과값
+                           (1=성공, 0=토큰 없음, -1=토큰 불일치)
 
     Output:
         tuple[callable, AsyncMock]: (의존성 오버라이드 함수, mock 객체)
@@ -65,9 +66,11 @@ def _redis_override(stored_token: str | None = None):
 
     Description:
         Redis 의존성을 AsyncMock으로 교체하는 팩토리입니다.
+        - redis.eval: Lua 스크립트 원자적 토큰 검증·삭제 모킹
+        - redis.delete: refresh token 세션 무효화 모킹
     """
     mock_redis = AsyncMock()
-    mock_redis.get.return_value = stored_token
+    mock_redis.eval.return_value = eval_result
     mock_redis.delete.return_value = 1
 
     def _override():
@@ -103,10 +106,11 @@ async def test_password_reset_success(client: AsyncClient) -> None:
 
     Description:
         유효한 토큰과 새 비밀번호로 재설정 요청 시 200 OK와 password_updated=True를 반환하는지 검증합니다.
-        Redis에서 토큰이 삭제(delete) 호출되는지도 확인합니다.
+        Lua 스크립트로 토큰 검증·삭제가 원자적으로 호출되는지,
+        기존 refresh token 세션 무효화를 위해 delete가 호출되는지도 확인합니다.
     """
     user = _FakeUser()
-    redis_override, mock_redis = _redis_override(stored_token=VALID_TOKEN)
+    redis_override, mock_redis = _redis_override(eval_result=1)
     app.dependency_overrides[get_db] = _db_override(user=user)
     app.dependency_overrides[get_redis] = redis_override
 
@@ -115,10 +119,14 @@ async def test_password_reset_success(client: AsyncClient) -> None:
     assert response.status_code == status.HTTP_200_OK
     assert response.json()["data"]["password_updated"] is True
 
-    # 토큰이 Redis에서 삭제되었는지 검증
-    mock_redis.delete.assert_called_once_with(
-        f"auth:password_reset:{VALID_PAYLOAD['email']}"
-    )
+    # Lua 스크립트(토큰 검증 + 삭제)가 호출되었는지 검증
+    mock_redis.eval.assert_called_once()
+    eval_args = mock_redis.eval.call_args
+    assert eval_args.args[2] == f"auth:password_reset:{VALID_PAYLOAD['email']}"  # key
+    assert eval_args.args[3] == VALID_TOKEN  # token
+
+    # 기존 세션 무효화를 위해 refresh token이 삭제되었는지 검증
+    mock_redis.delete.assert_called_once_with(f"auth:refresh_token:{user.id}")
 
 
 # ---------------------------------------------------------------------------
@@ -141,7 +149,7 @@ async def test_password_reset_token_not_found(client: AsyncClient) -> None:
     Description:
         Redis에 토큰이 존재하지 않을 때 404 Not Found를 반환하는지 확인합니다.
     """
-    redis_override, _ = _redis_override(stored_token=None)
+    redis_override, _ = _redis_override(eval_result=0)  # 키 없음 → 404
     app.dependency_overrides[get_redis] = redis_override
 
     response = await client.post("/api/v1/auth/password/reset", json=VALID_PAYLOAD)
@@ -164,7 +172,7 @@ async def test_password_reset_token_mismatch(client: AsyncClient) -> None:
     Description:
         Redis에 저장된 토큰과 요청 토큰이 일치하지 않을 때 401 Unauthorized를 반환하는지 확인합니다.
     """
-    redis_override, _ = _redis_override(stored_token="different-token-value")
+    redis_override, _ = _redis_override(eval_result=-1)  # 토큰 불일치 → 401
     app.dependency_overrides[get_redis] = redis_override
 
     response = await client.post("/api/v1/auth/password/reset", json=VALID_PAYLOAD)
