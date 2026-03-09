@@ -7,6 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from redis.exceptions import RedisError
 
 from app.core.exceptions import (
+    AppBaseException,
     InternalServerErrorException,
     InvalidTokenException,
     WrongTokenTypeException,
@@ -72,14 +73,17 @@ async def process_email_sending(
         - None: 발송 처리가 정상적으로 완료되면 반환값 없음
 
     Exception:
-        - AppBaseException(429): 1분 이내에 이메일 발송을 재요청한 경우
-        - AppBaseException(400): 회원가입 시 이미 존재하는 이메일인 경우
-        - AppBaseException(400): 비밀번호 재설정 시 가입되지 않았거나 소셜 계정인 경우
-        - AppBaseException(500): 브로커 연결 장애 등으로 태스크 발행 실패 시
+        - EmailRateLimitException(429): 1분 이내에 이메일 발송을 재요청한 경우
+        - EmailAlreadyExistsException(400): 회원가입 시 이미 존재하는 이메일인 경우
+        - UserNotFoundByEmailException(404): 비밀번호 재설정 시 가입되지 않은 이메일인 경우
+        - SocialUserPasswordResetException(400): 비밀번호 재설정 시 소셜 계정인 경우
+        - InternalServerErrorException(500): 브로커 연결 장애 등 예측하지 못한 시스템 에러 발생 시
 
     Description:
         - 이메일 발송 전 Redis SET NX를 이용해 원자적으로 1분 Rate Limiting을 확인합니다.
         - 목적에 맞는 DB 상태 검증 후, 안전한 난수(secrets) 또는 UUID를 생성해 Redis에 적재하고 Celery 큐를 호출합니다.
+        - 예외 발생 시 Rate Limit 키와 스토리지 키를 파이프라인으로 롤백하여 유저의 재시도를 보장합니다.
+        - 롤백 파이프라인 자체가 실패해도 원래 예외를 우선 처리합니다.
     """
     rate_limit_key = f"auth:rate_limit:email_send:{email}"
 
@@ -129,24 +133,21 @@ async def process_email_sending(
     except Exception as e:
         # 비즈니스 예외(400)나 Celery 브로커 장애 발생 시,
         # 이미 설정된 Rate Limit 키와 스토리지 키를 즉시 삭제(롤백)하여 유저의 재시도를 보장합니다.
-        async with redis.pipeline() as pipe:
-            pipe.delete(rate_limit_key)
-            if "storage_key" in locals():
-                pipe.delete(storage_key)
-            await pipe.execute()
+        try:
+            async with redis.pipeline() as pipe:
+                pipe.delete(rate_limit_key)
+                if "storage_key" in locals():
+                    pipe.delete(storage_key)
+                await pipe.execute()
+        except Exception:
+            # Redis 장애로 롤백 자체가 실패해도 원래 예외를 우선 처리
+            pass
 
-        # 이미 우리가 정의한 비즈니스 커스텀 예외라면 그대로 다시 던짐
-        if isinstance(
-            e,
-            (
-                EmailAlreadyExistsException,
-                UserNotFoundByEmailException,
-                SocialUserPasswordResetException,
-            ),
-        ):
+        # 커스텀 비즈니스 예외는 그대로 re-raise (전역 핸들러가 적절한 상태코드로 처리)
+        if isinstance(e, AppBaseException):
             raise e
 
-        # 그 외에 예측하지 못한 시스템/브로커 에러는 500 에러로 감싸서 던짐
+        # 예측하지 못한 시스템/브로커 에러는 500으로 감싸 일관된 응답 포맷 보장
         raise InternalServerErrorException(
             detail="이메일 발송 대기열(Queue) 등록에 실패했습니다. 잠시 후 다시 시도해 주세요."
         )
@@ -399,11 +400,13 @@ async def reissue_access_token(redis: Redis, refresh_token: str) -> tuple[str, s
         - TokenExpiredException(401): 토큰이 만료된 경우
         - InvalidTokenException(401): 토큰이 유효하지 않거나 Redis 화이트리스트에 없는 경우
         - WrongTokenTypeException(401): refresh 타입 토큰이 아닌 경우
+        - InternalServerErrorException(500): Redis 장애로 Lua 스크립트 실행에 실패한 경우
 
     Description:
         - 리프레시 토큰의 서명·타입·Redis 화이트리스트를 모두 검증합니다.
         - 검증 통과 후 액세스 토큰과 리프레시 토큰을 모두 새로 발급(Rotation)하고
-          Redis의 화이트리스트를 원자적으로 교체합니다.
+          Lua 스크립트로 화이트리스트 검증과 새 토큰 저장을 원자적으로 처리합니다.
+        - Redis 장애 시 InternalServerErrorException을 발생시키며, 이 경우 발급된 토큰은 반환되지 않습니다.
     """
     token_payload = verify_token(refresh_token)
 
