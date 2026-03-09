@@ -15,6 +15,7 @@ S3 오브젝트 키 규칙:
 import logging
 
 import boto3
+from botocore.client import BaseClient
 from botocore.exceptions import BotoCoreError, ClientError
 
 from app.core.config import get_settings
@@ -24,7 +25,7 @@ logger = logging.getLogger("s3")
 PRESIGNED_URL_EXPIRY = 60 * 60  # pre-signed URL 유효 시간: 1시간
 
 
-def _get_client():
+def _get_client() -> BaseClient:
     """
     boto3 S3 클라이언트를 생성하여 반환합니다.
 

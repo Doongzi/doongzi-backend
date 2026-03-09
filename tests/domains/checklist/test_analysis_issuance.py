@@ -3,9 +3,11 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
+from fastapi import status
 from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.security import create_access_token, create_refresh_token
 from app.models.analysis import File
 from app.models.enums import (
     DocumentTypeEnum,
@@ -17,6 +19,11 @@ from app.models.enums import (
 from app.models.issuance import IssuanceTask
 from app.models.nest import Nest, PropertyType
 from app.models.user import User
+
+
+def _make_auth_headers(user_id: uuid.UUID) -> dict[str, str]:
+    token = create_access_token({"sub": str(user_id)})
+    return {"Authorization": f"Bearer {token}"}
 
 
 async def _create_user(db_session: AsyncSession, email: str) -> User:
@@ -31,7 +38,7 @@ async def _create_user(db_session: AsyncSession, email: str) -> User:
     return user
 
 
-async def _create_nest(db_session: AsyncSession) -> Nest:
+async def _create_nest(db_session: AsyncSession) -> tuple[User, Nest]:
     user = await _create_user(db_session, f"user-{uuid.uuid4().hex[:8]}@example.com")
     property_type = PropertyType(code=PropertyTypeEnum.APARTMENT, name="아파트")
     db_session.add(property_type)
@@ -51,7 +58,7 @@ async def _create_nest(db_session: AsyncSession) -> Nest:
     db_session.add(nest)
     await db_session.commit()
     await db_session.refresh(nest)
-    return nest
+    return user, nest
 
 
 @pytest.mark.asyncio
@@ -59,7 +66,7 @@ async def test_issue_registry_returns_202(
     client_with_db: AsyncClient,
     db_session: AsyncSession,
 ) -> None:
-    nest = await _create_nest(db_session)
+    owner, nest = await _create_nest(db_session)
     issuance_task_id = uuid.uuid4()
 
     mocked_task = SimpleNamespace(
@@ -71,16 +78,34 @@ async def test_issue_registry_returns_202(
         return_value=mocked_task,
     ) as mock_request:
         response = await client_with_db.post(
-            f"/api/v1/nests/{nest.id}/analysis/registry/issue"
+            f"/api/v1/nests/{nest.id}/analysis/registry/issue",
+            headers=_make_auth_headers(owner.id),
         )
 
-    assert response.status_code == 202
+    assert response.status_code == status.HTTP_202_ACCEPTED
     assert response.json()["message"] == "Accepted"
     assert response.json()["data"] == {
         "task_id": str(issuance_task_id),
         "status": "PENDING",
     }
-    mock_request.assert_called_once()
+    mock_request.assert_awaited_once()
+    assert mock_request.await_args.kwargs["nest_id"] == nest.id
+    assert mock_request.await_args.kwargs["user_id"] == owner.id
+    assert mock_request.await_args.kwargs["doc_type"] == DocumentTypeEnum.REGISTRY
+
+
+@pytest.mark.asyncio
+async def test_issue_registry_requires_auth(
+    client_with_db: AsyncClient,
+    db_session: AsyncSession,
+) -> None:
+    _, nest = await _create_nest(db_session)
+
+    response = await client_with_db.post(
+        f"/api/v1/nests/{nest.id}/analysis/registry/issue"
+    )
+
+    assert response.status_code == status.HTTP_401_UNAUTHORIZED
 
 
 @pytest.mark.asyncio
@@ -88,7 +113,7 @@ async def test_issue_ledger_returns_202(
     client_with_db: AsyncClient,
     db_session: AsyncSession,
 ) -> None:
-    nest = await _create_nest(db_session)
+    owner, nest = await _create_nest(db_session)
     issuance_task_id = uuid.uuid4()
 
     mocked_task = SimpleNamespace(
@@ -100,16 +125,36 @@ async def test_issue_ledger_returns_202(
         return_value=mocked_task,
     ) as mock_request:
         response = await client_with_db.post(
-            f"/api/v1/nests/{nest.id}/analysis/ledger/issue"
+            f"/api/v1/nests/{nest.id}/analysis/ledger/issue",
+            headers=_make_auth_headers(owner.id),
         )
 
-    assert response.status_code == 202
+    assert response.status_code == status.HTTP_202_ACCEPTED
     assert response.json()["message"] == "Accepted"
     assert response.json()["data"] == {
         "task_id": str(issuance_task_id),
         "status": "PENDING",
     }
-    mock_request.assert_called_once()
+    mock_request.assert_awaited_once()
+    assert mock_request.await_args.kwargs["nest_id"] == nest.id
+    assert mock_request.await_args.kwargs["user_id"] == owner.id
+    assert mock_request.await_args.kwargs["doc_type"] == DocumentTypeEnum.LEDGER
+
+
+@pytest.mark.asyncio
+async def test_issue_ledger_rejects_refresh_token(
+    client_with_db: AsyncClient,
+    db_session: AsyncSession,
+) -> None:
+    owner, nest = await _create_nest(db_session)
+    refresh_token = create_refresh_token({"sub": str(owner.id)})
+
+    response = await client_with_db.post(
+        f"/api/v1/nests/{nest.id}/analysis/ledger/issue",
+        headers={"Authorization": f"Bearer {refresh_token}"},
+    )
+
+    assert response.status_code == status.HTTP_401_UNAUTHORIZED
 
 
 @pytest.mark.asyncio
@@ -117,7 +162,7 @@ async def test_get_registry_issue_status_returns_presigned_url(
     client_with_db: AsyncClient,
     db_session: AsyncSession,
 ) -> None:
-    nest = await _create_nest(db_session)
+    owner, nest = await _create_nest(db_session)
     file_record = File(
         nest_id=nest.id,
         document_type=DocumentTypeEnum.REGISTRY,
@@ -140,10 +185,11 @@ async def test_get_registry_issue_status_returns_presigned_url(
         return_value="https://example.com/presigned.pdf",
     ) as mock_presigned:
         response = await client_with_db.get(
-            f"/api/v1/nests/{nest.id}/analysis/registry/issue/{issuance_task.id}"
+            f"/api/v1/nests/{nest.id}/analysis/registry/issue/{issuance_task.id}",
+            headers=_make_auth_headers(owner.id),
         )
 
-    assert response.status_code == 200
+    assert response.status_code == status.HTTP_200_OK
     assert response.json()["data"] == {
         "task_id": str(issuance_task.id),
         "status": "SUCCESS",
@@ -158,7 +204,7 @@ async def test_get_ledger_issue_status_returns_failure_info(
     client_with_db: AsyncClient,
     db_session: AsyncSession,
 ) -> None:
-    nest = await _create_nest(db_session)
+    owner, nest = await _create_nest(db_session)
     issuance_task = IssuanceTask(
         nest_id=nest.id,
         document_type=DocumentTypeEnum.LEDGER,
@@ -169,10 +215,11 @@ async def test_get_ledger_issue_status_returns_failure_info(
     await db_session.commit()
 
     response = await client_with_db.get(
-        f"/api/v1/nests/{nest.id}/analysis/ledger/issue/{issuance_task.id}"
+        f"/api/v1/nests/{nest.id}/analysis/ledger/issue/{issuance_task.id}",
+        headers=_make_auth_headers(owner.id),
     )
 
-    assert response.status_code == 200
+    assert response.status_code == status.HTTP_200_OK
     assert response.json()["data"] == {
         "task_id": str(issuance_task.id),
         "status": "FAILED",
@@ -186,7 +233,7 @@ async def test_get_issue_status_rejects_mismatched_document_type(
     client_with_db: AsyncClient,
     db_session: AsyncSession,
 ) -> None:
-    nest = await _create_nest(db_session)
+    owner, nest = await _create_nest(db_session)
     issuance_task = IssuanceTask(
         nest_id=nest.id,
         document_type=DocumentTypeEnum.REGISTRY,
@@ -196,8 +243,34 @@ async def test_get_issue_status_rejects_mismatched_document_type(
     await db_session.commit()
 
     response = await client_with_db.get(
-        f"/api/v1/nests/{nest.id}/analysis/ledger/issue/{issuance_task.id}"
+        f"/api/v1/nests/{nest.id}/analysis/ledger/issue/{issuance_task.id}",
+        headers=_make_auth_headers(owner.id),
     )
 
-    assert response.status_code == 404
+    assert response.status_code == status.HTTP_404_NOT_FOUND
+    assert response.json()["data"] is None
+
+
+@pytest.mark.asyncio
+async def test_get_registry_issue_status_rejects_non_owner(
+    client_with_db: AsyncClient,
+    db_session: AsyncSession,
+) -> None:
+    _, nest = await _create_nest(db_session)
+    other = await _create_user(db_session, f"other-{uuid.uuid4().hex[:8]}@example.com")
+
+    issuance_task = IssuanceTask(
+        nest_id=nest.id,
+        document_type=DocumentTypeEnum.REGISTRY,
+        status=TaskStatusEnum.PENDING,
+    )
+    db_session.add(issuance_task)
+    await db_session.commit()
+
+    response = await client_with_db.get(
+        f"/api/v1/nests/{nest.id}/analysis/registry/issue/{issuance_task.id}",
+        headers=_make_auth_headers(other.id),
+    )
+
+    assert response.status_code == status.HTTP_403_FORBIDDEN
     assert response.json()["data"] is None

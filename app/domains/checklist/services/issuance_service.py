@@ -1,18 +1,18 @@
-import uuid
 import logging
+import uuid
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import InternalServerErrorException
-from app.models.issuance import IssuanceTask
-from app.models.nest import Nest
-from app.models.enums import DocumentTypeEnum, TaskStatusEnum, IssuanceErrorCodeEnum
 from app.domains.checklist.exceptions import (
+    IssuanceTaskNotFoundException,
     NestNotFoundException,
     NestPermissionException,
-    IssuanceTaskNotFoundException,
 )
+from app.models.enums import DocumentTypeEnum, IssuanceErrorCodeEnum, TaskStatusEnum
+from app.models.issuance import IssuanceTask
+from app.models.nest import Nest
 
 logger = logging.getLogger(__name__)
 ACTIVE_ISSUANCE_TASK_STATUSES = (
@@ -24,42 +24,38 @@ ACTIVE_ISSUANCE_TASK_STATUSES = (
 async def request_issuance(
     db: AsyncSession,
     nest_id: uuid.UUID,
-    user_id: uuid.UUID | None,
+    user_id: uuid.UUID,
     doc_type: DocumentTypeEnum,
 ) -> IssuanceTask:
     """
-    발급 태스크를 생성하고 Celery 태스크를 dispatch합니다.
-
     Input:
         db (AsyncSession): 비동기 데이터베이스 세션
-        nest_id (UUID): 발급 대상 둥지 ID
-        user_id (UUID | None): 요청 사용자 ID. None이면 소유권 검증 skip (JWT 미구현 시 임시)
-        doc_type (DocumentTypeEnum): 문서 종류 (REGISTRY | LEDGER)
+        nest_id (uuid.UUID): 발급 대상 둥지 ID
+        user_id (uuid.UUID): 발급을 요청한 사용자 ID
+        doc_type (DocumentTypeEnum): 발급할 문서 종류
 
     Output:
-        IssuanceTask: 생성된 발급 태스크 레코드
+        IssuanceTask: 생성되었거나 재사용된 발급 태스크 레코드
 
     Exception:
-        NestNotFoundException: 해당 nest_id의 둥지가 없을 경우
-        NestPermissionException: 해당 둥지가 요청 사용자의 것이 아닐 경우
+        NestNotFoundException(404): 대상 둥지를 찾을 수 없는 경우
+        NestPermissionException(403): 요청 사용자가 둥지 소유자가 아닌 경우
+        InternalServerErrorException(500): Celery 태스크 dispatch에 실패한 경우
 
     Description:
-        - IssuanceTask(PENDING) 레코드를 생성하고 Celery 태스크를 dispatch합니다.
-        - celery_task_id는 dispatch 후 저장합니다.
-        - 태스크 import는 순환 참조 방지를 위해 지연 import합니다.
+        - 둥지 존재 여부와 소유권을 먼저 검증합니다.
+        - 동일 둥지/문서 타입에 대해 PENDING 또는 PROCESSING 상태의 활성 태스크가 있으면 재사용합니다.
+        - 활성 태스크가 없으면 새 IssuanceTask를 생성하고 Celery 발급 태스크를 dispatch합니다.
     """
-    # 둥지 존재 확인 + 소유권 검증
     nest_result = await db.execute(
         select(Nest).where(Nest.id == nest_id).with_for_update()
     )
     nest = nest_result.scalar_one_or_none()
     if not nest:
         raise NestNotFoundException()
-    # TODO: JWT 인증 구현 후 user_id=None 분기 제거 — 항상 소유권 검증
-    if user_id is not None and nest.user_id != user_id:
+    if nest.user_id != user_id:
         raise NestPermissionException()
 
-    # IssuanceTask 레코드 생성 후 먼저 commit해서 워커가 항상 조회 가능하게 합니다.
     existing_task_result = await db.execute(
         select(IssuanceTask)
         .where(
@@ -91,7 +87,6 @@ async def request_issuance(
     await db.refresh(issuance_task)
 
     try:
-        # Celery 태스크 dispatch (순환 참조 방지를 위해 지연 import)
         if doc_type == DocumentTypeEnum.REGISTRY:
             from app.domains.checklist.tasks import issue_registry_task
 
@@ -105,7 +100,7 @@ async def request_issuance(
         issuance_task.error_code = IssuanceErrorCodeEnum.UNKNOWN
         await db.commit()
         logger.exception(
-            "발급 태스크 dispatch 실패: issuance_task_id=%s, doc_type=%s",
+            "Issuance dispatch failed: issuance_task_id=%s, doc_type=%s",
             issuance_task.id,
             doc_type,
         )
@@ -116,7 +111,7 @@ async def request_issuance(
     await db.refresh(issuance_task)
 
     logger.info(
-        "발급 태스크 생성: issuance_task_id=%s, doc_type=%s, celery_task_id=%s",
+        "Issuance task created: issuance_task_id=%s, doc_type=%s, celery_task_id=%s",
         issuance_task.id,
         doc_type,
         celery_result.id,
@@ -128,28 +123,27 @@ async def get_issuance_status(
     db: AsyncSession,
     nest_id: uuid.UUID,
     task_id: uuid.UUID,
-    user_id: uuid.UUID | None,
+    user_id: uuid.UUID,
     doc_type: DocumentTypeEnum,
 ) -> IssuanceTask:
     """
-    발급 태스크의 현재 상태를 조회합니다.
-
     Input:
         db (AsyncSession): 비동기 데이터베이스 세션
-        nest_id (UUID): 둥지 ID (소유권 검증용)
-        task_id (UUID): 조회할 IssuanceTask ID
-        user_id (UUID | None): 요청 사용자 ID. None이면 소유권 검증 skip (JWT 미구현 시 임시)
+        nest_id (uuid.UUID): 발급 대상 둥지 ID
+        task_id (uuid.UUID): 조회할 발급 태스크 ID
+        user_id (uuid.UUID): 조회를 요청한 사용자 ID
+        doc_type (DocumentTypeEnum): 조회할 문서 종류
 
     Output:
         IssuanceTask: 조회된 발급 태스크 레코드
 
     Exception:
-        IssuanceTaskNotFoundException: 해당 task_id의 태스크가 없을 경우
-        NestPermissionException: 해당 둥지가 요청 사용자의 것이 아닐 경우
+        IssuanceTaskNotFoundException(404): task_id가 없거나 nest/doc_type이 일치하지 않는 경우
+        NestPermissionException(403): 요청 사용자가 둥지 소유자가 아닌 경우
 
     Description:
-        - FE 폴링에서 호출됩니다.
-        - file_id가 있으면 caller가 pre-signed URL을 생성해서 응답합니다.
+        - task_id, nest_id, 문서 타입이 모두 일치하는 발급 태스크를 조회합니다.
+        - 태스크를 찾은 뒤 둥지 소유권을 다시 검증해 다른 사용자의 상태 조회를 차단합니다.
     """
     result = await db.execute(
         select(IssuanceTask).where(
@@ -163,10 +157,8 @@ async def get_issuance_status(
     if not issuance_task:
         raise IssuanceTaskNotFoundException()
 
-    # TODO: JWT 인증 구현 후 user_id=None 분기 제거 — 항상 소유권 검증
-    if user_id is not None:
-        nest = await db.get(Nest, nest_id)
-        if not nest or nest.user_id != user_id:
-            raise NestPermissionException()
+    nest = await db.get(Nest, nest_id)
+    if not nest or nest.user_id != user_id:
+        raise NestPermissionException()
 
     return issuance_task
