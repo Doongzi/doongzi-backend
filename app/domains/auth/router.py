@@ -5,6 +5,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.db.session import get_db
 from app.core.redis import get_redis
 from app.core.schemas import BaseResponse
+from app.core.dependencies import get_current_user_id
 from app.domains.auth.schemas import (
     EmailSendRequest,
     EmailSendData,
@@ -13,6 +14,11 @@ from app.domains.auth.schemas import (
     RandomNicknameData,
     SignUpRequest,
     SignUpData,
+    LoginRequest,
+    LoginData,
+    TokenRefreshRequest,
+    TokenRefreshData,
+    LogoutData,
 )
 from app.domains.auth.service import (
     process_email_sending,
@@ -21,6 +27,9 @@ from app.domains.auth.service import (
     verify_email_code,
     generate_random_nickname,
     process_signup,
+    process_login,
+    reissue_access_token,
+    process_logout,
 )
 from app.models.enums import EmailPurposeEnum
 
@@ -145,3 +154,106 @@ async def signup(
 
     # TODO: 프론트엔드의 집 주소 입력 페이지(PR-021) 라우팅 주소로 변경
     return BaseResponse(data=SignUpData(url="/profile/nests/new"))
+
+
+@router.post(
+    "/login",
+    response_model=BaseResponse[LoginData],
+    status_code=status.HTTP_200_OK,
+)
+async def login(
+    request: LoginRequest,
+    db: AsyncSession = Depends(get_db),
+    redis: Redis = Depends(get_redis),
+) -> BaseResponse[LoginData]:
+    """
+    Input:
+        - request (LoginRequest): 이메일, 비밀번호
+        - db (AsyncSession): 데이터베이스 세션
+        - redis (Redis): 레디스 클라이언트
+
+    Output:
+        - BaseResponse[LoginData]: 액세스 토큰, 리프레시 토큰, 리다이렉트 URL
+
+    Exception:
+        - 비즈니스 로직(process_login) 내 예외 위임
+
+    Description:
+        - 로컬 로그인을 처리하는 API입니다.
+        - 성공 시 JWT 토큰 쌍과 리다이렉트 URL을 반환합니다.
+        - 리프레시 토큰은 Redis 화이트리스트에 저장됩니다.
+    """
+    access_token, refresh_token, redirect_url = await process_login(
+        db=db, redis=redis, payload=request
+    )
+
+    return BaseResponse(
+        data=LoginData(
+            access_token=access_token,
+            refresh_token=refresh_token,
+            redirect_url=redirect_url,
+        )
+    )
+
+
+@router.post(
+    "/token/refresh",
+    response_model=BaseResponse[TokenRefreshData],
+    status_code=status.HTTP_200_OK,
+)
+async def refresh_token(
+    request: TokenRefreshRequest,
+    redis: Redis = Depends(get_redis),
+) -> BaseResponse[TokenRefreshData]:
+    """
+    Input:
+        - request (TokenRefreshRequest): 리프레시 토큰
+        - redis (Redis): 레디스 클라이언트
+
+    Output:
+        - BaseResponse[TokenRefreshData]: 새로 발급된 액세스 토큰 및 교체된 리프레시 토큰
+
+    Exception:
+        - UnauthorizedException(401): 토큰이 만료되었거나 유효하지 않은 경우
+
+    Description:
+        - 리프레시 토큰을 검증하여 액세스 토큰과 리프레시 토큰을 모두 재발급(Rotation)하는 API입니다.
+    """
+    new_access_token, new_refresh_token = await reissue_access_token(
+        redis=redis, refresh_token=request.refresh_token
+    )
+
+    return BaseResponse(
+        data=TokenRefreshData(
+            access_token=new_access_token,
+            refresh_token=new_refresh_token,
+        )
+    )
+
+
+@router.post(
+    "/logout",
+    response_model=BaseResponse[LogoutData],
+    status_code=status.HTTP_200_OK,
+)
+async def logout(
+    redis: Redis = Depends(get_redis),
+    user_id: str = Depends(get_current_user_id),
+) -> BaseResponse[LogoutData]:
+    """
+    Input:
+        - redis (Redis): 레디스 클라이언트
+        - user_id (str): Authorization 헤더 액세스 토큰에서 추출한 유저 ID
+
+    Output:
+        - BaseResponse[LogoutData]: 로그아웃 성공 여부
+
+    Exception:
+        - UnauthorizedException(401): 액세스 토큰이 없거나 유효하지 않은 경우
+
+    Description:
+        - Redis 화이트리스트에서 리프레시 토큰을 삭제하여 토큰 재발급을 차단합니다.
+        - 액세스 토큰은 Stateless JWT로 자연 만료에 맡깁니다.
+    """
+    await process_logout(redis=redis, user_id=user_id)
+    return BaseResponse(data=LogoutData(logged_out=True))

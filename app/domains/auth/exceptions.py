@@ -6,30 +6,13 @@ from app.core.exceptions import (
 )
 
 
-class EmailRateLimitException(TooManyRequestsException):
-    """
-    이메일 발송 제한(Rate Limit) 초과 시 발생합니다.
-    """
-
-    def __init__(self, detail: str = "이메일 발송은 1분에 1회만 가능합니다."):
-        super().__init__(detail=detail)
-
-
+# ==== 400 Bad Request ====
 class EmailAlreadyExistsException(BadRequestException):
     """
     회원가입 시 이미 존재하는 이메일일 경우 발생합니다.
     """
 
     def __init__(self, detail: str = "이미 가입된 계정입니다."):
-        super().__init__(detail=detail)
-
-
-class UserNotFoundByEmailException(NotFoundException):
-    """
-    비밀번호 재설정 시 가입되지 않은 이메일일 경우 발생합니다.
-    """
-
-    def __init__(self, detail: str = "가입되지 않은 이메일입니다."):
         super().__init__(detail=detail)
 
 
@@ -42,15 +25,6 @@ class SocialUserPasswordResetException(BadRequestException):
         self,
         detail: str = "소셜 로그인으로 가입된 계정입니다. 해당 소셜 서비스를 이용해주세요.",
     ):
-        super().__init__(detail=detail)
-
-
-class VerificationCodeNotFoundException(NotFoundException):
-    """
-    인증 코드가 존재하지 않거나 만료된 경우 발생합니다.
-    """
-
-    def __init__(self, detail: str = "인증 코드가 만료되었거나 존재하지 않습니다."):
         super().__init__(detail=detail)
 
 
@@ -72,6 +46,38 @@ class UnderAgeSignupException(BadRequestException):
         super().__init__(detail=detail)
 
 
+class NicknameAlreadyExistsException(BadRequestException):
+    """
+    회원가입 시 이미 존재하는 닉네임일 경우 발생합니다.
+    """
+
+    def __init__(self, detail: str = "이미 사용 중인 닉네임입니다."):
+        super().__init__(detail=detail)
+
+
+class SocialLoginAttemptException(BadRequestException):
+    """
+    소셜 로그인으로 가입된 계정으로 로컬 로그인을 시도할 경우 발생합니다.
+    """
+
+    def __init__(
+        self, detail: str = "소셜 로그인으로 가입된 계정입니다. 다시 시도해주세요."
+    ):
+        super().__init__(detail=detail)
+
+
+# ==== 401 Unauthorized ====
+class InvalidCredentialsException(UnauthorizedException):
+    """
+    로그인 시 이메일 또는 비밀번호가 틀린 경우 발생합니다.
+    """
+
+    def __init__(
+        self, detail: str = "아이디 또는 비밀번호가 틀렸습니다. 다시 시도해주세요."
+    ):
+        super().__init__(detail=detail)
+
+
 class EmailNotVerifiedException(UnauthorizedException):
     """
     이메일 인증이 완료되지 않은 경우 발생합니다.
@@ -81,10 +87,30 @@ class EmailNotVerifiedException(UnauthorizedException):
         super().__init__(detail=detail)
 
 
-class NicknameAlreadyExistsException(BadRequestException):
+# ==== 404 Not Found ====
+class UserNotFoundByEmailException(NotFoundException):
     """
-    회원가입 시 이미 존재하는 닉네임일 경우 발생합니다.
+    비밀번호 재설정 시 가입되지 않은 이메일일 경우 발생합니다.
     """
 
-    def __init__(self, detail: str = "이미 사용 중인 닉네임입니다."):
+    def __init__(self, detail: str = "가입되지 않은 이메일입니다."):
+        super().__init__(detail=detail)
+
+
+class VerificationCodeNotFoundException(NotFoundException):
+    """
+    인증 코드가 존재하지 않거나 만료된 경우 발생합니다.
+    """
+
+    def __init__(self, detail: str = "인증 코드가 만료되었거나 존재하지 않습니다."):
+        super().__init__(detail=detail)
+
+
+# ==== 429 Too Many Requests ====
+class EmailRateLimitException(TooManyRequestsException):
+    """
+    이메일 발송 제한(Rate Limit) 초과 시 발생합니다.
+    """
+
+    def __init__(self, detail: str = "이메일 발송은 1분에 1회만 가능합니다."):
         super().__init__(detail=detail)

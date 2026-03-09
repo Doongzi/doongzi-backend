@@ -2,6 +2,8 @@ from datetime import datetime, timedelta, timezone
 import bcrypt
 import jwt
 from app.core.config import get_settings
+from app.core.exceptions import TokenExpiredException, InvalidTokenException
+
 
 settings = get_settings()
 
@@ -84,3 +86,64 @@ def create_access_token(data: dict, expires_delta: timedelta | None = None) -> s
         to_encode, settings.JWT_SECRET_KEY, algorithm=settings.ALGORITHM
     )
     return encoded_jwt
+
+
+def create_refresh_token(data: dict, expires_delta: timedelta | None = None) -> str:
+    """
+    Input:
+        data (dict): 토큰 페이로드에 담을 사용자 정보 (예: sub)
+        expires_delta (timedelta | None): 토큰 만료 시간. 지정하지 않으면 설정 파일의 기본값을 사용합니다.
+
+    Output:
+        str: HS256 알고리즘으로 서명된 JWT 리프레시 토큰 문자열
+
+    Exception:
+        None: 특별히 발생하는 예외 없음
+
+    Description:
+        사용자 정보(payload)와 만료 시간(exp), type 클레임("refresh")을 포함한 JWT 리프레시 토큰을 생성하고,
+        환경변수에 지정된 시크릿 키로 서명하여 반환합니다.
+    """
+    to_encode = data.copy()
+
+    if expires_delta:
+        expire = datetime.now(timezone.utc) + expires_delta
+    else:
+        expire = datetime.now(timezone.utc) + timedelta(
+            days=settings.REFRESH_TOKEN_EXPIRE_DAYS
+        )
+
+    to_encode.update({"exp": expire, "type": "refresh"})
+
+    encoded_jwt = jwt.encode(
+        to_encode, settings.JWT_SECRET_KEY, algorithm=settings.ALGORITHM
+    )
+    return encoded_jwt
+
+
+def verify_token(token: str) -> dict:
+    """
+    Input:
+        token (str): 검증할 JWT 토큰 문자열
+
+    Output:
+        dict: 디코딩된 토큰 페이로드
+
+    Exception:
+        UnauthorizedException(401): 토큰이 만료된 경우
+        UnauthorizedException(401): 토큰이 유효하지 않은 경우
+
+    Description:
+        JWT 토큰을 디코딩하여 페이로드를 반환합니다.
+        만료된 토큰이면 "토큰이 만료되었습니다.", 그 외 JWT 오류면 "유효하지 않은 토큰입니다." 예외를 발생시킵니다.
+    """
+
+    try:
+        payload = jwt.decode(
+            token, settings.JWT_SECRET_KEY, algorithms=[settings.ALGORITHM]
+        )
+        return payload
+    except jwt.ExpiredSignatureError:
+        raise TokenExpiredException()
+    except jwt.PyJWTError:
+        raise InvalidTokenException()
