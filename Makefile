@@ -1,6 +1,6 @@
 # [가짜 타겟 선언]
 # 폴더에 동명의 파일이 생겨도 명령어(make test)가 실행되도록 보장
-.PHONY: install test lint up down clean logs revision migrate rollback health
+.PHONY: install test lint up down clean logs revision migrate rollback health seed
 
 # 파일 경로 변수
 COMPOSE_DIR   := deploy
@@ -29,6 +29,9 @@ lint:
 # 로컬 개발 (DB/Redis 컨테이너 + S3)
 up:
 	docker compose $(ENV_FILE) $(COMPOSE_BASE) $(COMPOSE_LOCAL) up -d --build
+
+seed:
+	MSYS_NO_PATHCONV=1 docker compose $(ENV_FILE) $(COMPOSE_BASE) $(COMPOSE_LOCAL) exec app sh -lc 'cd /app && uv run python -m scripts.create_dummy_nest'
 
 # 종료
 down:
