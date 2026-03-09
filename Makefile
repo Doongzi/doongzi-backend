@@ -30,9 +30,6 @@ lint:
 up:
 	docker compose $(ENV_FILE) $(COMPOSE_BASE) $(COMPOSE_LOCAL) up -d --build
 
-seed:
-	MSYS_NO_PATHCONV=1 docker compose $(ENV_FILE) $(COMPOSE_BASE) $(COMPOSE_LOCAL) exec app sh -lc 'cd /app && uv run python -m scripts.create_dummy_nest'
-
 # 종료
 down:
 	docker compose $(ENV_FILE) $(COMPOSE_BASE) $(COMPOSE_LOCAL) down
