@@ -1,3 +1,4 @@
+import logging
 import secrets
 import uuid
 from datetime import date
@@ -41,6 +42,7 @@ from app.models.nest import Nest
 from app.domains.auth.tasks import send_email_task
 from app.core.config import get_settings
 
+logger = logging.getLogger("auth.service")
 _settings = get_settings()
 
 # Lua 스크립트: 저장된 토큰 검증 + 새 토큰 저장을 원자적으로 처리 (경쟁 상태 방지)
@@ -150,9 +152,14 @@ async def process_email_sending(
                 if "storage_key" in locals():
                     pipe.delete(storage_key)
                 await pipe.execute()
-        except Exception:
+        except Exception as rollback_error:
             # Redis 장애로 롤백 자체가 실패해도 원래 예외를 우선 처리
-            pass
+            logger.warning(
+                "이메일 발송 롤백 실패 — Rate Limit/스토리지 키가 TTL 만료 전까지 잔존할 수 있음: "
+                "email=%s, rollback_error=%s",
+                email,
+                rollback_error,
+            )
 
         # 커스텀 비즈니스 예외는 그대로 re-raise (전역 핸들러가 적절한 상태코드로 처리)
         if isinstance(e, AppBaseException):
@@ -334,8 +341,13 @@ async def process_signup(
     # Redis 장애 시에도 계정 생성은 성공으로 처리 (인증 완료 마커는 TTL 만료 시 자동 파기)
     try:
         await redis.delete(verified_key)
-    except Exception:
-        pass
+    except Exception as e:
+        logger.warning(
+            "회원가입 성공 후 이메일 인증 완료 키 삭제 실패 (TTL 만료 시 자동 파기): "
+            "key=%s, error=%s",
+            verified_key,
+            e,
+        )
 
 
 async def process_login(
@@ -514,8 +526,13 @@ async def reset_password_by_token(
     # Redis 장애 시에도 비밀번호 변경 자체는 성공으로 처리
     try:
         await redis.delete(f"auth:refresh_token:{user.id}")
-    except Exception:
-        pass
+    except Exception as e:
+        logger.warning(
+            "비밀번호 재설정 성공 후 기존 세션 무효화 실패 — 해당 refresh token이 만료 전까지 유효할 수 있음: "
+            "user_id=%s, error=%s",
+            user.id,
+            e,
+        )
 
 
 async def process_logout(redis: Redis, user_id: str) -> None:
