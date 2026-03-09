@@ -36,6 +36,7 @@ class Settings(BaseSettings):
     JWT_SECRET_KEY: str
     ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 60 * 24  # 24시간
+    REFRESH_TOKEN_EXPIRE_DAYS: int = 7
 
     # 이메일 발송 - SMTP 설정
     SMTP_HOST: str = "smtp.gmail.com"
@@ -69,6 +70,9 @@ class Settings(BaseSettings):
 
     # [도로명주소 API]
     JUSO_API_KEY: str
+
+    # [시세조회 로직 - HUG 분양이력정보(지역별)]
+    KHUG_PRESALE_API_KEY: str = ""
 
     # [등본 발급 자동화]
     IROS_PHONE_NUMBER: str
