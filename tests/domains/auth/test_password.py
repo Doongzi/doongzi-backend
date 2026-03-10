@@ -199,7 +199,7 @@ async def test_password_reset_invalid_password_format(client: AsyncClient) -> No
     payload = {**VALID_PAYLOAD, "new_password": "short"}
     response = await client.post("/api/v1/auth/password/reset", json=payload)
 
-    assert response.status_code == status.HTTP_422_UNPROCESSABLE_ENTITY
+    assert response.status_code == status.HTTP_422_UNPROCESSABLE_CONTENT
 
 
 @pytest.mark.asyncio
@@ -222,4 +222,4 @@ async def test_password_reset_password_missing_special_char(
     payload = {**VALID_PAYLOAD, "new_password": "NoSpecialChar123"}
     response = await client.post("/api/v1/auth/password/reset", json=payload)
 
-    assert response.status_code == status.HTTP_422_UNPROCESSABLE_ENTITY
+    assert response.status_code == status.HTTP_422_UNPROCESSABLE_CONTENT

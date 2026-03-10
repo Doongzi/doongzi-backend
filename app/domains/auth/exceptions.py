@@ -66,6 +66,30 @@ class SocialLoginAttemptException(BadRequestException):
         super().__init__(detail=detail)
 
 
+class OAuthPermissionDeniedException(BadRequestException):
+    """
+    소셜 로그인 시 필수 정보(이메일 등) 제공에 동의하지 않은 경우 발생합니다.
+    """
+
+    def __init__(
+        self,
+        detail: str = "이메일 정보 및 필수 권한 제공에 동의하셔야 서비스 이용이 가능합니다.",
+    ):
+        super().__init__(detail=detail)
+
+
+class LocalAccountAlreadyExistsException(BadRequestException):
+    """
+    소셜 로그인 시도 시 동일한 이메일의 로컬 계정이 이미 존재하는 경우 발생합니다.
+    """
+
+    def __init__(
+        self,
+        detail: str = "해당 이메일은 이미 일반 계정으로 가입되어 있습니다. 일반 계정으로 로그인해주세요.",
+    ):
+        super().__init__(detail=detail)
+
+
 # ==== 401 Unauthorized ====
 class InvalidCredentialsException(UnauthorizedException):
     """
@@ -104,6 +128,17 @@ class InvalidRefreshTokenException(UnauthorizedException):
     def __init__(
         self,
         detail: str = "JWT 리프레시 토큰이 만료되었거나 유효하지 않습니다. 다시 로그인해주세요.",
+    ):
+        super().__init__(detail=detail)
+
+
+class OAuthSessionExpiredException(UnauthorizedException):
+    """
+    프론트엔드에서 전달받은 소셜 로그인 ID 토큰이 만료되었거나 유효하지 않은 경우 발생합니다.
+    """
+
+    def __init__(
+        self, detail: str = "인증 세션이 만료되었습니다. 다시 로그인해주세요."
     ):
         super().__init__(detail=detail)
 

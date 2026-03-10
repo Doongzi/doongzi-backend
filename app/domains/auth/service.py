@@ -4,8 +4,12 @@ import uuid
 from datetime import date
 from redis.asyncio import Redis
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from redis.exceptions import RedisError
+
+from google.oauth2 import id_token
+from google.auth.transport import requests
 
 from app.core.exceptions import (
     AppBaseException,
@@ -34,8 +38,11 @@ from app.domains.auth.exceptions import (
     SocialLoginAttemptException,
     PasswordResetTokenNotFoundException,
     InvalidPasswordResetTokenException,
+    OAuthPermissionDeniedException,
+    LocalAccountAlreadyExistsException,
+    OAuthSessionExpiredException,
 )
-from app.domains.auth.schemas import SignUpRequest, LoginRequest
+from app.domains.auth.schemas import SignUpRequest, LoginRequest, SocialLoginRequest
 from app.models.enums import EmailPurposeEnum, ProviderEnum
 from app.models.user import User
 from app.models.nest import Nest
@@ -403,6 +410,103 @@ async def process_login(
     refresh_token = create_refresh_token({"sub": user_id})
 
     # 리프레시 토큰 Redis 화이트리스트 저장 (기존 토큰 덮어쓰기)
+    await redis.set(
+        f"auth:refresh_token:{user_id}", refresh_token, ex=REFRESH_TOKEN_TTL
+    )
+
+    return access_token, refresh_token, redirect_url
+
+
+async def process_google_login(
+    db: AsyncSession, redis: Redis, payload: SocialLoginRequest, provider: ProviderEnum
+) -> tuple[str, str, str]:
+    """
+    Google 로그인 전용
+
+    Input:
+        - db (AsyncSession): 데이터베이스 비동기 세션
+        - redis (Redis): 비동기 레디스 클라이언트
+        - payload (SocialLoginRequest): 프론트엔드에서 전달받은 소셜 ID 토큰
+        - provider (str): 소셜 로그인 제공자 (예: 'google')
+
+    Output:
+        - tuple[str, str, str]: (access_token, refresh_token, redirect_url)
+
+    Exception:
+        - OAuthSessionExpiredException(401): 토큰이 만료되었거나 유효하지 않은 경우
+        - OAuthPermissionDeniedException(400): 이메일 정보가 없는 경우
+        - LocalAccountAlreadyExistsException(400): 동일 이메일의 로컬 계정이 존재하는 경우
+
+    Description:
+        - Google ID Token을 검증하고 유저 이메일을 추출합니다.
+        - 미가입 유저는 즉시 생성(랜덤 닉네임)하며, 기존 로컬 계정과의 충돌을 검증합니다.
+        - Nest 등록 여부에 따라 리다이렉트 주소를 결정하고, 자체 JWT를 발급합니다.
+    """
+    if provider != ProviderEnum.GOOGLE:
+        raise ValueError("현재 구글 로그인만 지원합니다.")
+
+    try:
+        # Google ID Token 서명 및 만료 시간 검증
+        client_id = _settings.GOOGLE_CLIENT_ID
+        idinfo = id_token.verify_oauth2_token(
+            payload.id_token, requests.Request(), client_id
+        )
+        email = idinfo.get("email")
+        email_verified = idinfo.get("email_verified", False)
+    except ValueError:
+        # 서명 검증 실패, 만료 등
+        raise OAuthSessionExpiredException()
+
+    # 이메일 제공 미동의 확인
+    if not email:
+        raise OAuthPermissionDeniedException()
+
+    # 이메일 미인증 계정 차단 (Account Takeover 방지)
+    if not email_verified:
+        raise OAuthPermissionDeniedException()
+
+    # DB 유저 조회
+    stmt = select(User).where(User.email == email)
+    result = await db.execute(stmt)
+    user = result.scalar_one_or_none()
+
+    if user:
+        # 동일 이메일의 일반 계정이 이미 존재하는 경우
+        if user.provider == ProviderEnum.LOCAL:
+            raise LocalAccountAlreadyExistsException()
+    else:
+        # 신규 유저 자동 가입 처리 (비밀번호 없음, 랜덤 닉네임 부여)
+        nickname = await generate_random_nickname(db=db)
+        user = User(
+            email=email,
+            password=None,
+            nickname=nickname,
+            provider=ProviderEnum.GOOGLE,
+            social_id=idinfo.get("sub"),  # Google 고유 식별자 저장
+        )
+        try:
+            db.add(user)
+            await db.commit()
+            await db.refresh(user)
+        except IntegrityError:
+            await db.rollback()
+            # 동시 요청으로 이미 가입된 경우 → 재조회 후 로그인 처리
+            result = await db.execute(select(User).where(User.email == email))
+            user = result.scalar_one()
+
+    # Nest 존재 여부로 리다이렉트 URL 결정
+    nest_stmt = select(Nest.id).where(Nest.user_id == user.id).limit(1)
+    nest_result = await db.execute(nest_stmt)
+    has_nest = nest_result.scalar_one_or_none() is not None
+    # TODO: 프론트엔드의 집 주소 입력 페이지(PR-021) 라우팅 주소로 변경
+    redirect_url = "/" if has_nest else "/profile/nests/new"
+
+    # 둥지 자체 JWT 토큰 발급
+    user_id = str(user.id)
+    access_token = create_access_token({"sub": user_id})
+    refresh_token = create_refresh_token({"sub": user_id})
+
+    # 리프레시 토큰 Redis 화이트리스트 저장
     await redis.set(
         f"auth:refresh_token:{user_id}", refresh_token, ex=REFRESH_TOKEN_TTL
     )

@@ -14,6 +14,7 @@ from app.domains.auth.schemas import (
     RandomNicknameData,
     SignUpRequest,
     SignUpData,
+    SocialLoginRequest,
     LoginRequest,
     LoginData,
     TokenRefreshRequest,
@@ -30,11 +31,12 @@ from app.domains.auth.service import (
     generate_random_nickname,
     process_signup,
     process_login,
+    process_google_login,
     reissue_access_token,
     process_logout,
     reset_password_by_token,
 )
-from app.models.enums import EmailPurposeEnum
+from app.models.enums import EmailPurposeEnum, ProviderEnum
 
 router = APIRouter()
 
@@ -188,6 +190,47 @@ async def login(
     """
     access_token, refresh_token, redirect_url = await process_login(
         db=db, redis=redis, payload=request
+    )
+
+    return BaseResponse(
+        data=LoginData(
+            access_token=access_token,
+            refresh_token=refresh_token,
+            redirect_url=redirect_url,
+        )
+    )
+
+
+@router.post(
+    "/login/{provider}",
+    response_model=BaseResponse[LoginData],
+    status_code=status.HTTP_200_OK,
+)
+async def social_login(
+    provider: ProviderEnum,
+    request: SocialLoginRequest,
+    db: AsyncSession = Depends(get_db),
+    redis: Redis = Depends(get_redis),
+) -> BaseResponse[LoginData]:
+    """
+    Input:
+        - provider (ProviderEnum): 소셜 제공자 (현재 'GOOGLE'만 지원, 잘못된 값은 422 자동 반환)
+        - request (SocialLoginRequest): 구글 SDK에서 발급받은 ID 토큰
+        - db (AsyncSession): 데이터베이스 세션
+        - redis (Redis): 레디스 클라이언트
+
+    Output:
+        - BaseResponse[LoginData]: 액세스 토큰, 리프레시 토큰, 리다이렉트 URL
+
+    Exception:
+        - 비즈니스 로직(process_google_login) 내 예외 위임
+
+    Description:
+        - 구글 등 소셜 프로바이더가 발급한 ID 토큰을 검증하고 로그인(및 자동 가입)을 처리합니다.
+        - 응답 규격은 로컬 로그인(/login)과 동일합니다.
+    """
+    access_token, refresh_token, redirect_url = await process_google_login(
+        db=db, redis=redis, payload=request, provider=provider
     )
 
     return BaseResponse(
