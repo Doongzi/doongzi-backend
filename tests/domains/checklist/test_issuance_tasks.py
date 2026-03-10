@@ -24,13 +24,13 @@ def test_issue_registry_task_success_flow() -> None:
             "app.domains.checklist.tasks._save_success",
             new=AsyncMock(),
         ) as mock_save_success,
-        patch("app.core.s3.upload_file") as mock_upload,
+        patch("app.domains.checklist.tasks.upload_file") as mock_upload,
         patch(
-            "app.core.s3.build_s3_key",
+            "app.domains.checklist.tasks.build_s3_key",
             return_value="issuance/test/registry.pdf",
         ) as mock_build_key,
         patch(
-            "app.domains.checklist.utils.automatic_issuance.registry_issuance.SimpleIrosBot",
+            "app.domains.checklist.tasks.SimpleIrosBot",
             return_value=mock_bot,
         ) as mock_bot_cls,
     ):
@@ -66,7 +66,7 @@ def test_issue_registry_task_skips_when_task_is_not_pending() -> None:
             new=AsyncMock(return_value=None),
         ) as mock_set_processing,
         patch(
-            "app.domains.checklist.utils.automatic_issuance.registry_issuance.SimpleIrosBot",
+            "app.domains.checklist.tasks.SimpleIrosBot",
         ) as mock_bot_cls,
     ):
         issue_registry_task.run(issuance_task_id)
@@ -87,24 +87,24 @@ def test_issue_registry_task_handles_duplicate_payment() -> None:
             new=AsyncMock(return_value=("서울특별시 금천구 디지털로12길 15", nest_id)),
         ),
         patch(
-            "app.domains.checklist.tasks._save_failure",
+            "app.domains.checklist.tasks._mark_failure",
             new=AsyncMock(),
-        ) as mock_save_failure,
+        ) as mock_mark_failure,
         patch(
-            "app.domains.checklist.utils.automatic_issuance.registry_issuance.SimpleIrosBot",
+            "app.domains.checklist.tasks.SimpleIrosBot",
             return_value=mock_bot,
         ),
     ):
         issue_registry_task.run(issuance_task_id)
 
-    mock_save_failure.assert_awaited_once_with(
+    mock_mark_failure.assert_awaited_once_with(
         issuance_task_id,
         IssuanceErrorCodeEnum.DUPLICATE_PAYMENT,
     )
     mock_bot.quit.assert_called_once()
 
 
-def test_issue_registry_task_marks_unknown_when_pdf_missing() -> None:
+def test_issue_registry_task_marks_automation_failed_when_pdf_missing() -> None:
     issuance_task_id = str(uuid.uuid4())
     nest_id = uuid.uuid4()
     mock_bot = MagicMock()
@@ -116,19 +116,19 @@ def test_issue_registry_task_marks_unknown_when_pdf_missing() -> None:
             new=AsyncMock(return_value=("서울특별시 금천구 디지털로12길 15", nest_id)),
         ),
         patch(
-            "app.domains.checklist.tasks._save_failure",
+            "app.domains.checklist.tasks._mark_failure",
             new=AsyncMock(),
-        ) as mock_save_failure,
+        ) as mock_mark_failure,
         patch(
-            "app.domains.checklist.utils.automatic_issuance.registry_issuance.SimpleIrosBot",
+            "app.domains.checklist.tasks.SimpleIrosBot",
             return_value=mock_bot,
         ),
     ):
         issue_registry_task.run(issuance_task_id)
 
-    mock_save_failure.assert_awaited_once_with(
+    mock_mark_failure.assert_awaited_once_with(
         issuance_task_id,
-        IssuanceErrorCodeEnum.UNKNOWN,
+        IssuanceErrorCodeEnum.AUTOMATION_FAILED,
     )
     mock_bot.quit.assert_called_once()
 
@@ -149,13 +149,13 @@ def test_issue_ledger_task_success_flow() -> None:
             "app.domains.checklist.tasks._save_success",
             new=AsyncMock(),
         ) as mock_save_success,
-        patch("app.core.s3.upload_file") as mock_upload,
+        patch("app.domains.checklist.tasks.upload_file") as mock_upload,
         patch(
-            "app.core.s3.build_s3_key",
+            "app.domains.checklist.tasks.build_s3_key",
             return_value="issuance/test/ledger.pdf",
         ) as mock_build_key,
         patch(
-            "app.domains.checklist.utils.building_ledger.building_ledger_issuance.BuildingLedgerBot",
+            "app.domains.checklist.tasks.BuildingLedgerBot",
             return_value=mock_bot,
         ) as mock_bot_cls,
         patch(

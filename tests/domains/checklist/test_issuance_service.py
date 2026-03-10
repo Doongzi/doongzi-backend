@@ -154,7 +154,7 @@ async def test_request_issuance_marks_failed_when_dispatch_fails(
     )
     saved = result.scalar_one()
     assert saved.status == TaskStatusEnum.FAILED
-    assert saved.error_code == IssuanceErrorCodeEnum.UNKNOWN
+    assert saved.error_code == IssuanceErrorCodeEnum.DISPATCH_FAILED
     assert saved.celery_task_id is None
 
 
