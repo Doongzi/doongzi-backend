@@ -1,7 +1,8 @@
 import logging
 import uuid
+from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import select
+from sqlalchemy import case, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import InternalServerErrorException
@@ -16,14 +17,23 @@ from app.models.issuance import IssuanceTask
 from app.models.nest import Nest
 
 logger = logging.getLogger(__name__)
-ACTIVE_ISSUANCE_TASK_STATUSES = (
-    TaskStatusEnum.PENDING,
-    TaskStatusEnum.PROCESSING,
-)
+PENDING_ISSUANCE_TASK_TIMEOUT = timedelta(minutes=5)
 ISSUANCE_TASK_DISPATCHERS = {
     DocumentTypeEnum.REGISTRY: issue_registry_task,
     DocumentTypeEnum.LEDGER: issue_ledger_task,
 }
+
+
+def _is_stale_pending_task(issuance_task: IssuanceTask, now: datetime) -> bool:
+    """Return whether a pending issuance task has exceeded the stale timeout."""
+    if issuance_task.status != TaskStatusEnum.PENDING:
+        return False
+
+    created_at = issuance_task.created_at
+    if created_at.tzinfo is None:
+        created_at = created_at.replace(tzinfo=timezone.utc)
+
+    return now - created_at >= PENDING_ISSUANCE_TASK_TIMEOUT
 
 
 async def request_issuance(
@@ -61,26 +71,82 @@ async def request_issuance(
     if nest.user_id != user_id:
         raise NestPermissionException()
 
-    existing_task_result = await db.execute(
+    active_task_result = await db.execute(
         select(IssuanceTask)
         .where(
             IssuanceTask.nest_id == nest_id,
             IssuanceTask.document_type == doc_type,
-            IssuanceTask.status.in_(ACTIVE_ISSUANCE_TASK_STATUSES),
+            IssuanceTask.status.in_(
+                (TaskStatusEnum.PROCESSING, TaskStatusEnum.PENDING)
+            ),
         )
-        .order_by(IssuanceTask.created_at.desc())
+        .order_by(
+            case(
+                (IssuanceTask.status == TaskStatusEnum.PROCESSING, 0),
+                else_=1,
+            ),
+            IssuanceTask.created_at.desc(),
+        )
         .limit(1)
     )
-    existing_task = existing_task_result.scalar_one_or_none()
-    if existing_task is not None:
-        logger.info(
-            "Reusing active issuance task: nest_id=%s, doc_type=%s, task_id=%s, status=%s",
-            nest_id,
-            doc_type,
-            existing_task.id,
-            existing_task.status,
+    active_task = active_task_result.scalar_one_or_none()
+    if active_task is not None:
+        if active_task.status == TaskStatusEnum.PROCESSING:
+            logger.info(
+                "Reusing processing issuance task: nest_id=%s, doc_type=%s, task_id=%s",
+                nest_id,
+                doc_type,
+                active_task.id,
+            )
+            return active_task
+
+        now = datetime.now(timezone.utc)
+        if not _is_stale_pending_task(active_task, now):
+            logger.info(
+                "Reusing pending issuance task: nest_id=%s, doc_type=%s, task_id=%s",
+                nest_id,
+                doc_type,
+                active_task.id,
+            )
+            return active_task
+
+        stale_pending_task_result = await db.execute(
+            select(IssuanceTask)
+            .where(IssuanceTask.id == active_task.id)
+            .with_for_update()
         )
-        return existing_task
+        stale_pending_task = stale_pending_task_result.scalar_one_or_none()
+        if stale_pending_task is not None:
+            if stale_pending_task.status == TaskStatusEnum.PROCESSING:
+                logger.info(
+                    "Reusing processing issuance task after stale recheck: nest_id=%s, doc_type=%s, task_id=%s",
+                    nest_id,
+                    doc_type,
+                    stale_pending_task.id,
+                )
+                return stale_pending_task
+
+            if (
+                stale_pending_task.status == TaskStatusEnum.PENDING
+                and _is_stale_pending_task(stale_pending_task, now)
+            ):
+                logger.warning(
+                    "Failing stale pending issuance task before reissue: nest_id=%s, doc_type=%s, task_id=%s, created_at=%s",
+                    nest_id,
+                    doc_type,
+                    stale_pending_task.id,
+                    stale_pending_task.created_at,
+                )
+                stale_pending_task.status = TaskStatusEnum.FAILED
+                stale_pending_task.error_code = IssuanceErrorCodeEnum.STALE_PENDING
+            elif stale_pending_task.status == TaskStatusEnum.PENDING:
+                logger.info(
+                    "Reusing pending issuance task after stale recheck: nest_id=%s, doc_type=%s, task_id=%s",
+                    nest_id,
+                    doc_type,
+                    stale_pending_task.id,
+                )
+                return stale_pending_task
 
     issuance_task = IssuanceTask(
         nest_id=nest_id,
@@ -92,9 +158,7 @@ async def request_issuance(
     await db.refresh(issuance_task)
 
     try:
-        celery_result = ISSUANCE_TASK_DISPATCHERS[doc_type].delay(
-            str(issuance_task.id)
-        )
+        celery_result = ISSUANCE_TASK_DISPATCHERS[doc_type].delay(str(issuance_task.id))
     except Exception as exc:
         issuance_task.status = TaskStatusEnum.FAILED
         issuance_task.error_code = IssuanceErrorCodeEnum.DISPATCH_FAILED
