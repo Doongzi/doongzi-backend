@@ -371,9 +371,7 @@ async def _issue_registry_task_async(issuance_task_id: str) -> None:
                     issuance_task_id,
                     s3_key,
                 )
-                await _mark_failure(
-                    issuance_task_id, IssuanceErrorCodeEnum.SAVE_FAILED
-                )
+                await _mark_failure(issuance_task_id, IssuanceErrorCodeEnum.SAVE_FAILED)
                 return
 
             logger.info(
@@ -473,9 +471,7 @@ async def _issue_ledger_task_async(issuance_task_id: str) -> None:
                     issuance_task_id,
                     s3_key,
                 )
-                await _mark_failure(
-                    issuance_task_id, IssuanceErrorCodeEnum.SAVE_FAILED
-                )
+                await _mark_failure(issuance_task_id, IssuanceErrorCodeEnum.SAVE_FAILED)
                 return
 
             logger.info(
