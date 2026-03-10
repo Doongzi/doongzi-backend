@@ -36,6 +36,14 @@ _task_session_factory = None
 _task_engine_pid = None
 
 
+class ClassifiedIssuanceTaskError(Exception):
+    """에러 코드와 함께 Celery on_failure까지 전달할 발급 task 예외."""
+
+    def __init__(self, error_code: IssuanceErrorCodeEnum, message: str) -> None:
+        super().__init__(message)
+        self.error_code = error_code
+
+
 def _get_task_session_factory() -> async_sessionmaker:
     """
     Celery worker 프로세스 전용 async session factory를 반환한다.
@@ -199,6 +207,37 @@ async def _save_failure(task_id: str, error_code: IssuanceErrorCodeEnum) -> None
         await session.commit()
 
 
+async def _mark_failure(task_id: str, error_code: IssuanceErrorCodeEnum) -> None:
+    """실패 코드를 저장하고, 저장 실패 시 분류된 예외를 다시 발생시킨다."""
+    try:
+        await _save_failure(task_id, error_code)
+    except Exception as exc:
+        logger.exception(
+            "Issuance failure persistence failed: issuance_task_id=%s, error_code=%s",
+            task_id,
+            error_code,
+        )
+        raise ClassifiedIssuanceTaskError(
+            error_code,
+            f"Failed to persist issuance failure for {task_id}",
+        ) from exc
+
+
+def _resolve_error_code(exc: Exception) -> IssuanceErrorCodeEnum:
+    if isinstance(exc, ClassifiedIssuanceTaskError):
+        return exc.error_code
+    if isinstance(exc, DuplicatePaymentError):
+        return IssuanceErrorCodeEnum.DUPLICATE_PAYMENT
+    return IssuanceErrorCodeEnum.UNKNOWN
+
+
+def _quit_bot_safely(bot: SimpleIrosBot | BuildingLedgerBot, task_id: str) -> None:
+    try:
+        bot.quit()
+    except Exception:
+        logger.exception("Bot cleanup failed: issuance_task_id=%s", task_id)
+
+
 class AnalysisTask(Task):
     """
     발급 task 공통 실패 후처리를 제공하는 Celery Task 베이스 클래스.
@@ -206,7 +245,7 @@ class AnalysisTask(Task):
 
     def on_failure(self, exc, task_id, args, kwargs, einfo):
         """
-        Celery task 예외 발생 시 IssuanceTask를 UNKNOWN 실패로 마감한다.
+        Celery task 예외 발생 시 IssuanceTask를 분류된 실패 코드로 마감한다.
 
         Input:
             exc (Exception): Celery가 전달한 원본 예외 객체
@@ -223,6 +262,7 @@ class AnalysisTask(Task):
 
         Description:
             - positional/keyword 인자에서 issuance_task_id를 추출해 실패 상태 저장에 사용한다.
+            - 예외 객체에 error_code가 있으면 해당 값을, 없으면 UNKNOWN을 사용한다.
             - 후처리 자체가 실패해도 원래 예외 흐름을 가리지 않도록 로그만 남기고 종료한다.
         """
         issuance_task_id = kwargs.get("issuance_task_id") or (args[0] if args else None)
@@ -230,7 +270,7 @@ class AnalysisTask(Task):
             return
 
         try:
-            asyncio.run(_save_failure(issuance_task_id, IssuanceErrorCodeEnum.UNKNOWN))
+            asyncio.run(_save_failure(issuance_task_id, _resolve_error_code(exc)))
         except Exception:
             logger.exception(
                 "on_failure 처리 중 오류 발생: issuance_task_id=%s", issuance_task_id
@@ -264,38 +304,85 @@ async def _issue_registry_task_async(issuance_task_id: str) -> None:
     nest_id = str(nest_uuid)
 
     with tempfile.TemporaryDirectory() as tmp_dir:
-        bot = SimpleIrosBot(headless=True, download_dir=tmp_dir)
         try:
-            pdf_path = bot.run(address)
+            bot = SimpleIrosBot(headless=True, download_dir=tmp_dir)
+        except Exception:
+            logger.exception(
+                "등기부등본 자동 발급 bot 초기화 실패: issuance_task_id=%s",
+                issuance_task_id,
+            )
+            await _mark_failure(
+                issuance_task_id, IssuanceErrorCodeEnum.AUTOMATION_FAILED
+            )
+            return
+
+        try:
+            try:
+                pdf_path = bot.run(address)
+            except DuplicatePaymentError:
+                logger.warning("중복결제 감지: issuance_task_id=%s", issuance_task_id)
+                await _mark_failure(
+                    issuance_task_id, IssuanceErrorCodeEnum.DUPLICATE_PAYMENT
+                )
+                return
+            except Exception:
+                logger.exception(
+                    "등기부등본 자동 발급 중 예외 발생: issuance_task_id=%s",
+                    issuance_task_id,
+                )
+                await _mark_failure(
+                    issuance_task_id, IssuanceErrorCodeEnum.AUTOMATION_FAILED
+                )
+                return
 
             if not pdf_path:
                 logger.error(
                     "등기부등본 발급 실패 (pdf_path=None): %s", issuance_task_id
                 )
-                await _save_failure(issuance_task_id, IssuanceErrorCodeEnum.UNKNOWN)
+                await _mark_failure(
+                    issuance_task_id, IssuanceErrorCodeEnum.AUTOMATION_FAILED
+                )
                 return
 
             s3_key = build_s3_key(nest_id, "registry", bot.timestamp)
-            upload_file(pdf_path, s3_key)
+            try:
+                upload_file(pdf_path, s3_key)
+            except Exception:
+                logger.exception(
+                    "등기부등본 S3 업로드 실패: issuance_task_id=%s, s3_key=%s",
+                    issuance_task_id,
+                    s3_key,
+                )
+                await _mark_failure(
+                    issuance_task_id, IssuanceErrorCodeEnum.UPLOAD_FAILED
+                )
+                return
 
-            await _save_success(
-                issuance_task_id,
-                nest_uuid,
-                DocumentTypeEnum.REGISTRY,
-                s3_key,
-            )
+            try:
+                await _save_success(
+                    issuance_task_id,
+                    nest_uuid,
+                    DocumentTypeEnum.REGISTRY,
+                    s3_key,
+                )
+            except Exception:
+                logger.exception(
+                    "등기부등본 발급 결과 저장 실패: issuance_task_id=%s, s3_key=%s",
+                    issuance_task_id,
+                    s3_key,
+                )
+                await _mark_failure(
+                    issuance_task_id, IssuanceErrorCodeEnum.SAVE_FAILED
+                )
+                return
+
             logger.info(
                 "등기부등본 발급 성공: issuance_task_id=%s, s3_key=%s",
                 issuance_task_id,
                 s3_key,
             )
-        except DuplicatePaymentError:
-            logger.warning("중복결제 감지: issuance_task_id=%s", issuance_task_id)
-            await _save_failure(
-                issuance_task_id, IssuanceErrorCodeEnum.DUPLICATE_PAYMENT
-            )
         finally:
-            bot.quit()
+            _quit_bot_safely(bot, issuance_task_id)
 
 
 async def _issue_ledger_task_async(issuance_task_id: str) -> None:
@@ -325,33 +412,79 @@ async def _issue_ledger_task_async(issuance_task_id: str) -> None:
     nest_id = str(nest_uuid)
 
     with tempfile.TemporaryDirectory() as tmp_dir:
-        bot = BuildingLedgerBot(headless=True, pdf_dir=tmp_dir)
         try:
-            pdf_path = bot.run(address)
+            bot = BuildingLedgerBot(headless=True, pdf_dir=tmp_dir)
+        except Exception:
+            logger.exception(
+                "건축물대장 자동 발급 bot 초기화 실패: issuance_task_id=%s",
+                issuance_task_id,
+            )
+            await _mark_failure(
+                issuance_task_id, IssuanceErrorCodeEnum.AUTOMATION_FAILED
+            )
+            return
+
+        try:
+            try:
+                pdf_path = bot.run(address)
+            except Exception:
+                logger.exception(
+                    "건축물대장 자동 발급 중 예외 발생: issuance_task_id=%s",
+                    issuance_task_id,
+                )
+                await _mark_failure(
+                    issuance_task_id, IssuanceErrorCodeEnum.AUTOMATION_FAILED
+                )
+                return
 
             if not pdf_path:
                 logger.error(
                     "건축물대장 발급 실패 (pdf_path=None): %s", issuance_task_id
                 )
-                await _save_failure(issuance_task_id, IssuanceErrorCodeEnum.UNKNOWN)
+                await _mark_failure(
+                    issuance_task_id, IssuanceErrorCodeEnum.AUTOMATION_FAILED
+                )
                 return
 
             s3_key = build_s3_key(nest_id, "ledger", bot.timestamp)
-            upload_file(pdf_path, s3_key)
+            try:
+                upload_file(pdf_path, s3_key)
+            except Exception:
+                logger.exception(
+                    "건축물대장 S3 업로드 실패: issuance_task_id=%s, s3_key=%s",
+                    issuance_task_id,
+                    s3_key,
+                )
+                await _mark_failure(
+                    issuance_task_id, IssuanceErrorCodeEnum.UPLOAD_FAILED
+                )
+                return
 
-            await _save_success(
-                issuance_task_id,
-                nest_uuid,
-                DocumentTypeEnum.LEDGER,
-                s3_key,
-            )
+            try:
+                await _save_success(
+                    issuance_task_id,
+                    nest_uuid,
+                    DocumentTypeEnum.LEDGER,
+                    s3_key,
+                )
+            except Exception:
+                logger.exception(
+                    "건축물대장 발급 결과 저장 실패: issuance_task_id=%s, s3_key=%s",
+                    issuance_task_id,
+                    s3_key,
+                )
+                await _mark_failure(
+                    issuance_task_id, IssuanceErrorCodeEnum.SAVE_FAILED
+                )
+                return
+
             logger.info(
                 "건축물대장 발급 성공: issuance_task_id=%s, s3_key=%s",
                 issuance_task_id,
                 s3_key,
             )
         finally:
-            bot.quit()
+            _quit_bot_safely(bot, issuance_task_id)
 
 
 @shared_task(

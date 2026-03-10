@@ -97,7 +97,7 @@ async def request_issuance(
         )
     except Exception as exc:
         issuance_task.status = TaskStatusEnum.FAILED
-        issuance_task.error_code = IssuanceErrorCodeEnum.UNKNOWN
+        issuance_task.error_code = IssuanceErrorCodeEnum.DISPATCH_FAILED
         await db.commit()
         logger.exception(
             "Issuance dispatch failed: issuance_task_id=%s, doc_type=%s",

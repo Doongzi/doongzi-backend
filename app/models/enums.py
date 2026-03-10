@@ -75,4 +75,8 @@ class TaskStatusEnum(KoreanEnum):
 
 class IssuanceErrorCodeEnum(KoreanEnum):
     DUPLICATE_PAYMENT = ("DUPLICATE_PAYMENT", "중복결제")
+    AUTOMATION_FAILED = ("AUTOMATION_FAILED", "자동 발급 실패")
+    UPLOAD_FAILED = ("UPLOAD_FAILED", "파일 업로드 실패")
+    SAVE_FAILED = ("SAVE_FAILED", "발급 결과 저장 실패")
+    DISPATCH_FAILED = ("DISPATCH_FAILED", "발급 태스크 전송 실패")
     UNKNOWN = ("UNKNOWN", "알 수 없는 오류")
