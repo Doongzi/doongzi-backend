@@ -10,6 +10,7 @@ from app.domains.checklist.exceptions import (
     NestNotFoundException,
     NestPermissionException,
 )
+from app.domains.checklist.tasks import issue_ledger_task, issue_registry_task
 from app.models.enums import DocumentTypeEnum, IssuanceErrorCodeEnum, TaskStatusEnum
 from app.models.issuance import IssuanceTask
 from app.models.nest import Nest
@@ -19,6 +20,10 @@ ACTIVE_ISSUANCE_TASK_STATUSES = (
     TaskStatusEnum.PENDING,
     TaskStatusEnum.PROCESSING,
 )
+ISSUANCE_TASK_DISPATCHERS = {
+    DocumentTypeEnum.REGISTRY: issue_registry_task,
+    DocumentTypeEnum.LEDGER: issue_ledger_task,
+}
 
 
 async def request_issuance(
@@ -87,14 +92,9 @@ async def request_issuance(
     await db.refresh(issuance_task)
 
     try:
-        if doc_type == DocumentTypeEnum.REGISTRY:
-            from app.domains.checklist.tasks import issue_registry_task
-
-            celery_result = issue_registry_task.delay(str(issuance_task.id))
-        else:
-            from app.domains.checklist.tasks import issue_ledger_task
-
-            celery_result = issue_ledger_task.delay(str(issuance_task.id))
+        celery_result = ISSUANCE_TASK_DISPATCHERS[doc_type].delay(
+            str(issuance_task.id)
+        )
     except Exception as exc:
         issuance_task.status = TaskStatusEnum.FAILED
         issuance_task.error_code = IssuanceErrorCodeEnum.UNKNOWN

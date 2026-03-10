@@ -12,6 +12,7 @@ from app.domains.checklist.services.issuance_service import (
     get_issuance_status,
     request_issuance,
 )
+from app.models.analysis import File as FileModel
 from app.models.enums import DocumentTypeEnum, TaskStatusEnum
 
 router = APIRouter()
@@ -106,8 +107,6 @@ async def get_registry_issue_status(
 
     file_url: str | None = None
     if issuance_task.status == TaskStatusEnum.SUCCESS and issuance_task.file_id:
-        from app.models.analysis import File as FileModel
-
         file_record = await db.get(FileModel, issuance_task.file_id)
         if file_record:
             file_url = generate_presigned_url(file_record.s3_url)
@@ -211,8 +210,6 @@ async def get_ledger_issue_status(
 
     file_url: str | None = None
     if issuance_task.status == TaskStatusEnum.SUCCESS and issuance_task.file_id:
-        from app.models.analysis import File as FileModel
-
         file_record = await db.get(FileModel, issuance_task.file_id)
         if file_record:
             file_url = generate_presigned_url(file_record.s3_url)
