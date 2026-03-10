@@ -53,5 +53,5 @@ class IssuanceTask(Base, TimestampMixin):
         Enum(IssuanceErrorCodeEnum, native_enum=False)
     )
 
-    nest: Mapped["Nest"] = relationship()
-    file: Mapped["File | None"] = relationship()
+    nest: Mapped["Nest"] = relationship(back_populates="issuance_tasks")
+    file: Mapped["File | None"] = relationship(back_populates="issuance_tasks")
