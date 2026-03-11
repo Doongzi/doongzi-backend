@@ -84,6 +84,13 @@ class SignUpData(BaseModel):
     url: str = Field(..., description="가입 성공 후 리다이렉트할 프론트엔드 URL")
 
 
+# 소셜 로그인 (회원가입 포함)
+class SocialLoginRequest(BaseModel):
+    id_token: str = Field(
+        ..., description="소셜 프로바이더(Google 등)로부터 발급받은 JWT ID 토큰"
+    )
+
+
 # 로그인
 class LoginRequest(BaseModel):
     email: EmailStr = Field(..., description="로그인할 이메일 주소")

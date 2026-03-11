@@ -13,6 +13,7 @@ if TYPE_CHECKING:
     from .user import User
     from .checklist import ChecklistStatus, ChecklistItem
     from .analysis import File, LLMReport
+    from .issuance import IssuanceTask
 
 
 class PropertyType(Base):
@@ -54,6 +55,9 @@ class Nest(Base, TimestampMixin):
     # 특정 둥지에 속한 사용자 정보, 체크리스트 진행 상황 정보, 파일 정보, AI 보고서 정보 (양방향)
     user: Mapped["User"] = relationship(back_populates="nests")
     statuses: Mapped[list["ChecklistStatus"]] = relationship(
+        back_populates="nest", cascade="all, delete-orphan"
+    )
+    issuance_tasks: Mapped[list["IssuanceTask"]] = relationship(
         back_populates="nest", cascade="all, delete-orphan"
     )
     files: Mapped[list["File"]] = relationship(back_populates="nest")

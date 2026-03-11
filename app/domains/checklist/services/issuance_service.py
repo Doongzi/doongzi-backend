@@ -1,58 +1,169 @@
-import uuid
 import logging
+import uuid
+from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import select
+from sqlalchemy import case, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import InternalServerErrorException
-from app.models.issuance import IssuanceTask
-from app.models.nest import Nest
-from app.models.enums import DocumentTypeEnum, TaskStatusEnum, IssuanceErrorCodeEnum
 from app.domains.checklist.exceptions import (
+    IssuanceTaskNotFoundException,
     NestNotFoundException,
     NestPermissionException,
-    IssuanceTaskNotFoundException,
 )
+from app.domains.checklist.tasks import issue_ledger_task, issue_registry_task
+from app.models.enums import DocumentTypeEnum, IssuanceErrorCodeEnum, TaskStatusEnum
+from app.models.issuance import IssuanceTask
+from app.models.nest import Nest
 
-logger = logging.getLogger(__name__)
+logger = logging.getLogger("checklist.issuance.service")
+PENDING_ISSUANCE_TASK_TIMEOUT = timedelta(minutes=5)
+ISSUANCE_TASK_DISPATCHERS = {
+    DocumentTypeEnum.REGISTRY: issue_registry_task,
+    DocumentTypeEnum.LEDGER: issue_ledger_task,
+}
+
+
+def _is_stale_pending_task(issuance_task: IssuanceTask, now: datetime) -> bool:
+    """
+    Input:
+        - issuance_task (IssuanceTask): stale 여부를 확인할 발급 작업 레코드
+        - now (datetime): 현재 UTC 기준 시각
+
+    Output:
+        - bool: PENDING 상태 작업이 stale timeout을 초과했으면 True
+
+    Exception:
+        - 없음
+
+    Description:
+        - PENDING 상태가 아니면 stale 검사 대상이 아니므로 False를 반환합니다.
+        - `created_at`이 naive datetime이면 UTC로 간주해 비교합니다.
+        - 현재 시각과 생성 시각 차이가 `PENDING_ISSUANCE_TASK_TIMEOUT` 이상이면 stale로 판단합니다.
+    """
+    if issuance_task.status != TaskStatusEnum.PENDING:
+        return False
+
+    created_at = issuance_task.created_at
+    if created_at.tzinfo is None:
+        created_at = created_at.replace(tzinfo=timezone.utc)
+
+    return now - created_at >= PENDING_ISSUANCE_TASK_TIMEOUT
 
 
 async def request_issuance(
     db: AsyncSession,
     nest_id: uuid.UUID,
-    user_id: uuid.UUID | None,
+    user_id: uuid.UUID,
     doc_type: DocumentTypeEnum,
 ) -> IssuanceTask:
     """
-    발급 태스크를 생성하고 Celery 태스크를 dispatch합니다.
-
     Input:
-        db (AsyncSession): 비동기 데이터베이스 세션
-        nest_id (UUID): 발급 대상 둥지 ID
-        user_id (UUID | None): 요청 사용자 ID. None이면 소유권 검증 skip (JWT 미구현 시 임시)
-        doc_type (DocumentTypeEnum): 문서 종류 (REGISTRY | LEDGER)
+        - db (AsyncSession): 데이터베이스 비동기 세션
+        - nest_id (uuid.UUID): 발급 대상 둥지 ID
+        - user_id (uuid.UUID): 발급 요청 사용자 ID
+        - doc_type (DocumentTypeEnum): 발급할 문서 종류
 
     Output:
-        IssuanceTask: 생성된 발급 태스크 레코드
+        - IssuanceTask: 새로 생성했거나 재사용한 발급 작업 레코드
 
     Exception:
-        NestNotFoundException: 해당 nest_id의 둥지가 없을 경우
-        NestPermissionException: 해당 둥지가 요청 사용자의 것이 아닐 경우
+        - NestNotFoundException(404): 대상 둥지를 찾을 수 없는 경우
+        - NestPermissionException(403): 요청 사용자가 둥지 소유자가 아닌 경우
+        - InternalServerErrorException(500): Celery 작업 dispatch에 실패한 경우
 
     Description:
-        - IssuanceTask(PENDING) 레코드를 생성하고 Celery 태스크를 dispatch합니다.
-        - celery_task_id는 dispatch 후 저장합니다.
-        - 태스크 import는 순환 참조 방지를 위해 지연 import합니다.
+        - 둥지 존재 여부와 소유 권한을 먼저 검증합니다.
+        - 같은 둥지와 문서 타입에 대해 PROCESSING 작업이 있으면 해당 작업을 재사용합니다.
+        - PENDING 작업이 있으면 stale 여부를 다시 확인해 재사용하거나 FAILED로 마감합니다.
+        - 재사용 가능한 작업이 없으면 새 `IssuanceTask`를 생성하고 Celery 발급 작업을 dispatch합니다.
     """
-    # 둥지 존재 확인 + 소유권 검증
-    nest = await db.get(Nest, nest_id)
+    nest_result = await db.execute(
+        select(Nest).where(Nest.id == nest_id).with_for_update()
+    )
+    nest = nest_result.scalar_one_or_none()
     if not nest:
         raise NestNotFoundException()
-    # TODO: JWT 인증 구현 후 user_id=None 분기 제거 — 항상 소유권 검증
-    if user_id is not None and nest.user_id != user_id:
+    if nest.user_id != user_id:
         raise NestPermissionException()
 
-    # IssuanceTask 레코드 생성 후 먼저 commit해서 워커가 항상 조회 가능하게 합니다.
+    active_task_result = await db.execute(
+        select(IssuanceTask)
+        .where(
+            IssuanceTask.nest_id == nest_id,
+            IssuanceTask.document_type == doc_type,
+            IssuanceTask.status.in_(
+                (TaskStatusEnum.PROCESSING, TaskStatusEnum.PENDING)
+            ),
+        )
+        .order_by(
+            case(
+                (IssuanceTask.status == TaskStatusEnum.PROCESSING, 0),
+                else_=1,
+            ),
+            IssuanceTask.created_at.desc(),
+        )
+        .limit(1)
+    )
+    active_task = active_task_result.scalar_one_or_none()
+    if active_task is not None:
+        if active_task.status == TaskStatusEnum.PROCESSING:
+            logger.info(
+                "Reusing processing issuance task: nest_id=%s, doc_type=%s, task_id=%s",
+                nest_id,
+                doc_type,
+                active_task.id,
+            )
+            return active_task
+
+        now = datetime.now(timezone.utc)
+        if not _is_stale_pending_task(active_task, now):
+            logger.info(
+                "Reusing pending issuance task: nest_id=%s, doc_type=%s, task_id=%s",
+                nest_id,
+                doc_type,
+                active_task.id,
+            )
+            return active_task
+
+        stale_pending_task_result = await db.execute(
+            select(IssuanceTask)
+            .where(IssuanceTask.id == active_task.id)
+            .with_for_update()
+        )
+        stale_pending_task = stale_pending_task_result.scalar_one_or_none()
+        if stale_pending_task is not None:
+            if stale_pending_task.status == TaskStatusEnum.PROCESSING:
+                logger.info(
+                    "Reusing processing issuance task after stale recheck: nest_id=%s, doc_type=%s, task_id=%s",
+                    nest_id,
+                    doc_type,
+                    stale_pending_task.id,
+                )
+                return stale_pending_task
+
+            if (
+                stale_pending_task.status == TaskStatusEnum.PENDING
+                and _is_stale_pending_task(stale_pending_task, now)
+            ):
+                logger.warning(
+                    "Failing stale pending issuance task before reissue: nest_id=%s, doc_type=%s, task_id=%s, created_at=%s",
+                    nest_id,
+                    doc_type,
+                    stale_pending_task.id,
+                    stale_pending_task.created_at,
+                )
+                stale_pending_task.status = TaskStatusEnum.FAILED
+                stale_pending_task.error_code = IssuanceErrorCodeEnum.STALE_PENDING
+            elif stale_pending_task.status == TaskStatusEnum.PENDING:
+                logger.info(
+                    "Reusing pending issuance task after stale recheck: nest_id=%s, doc_type=%s, task_id=%s",
+                    nest_id,
+                    doc_type,
+                    stale_pending_task.id,
+                )
+                return stale_pending_task
+
     issuance_task = IssuanceTask(
         nest_id=nest_id,
         document_type=doc_type,
@@ -63,32 +174,24 @@ async def request_issuance(
     await db.refresh(issuance_task)
 
     try:
-        # Celery 태스크 dispatch (순환 참조 방지를 위해 지연 import)
-        if doc_type == DocumentTypeEnum.REGISTRY:
-            from app.domains.checklist.tasks import issue_registry_task
-
-            celery_result = issue_registry_task.delay(str(issuance_task.id))
-        else:
-            from app.domains.checklist.tasks import issue_ledger_task
-
-            celery_result = issue_ledger_task.delay(str(issuance_task.id))
+        celery_result = ISSUANCE_TASK_DISPATCHERS[doc_type].delay(str(issuance_task.id))
     except Exception as exc:
         issuance_task.status = TaskStatusEnum.FAILED
-        issuance_task.error_code = IssuanceErrorCodeEnum.UNKNOWN
+        issuance_task.error_code = IssuanceErrorCodeEnum.DISPATCH_FAILED
         await db.commit()
         logger.exception(
-            "발급 태스크 dispatch 실패: issuance_task_id=%s, doc_type=%s",
+            "Issuance dispatch failed: issuance_task_id=%s, doc_type=%s",
             issuance_task.id,
             doc_type,
         )
-        raise InternalServerErrorException("발급 태스크 생성에 실패했습니다.") from exc
+        raise InternalServerErrorException("발급 작업 생성에 실패했습니다.") from exc
 
     issuance_task.celery_task_id = celery_result.id
     await db.commit()
     await db.refresh(issuance_task)
 
     logger.info(
-        "발급 태스크 생성: issuance_task_id=%s, doc_type=%s, celery_task_id=%s",
+        "Issuance task created: issuance_task_id=%s, doc_type=%s, celery_task_id=%s",
         issuance_task.id,
         doc_type,
         celery_result.id,
@@ -100,32 +203,33 @@ async def get_issuance_status(
     db: AsyncSession,
     nest_id: uuid.UUID,
     task_id: uuid.UUID,
-    user_id: uuid.UUID | None,
+    user_id: uuid.UUID,
+    doc_type: DocumentTypeEnum,
 ) -> IssuanceTask:
     """
-    발급 태스크의 현재 상태를 조회합니다.
-
     Input:
-        db (AsyncSession): 비동기 데이터베이스 세션
-        nest_id (UUID): 둥지 ID (소유권 검증용)
-        task_id (UUID): 조회할 IssuanceTask ID
-        user_id (UUID | None): 요청 사용자 ID. None이면 소유권 검증 skip (JWT 미구현 시 임시)
+        - db (AsyncSession): 데이터베이스 비동기 세션
+        - nest_id (uuid.UUID): 발급 대상 둥지 ID
+        - task_id (uuid.UUID): 조회할 발급 작업 ID
+        - user_id (uuid.UUID): 조회 요청 사용자 ID
+        - doc_type (DocumentTypeEnum): 조회할 문서 종류
 
     Output:
-        IssuanceTask: 조회된 발급 태스크 레코드
+        - IssuanceTask: 조회된 발급 작업 레코드
 
     Exception:
-        IssuanceTaskNotFoundException: 해당 task_id의 태스크가 없을 경우
-        NestPermissionException: 해당 둥지가 요청 사용자의 것이 아닐 경우
+        - IssuanceTaskNotFoundException(404): task_id가 없거나 nest/doc_type과 일치하지 않는 경우
+        - NestPermissionException(403): 요청 사용자가 둥지 소유자가 아닌 경우
 
     Description:
-        - FE 폴링에서 호출됩니다.
-        - file_id가 있으면 caller가 pre-signed URL을 생성해서 응답합니다.
+        - `task_id`, `nest_id`, `doc_type`이 모두 일치하는 발급 작업을 조회합니다.
+        - 작업 존재 확인 후 둥지 소유 권한을 다시 검증해 다른 사용자의 상태 조회를 차단합니다.
     """
     result = await db.execute(
         select(IssuanceTask).where(
             IssuanceTask.id == task_id,
             IssuanceTask.nest_id == nest_id,
+            IssuanceTask.document_type == doc_type,
         )
     )
     issuance_task = result.scalar_one_or_none()
@@ -133,10 +237,8 @@ async def get_issuance_status(
     if not issuance_task:
         raise IssuanceTaskNotFoundException()
 
-    # TODO: JWT 인증 구현 후 user_id=None 분기 제거 — 항상 소유권 검증
-    if user_id is not None:
-        nest = await db.get(Nest, nest_id)
-        if not nest or nest.user_id != user_id:
-            raise NestPermissionException()
+    nest = await db.get(Nest, nest_id)
+    if not nest or nest.user_id != user_id:
+        raise NestPermissionException()
 
     return issuance_task

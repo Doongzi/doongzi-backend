@@ -25,10 +25,10 @@ import logging
 import os
 import re
 import shutil
+import tempfile
 import time
 from collections.abc import Callable
 
-from dotenv import find_dotenv, load_dotenv
 from selenium import webdriver
 from selenium.common.exceptions import TimeoutException
 from selenium.webdriver.chrome.options import Options
@@ -40,7 +40,7 @@ from selenium.webdriver.support import expected_conditions as EC
 from selenium.webdriver.support.ui import WebDriverWait
 from webdriver_manager.chrome import ChromeDriverManager
 
-load_dotenv(find_dotenv(".env.local"))
+from app.core.config import get_settings
 
 
 class BuildingLedgerBot:
@@ -61,7 +61,7 @@ class BuildingLedgerBot:
         """봇을 초기화한다.
 
         Input:
-            headless (bool): 브라우저 헤드리스 모드 여부 (기본값: False, 개발 중 화면 확인용)
+            headless (bool): 브라우저 헤드리스 모드 여부 (기본값: True, 개발 중 화면 확인용)
             pdf_dir (str | None): PDF 저장 디렉토리 (기본값: None → ~/Downloads)
 
         Output:
@@ -83,8 +83,8 @@ class BuildingLedgerBot:
         )
         self.timestamp = time.strftime("%Y%m%d_%H%M%S")
         self.session_dir = os.path.join(
-            os.path.dirname(__file__),
-            "debug_outputs",
+            tempfile.gettempdir(),
+            "doongzi_debug_outputs",
             f"building_ledger_{self.timestamp}",
         )
         os.makedirs(self.session_dir, exist_ok=True)
@@ -348,8 +348,9 @@ class BuildingLedgerBot:
         # 5단계: ID/PW 입력 후 로그인 제출
         # 환경변수: EAIS_ID, EAIS_PASSWORD
         def step5():
-            eais_id = os.environ.get("EAIS_ID")
-            eais_pw = os.environ.get("EAIS_PASSWORD")
+            settings = get_settings()
+            eais_id = settings.EAIS_ID
+            eais_pw = settings.EAIS_PASSWORD
             if not eais_id or not eais_pw:
                 raise ValueError(
                     "환경변수 EAIS_ID 또는 EAIS_PASSWORD가 설정되지 않았습니다."

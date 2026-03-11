@@ -97,6 +97,37 @@ async def test_request_issuance_registry_success(db_session: AsyncSession) -> No
 
 
 @pytest.mark.asyncio
+async def test_request_issuance_reuses_active_task(db_session: AsyncSession) -> None:
+    user = await _create_user(db_session, "issuance-service-reuse@example.com")
+    nest = await _create_nest(db_session, user.id)
+
+    existing_task = IssuanceTask(
+        nest_id=nest.id,
+        document_type=DocumentTypeEnum.REGISTRY,
+        status=TaskStatusEnum.PENDING,
+    )
+    db_session.add(existing_task)
+    await db_session.commit()
+
+    with patch("app.domains.checklist.tasks.issue_registry_task.delay") as mock_delay:
+        issuance_task = await request_issuance(
+            db=db_session,
+            nest_id=nest.id,
+            user_id=user.id,
+            doc_type=DocumentTypeEnum.REGISTRY,
+        )
+
+    assert issuance_task.id == existing_task.id
+    mock_delay.assert_not_called()
+
+    result = await db_session.execute(
+        select(IssuanceTask).where(IssuanceTask.nest_id == nest.id)
+    )
+    saved_tasks = result.scalars().all()
+    assert len(saved_tasks) == 1
+
+
+@pytest.mark.asyncio
 async def test_request_issuance_marks_failed_when_dispatch_fails(
     db_session: AsyncSession,
 ) -> None:
@@ -123,7 +154,7 @@ async def test_request_issuance_marks_failed_when_dispatch_fails(
     )
     saved = result.scalar_one()
     assert saved.status == TaskStatusEnum.FAILED
-    assert saved.error_code == IssuanceErrorCodeEnum.UNKNOWN
+    assert saved.error_code == IssuanceErrorCodeEnum.DISPATCH_FAILED
     assert saved.celery_task_id is None
 
 
@@ -141,6 +172,21 @@ async def test_request_issuance_raises_when_nest_not_found(
 
 
 @pytest.mark.asyncio
+async def test_request_issuance_checks_owner(db_session: AsyncSession) -> None:
+    owner = await _create_user(db_session, "issuance-owner@example.com")
+    other = await _create_user(db_session, "issuance-other@example.com")
+    nest = await _create_nest(db_session, owner.id)
+
+    with pytest.raises(NestPermissionException):
+        await request_issuance(
+            db=db_session,
+            nest_id=nest.id,
+            user_id=other.id,
+            doc_type=DocumentTypeEnum.REGISTRY,
+        )
+
+
+@pytest.mark.asyncio
 async def test_get_issuance_status_raises_when_task_not_found(
     db_session: AsyncSession,
 ) -> None:
@@ -149,14 +195,40 @@ async def test_get_issuance_status_raises_when_task_not_found(
             db=db_session,
             nest_id=uuid.uuid4(),
             task_id=uuid.uuid4(),
-            user_id=None,
+            user_id=uuid.uuid4(),
+            doc_type=DocumentTypeEnum.REGISTRY,
+        )
+
+
+@pytest.mark.asyncio
+async def test_get_issuance_status_raises_when_doc_type_mismatches(
+    db_session: AsyncSession,
+) -> None:
+    user = await _create_user(db_session, "issuance-mismatch@example.com")
+    nest = await _create_nest(db_session, user.id)
+
+    issuance_task = IssuanceTask(
+        nest_id=nest.id,
+        document_type=DocumentTypeEnum.REGISTRY,
+        status=TaskStatusEnum.PENDING,
+    )
+    db_session.add(issuance_task)
+    await db_session.commit()
+
+    with pytest.raises(IssuanceTaskNotFoundException):
+        await get_issuance_status(
+            db=db_session,
+            nest_id=nest.id,
+            task_id=issuance_task.id,
+            user_id=user.id,
+            doc_type=DocumentTypeEnum.LEDGER,
         )
 
 
 @pytest.mark.asyncio
 async def test_get_issuance_status_checks_owner(db_session: AsyncSession) -> None:
-    owner = await _create_user(db_session, "issuance-owner@example.com")
-    other = await _create_user(db_session, "issuance-other@example.com")
+    owner = await _create_user(db_session, "issuance-status-owner@example.com")
+    other = await _create_user(db_session, "issuance-status-other@example.com")
     nest = await _create_nest(db_session, owner.id)
 
     issuance_task = IssuanceTask(
@@ -173,4 +245,31 @@ async def test_get_issuance_status_checks_owner(db_session: AsyncSession) -> Non
             nest_id=nest.id,
             task_id=issuance_task.id,
             user_id=other.id,
+            doc_type=DocumentTypeEnum.REGISTRY,
         )
+
+
+@pytest.mark.asyncio
+async def test_get_issuance_status_returns_task_for_owner(
+    db_session: AsyncSession,
+) -> None:
+    owner = await _create_user(db_session, "issuance-status-success@example.com")
+    nest = await _create_nest(db_session, owner.id)
+
+    issuance_task = IssuanceTask(
+        nest_id=nest.id,
+        document_type=DocumentTypeEnum.LEDGER,
+        status=TaskStatusEnum.SUCCESS,
+    )
+    db_session.add(issuance_task)
+    await db_session.commit()
+
+    found = await get_issuance_status(
+        db=db_session,
+        nest_id=nest.id,
+        task_id=issuance_task.id,
+        user_id=owner.id,
+        doc_type=DocumentTypeEnum.LEDGER,
+    )
+
+    assert found.id == issuance_task.id

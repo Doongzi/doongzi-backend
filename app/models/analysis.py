@@ -11,6 +11,7 @@ from .base import TimestampMixin, Base
 # Nest 모델과의 순환 참조를 방지하기 위한 설정
 if TYPE_CHECKING:
     from .nest import Nest
+    from .issuance import IssuanceTask
 
 
 class File(Base, TimestampMixin):
@@ -35,6 +36,7 @@ class File(Base, TimestampMixin):
 
     # 특정 파일에 속한 둥지 정보와 AI 보고서 정보 (양방향)
     nest: Mapped["Nest | None"] = relationship(back_populates="files")
+    issuance_tasks: Mapped[list["IssuanceTask"]] = relationship(back_populates="file")
     reports: Mapped[list["LLMReport"]] = relationship(
         back_populates="file", cascade="all, delete-orphan"
     )

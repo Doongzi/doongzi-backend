@@ -38,6 +38,7 @@ jobs:
           JUSO_API_KEY: ${{ secrets.JUSO_API_KEY }}
           KHUG_PRESALE_API_KEY: ${{ secrets.KHUG_PRESALE_API_KEY }}
           SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
+          GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
         run: |
           docker compose --env-file .env.local -f deploy/docker-compose.yml -f deploy/docker-compose.local.yml up -d --wait app db redis
 

@@ -38,6 +38,9 @@ class Settings(BaseSettings):
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 60 * 24  # 24시간
     REFRESH_TOKEN_EXPIRE_DAYS: int = 7
 
+    # 소셜 로그인
+    GOOGLE_CLIENT_ID: str
+
     # 이메일 발송 - SMTP 설정
     SMTP_HOST: str = "smtp.gmail.com"
     SMTP_PORT: int = 587
