@@ -9,6 +9,8 @@ from .enums import (
     RiskLevelEnum,
     UserRoleEnum,
     EmailPurposeEnum,
+    TaskStatusEnum,
+    IssuanceErrorCodeEnum,
 )
 
 from .user import User, Issue
@@ -16,6 +18,7 @@ from .nest import Nest, PropertyType, TypeItemMapping
 from .checklist import ChecklistItem, ChecklistStatus
 from .analysis import File, LLMReport
 from .price import TradePrice, UnderwaterRiskReport
+from .issuance import IssuanceTask
 
 __all__ = [
     "Base",
@@ -29,6 +32,8 @@ __all__ = [
     "RiskLevelEnum",
     "UserRoleEnum",
     "EmailPurposeEnum",
+    "TaskStatusEnum",
+    "IssuanceErrorCodeEnum",
     # Models
     "User",
     "Issue",
@@ -41,4 +46,5 @@ __all__ = [
     "LLMReport",
     "TradePrice",
     "UnderwaterRiskReport",
+    "IssuanceTask",
 ]

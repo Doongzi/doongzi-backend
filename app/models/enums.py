@@ -64,3 +64,20 @@ class UserRoleEnum(KoreanEnum):
 class EmailPurposeEnum(KoreanEnum):
     SIGNUP = ("SIGNUP", "회원가입")
     PASSWORD_RESET = ("PASSWORD_RESET", "비밀번호 재설정")
+
+
+class TaskStatusEnum(KoreanEnum):
+    PENDING = ("PENDING", "대기 중")
+    PROCESSING = ("PROCESSING", "처리 중")
+    SUCCESS = ("SUCCESS", "완료")
+    FAILED = ("FAILED", "실패")
+
+
+class IssuanceErrorCodeEnum(KoreanEnum):
+    DUPLICATE_PAYMENT = ("DUPLICATE_PAYMENT", "중복결제")
+    STALE_PENDING = ("STALE_PENDING", "대기 태스크 시간 초과")
+    AUTOMATION_FAILED = ("AUTOMATION_FAILED", "자동 발급 실패")
+    UPLOAD_FAILED = ("UPLOAD_FAILED", "파일 업로드 실패")
+    SAVE_FAILED = ("SAVE_FAILED", "발급 결과 저장 실패")
+    DISPATCH_FAILED = ("DISPATCH_FAILED", "발급 태스크 전송 실패")
+    UNKNOWN = ("UNKNOWN", "알 수 없는 오류")

@@ -174,6 +174,27 @@ class NotFoundException(AppBaseException):
         super().__init__(status_code=status.HTTP_404_NOT_FOUND, detail=detail)
 
 
+class ForbiddenException(AppBaseException):
+    """
+    403 Forbidden 상황을 위한 예외 클래스입니다.
+
+    Input:
+        detail (str): 에러 상세 메시지 (기본값: "접근 권한이 없습니다.")
+
+    Output:
+        None: 결과값 없음
+
+    Exception:
+        None: 발생 가능한 예외 상황 없음
+
+    Description:
+        - 인증은 됐지만, 요청한 리소스에 대한 권한이 없는 경우 사용합니다.
+    """
+
+    def __init__(self, detail: str = "접근 권한이 없습니다."):
+        super().__init__(status_code=status.HTTP_403_FORBIDDEN, detail=detail)
+
+
 class TooManyRequestsException(AppBaseException):
     """
     429 Too Many Requests 상황을 위한 예외 클래스입니다.

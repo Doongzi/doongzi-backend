@@ -1,0 +1,57 @@
+from __future__ import annotations
+from typing import TYPE_CHECKING
+import uuid
+from sqlalchemy import String, ForeignKey, Enum, text
+from sqlalchemy.dialects.postgresql import UUID
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+
+from .enums import DocumentTypeEnum, TaskStatusEnum, IssuanceErrorCodeEnum
+from .base import TimestampMixin, Base
+
+if TYPE_CHECKING:
+    from .nest import Nest
+    from .analysis import File
+
+
+class IssuanceTask(Base, TimestampMixin):
+    """
+    등기부등본/건축물대장 자동 발급 비동기 태스크의 상태를 추적하는 모델입니다.
+
+    Description:
+        - Celery 태스크가 시작되면 PENDING으로 생성되고, 완료/실패 시 상태가 업데이트됩니다.
+        - 성공 시 file_id에 발급된 파일 레코드가 연결됩니다.
+        - 실패 시 error_code에 실패 원인이 기록됩니다.
+    """
+
+    __tablename__ = "issuance_task"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        primary_key=True,
+        default=uuid.uuid4,
+        server_default=text("gen_random_uuid()"),
+    )
+    # 둥지 삭제 시 발급 태스크도 함께 삭제
+    nest_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("nest.id", ondelete="CASCADE")
+    )
+    # Celery 태스크 dispatch 후 저장 (dispatch 전에는 None)
+    celery_task_id: Mapped[str | None] = mapped_column(String(255))
+
+    status: Mapped[TaskStatusEnum] = mapped_column(
+        Enum(TaskStatusEnum, native_enum=False),
+        default=TaskStatusEnum.PENDING,
+    )
+    document_type: Mapped[DocumentTypeEnum] = mapped_column(
+        Enum(DocumentTypeEnum, native_enum=False)
+    )
+    # 발급 완료 시 생성된 File 레코드 연결. File 삭제 시 참조만 해제 (SET NULL)
+    file_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("file.id", ondelete="SET NULL")
+    )
+    error_code: Mapped[IssuanceErrorCodeEnum | None] = mapped_column(
+        Enum(IssuanceErrorCodeEnum, native_enum=False)
+    )
+
+    nest: Mapped["Nest"] = relationship(back_populates="issuance_tasks")
+    file: Mapped["File | None"] = relationship(back_populates="issuance_tasks")

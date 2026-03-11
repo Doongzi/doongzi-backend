@@ -40,6 +40,9 @@ htmlcov/
 tests/
 test.http
 api.http
+debug_outputs/
+*/debug_outputs/
+**/debug_outputs/
 
 deploy/
 docker-compose*.yml
