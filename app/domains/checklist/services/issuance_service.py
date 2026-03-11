@@ -16,7 +16,7 @@ from app.models.enums import DocumentTypeEnum, IssuanceErrorCodeEnum, TaskStatus
 from app.models.issuance import IssuanceTask
 from app.models.nest import Nest
 
-logger = logging.getLogger(__name__)
+logger = logging.getLogger("checklist.issuance.service")
 PENDING_ISSUANCE_TASK_TIMEOUT = timedelta(minutes=5)
 ISSUANCE_TASK_DISPATCHERS = {
     DocumentTypeEnum.REGISTRY: issue_registry_task,
@@ -25,7 +25,22 @@ ISSUANCE_TASK_DISPATCHERS = {
 
 
 def _is_stale_pending_task(issuance_task: IssuanceTask, now: datetime) -> bool:
-    """Return whether a pending issuance task has exceeded the stale timeout."""
+    """
+    Input:
+        - issuance_task (IssuanceTask): stale 여부를 확인할 발급 작업 레코드
+        - now (datetime): 현재 UTC 기준 시각
+
+    Output:
+        - bool: PENDING 상태 작업이 stale timeout을 초과했으면 True
+
+    Exception:
+        - 없음
+
+    Description:
+        - PENDING 상태가 아니면 stale 검사 대상이 아니므로 False를 반환합니다.
+        - `created_at`이 naive datetime이면 UTC로 간주해 비교합니다.
+        - 현재 시각과 생성 시각 차이가 `PENDING_ISSUANCE_TASK_TIMEOUT` 이상이면 stale로 판단합니다.
+    """
     if issuance_task.status != TaskStatusEnum.PENDING:
         return False
 
@@ -44,23 +59,24 @@ async def request_issuance(
 ) -> IssuanceTask:
     """
     Input:
-        db (AsyncSession): 비동기 데이터베이스 세션
-        nest_id (uuid.UUID): 발급 대상 둥지 ID
-        user_id (uuid.UUID): 발급을 요청한 사용자 ID
-        doc_type (DocumentTypeEnum): 발급할 문서 종류
+        - db (AsyncSession): 데이터베이스 비동기 세션
+        - nest_id (uuid.UUID): 발급 대상 둥지 ID
+        - user_id (uuid.UUID): 발급 요청 사용자 ID
+        - doc_type (DocumentTypeEnum): 발급할 문서 종류
 
     Output:
-        IssuanceTask: 생성되었거나 재사용된 발급 태스크 레코드
+        - IssuanceTask: 새로 생성했거나 재사용한 발급 작업 레코드
 
     Exception:
-        NestNotFoundException(404): 대상 둥지를 찾을 수 없는 경우
-        NestPermissionException(403): 요청 사용자가 둥지 소유자가 아닌 경우
-        InternalServerErrorException(500): Celery 태스크 dispatch에 실패한 경우
+        - NestNotFoundException(404): 대상 둥지를 찾을 수 없는 경우
+        - NestPermissionException(403): 요청 사용자가 둥지 소유자가 아닌 경우
+        - InternalServerErrorException(500): Celery 작업 dispatch에 실패한 경우
 
     Description:
-        - 둥지 존재 여부와 소유권을 먼저 검증합니다.
-        - 동일 둥지/문서 타입에 대해 PENDING 또는 PROCESSING 상태의 활성 태스크가 있으면 재사용합니다.
-        - 활성 태스크가 없으면 새 IssuanceTask를 생성하고 Celery 발급 태스크를 dispatch합니다.
+        - 둥지 존재 여부와 소유 권한을 먼저 검증합니다.
+        - 같은 둥지와 문서 타입에 대해 PROCESSING 작업이 있으면 해당 작업을 재사용합니다.
+        - PENDING 작업이 있으면 stale 여부를 다시 확인해 재사용하거나 FAILED로 마감합니다.
+        - 재사용 가능한 작업이 없으면 새 `IssuanceTask`를 생성하고 Celery 발급 작업을 dispatch합니다.
     """
     nest_result = await db.execute(
         select(Nest).where(Nest.id == nest_id).with_for_update()
@@ -168,7 +184,7 @@ async def request_issuance(
             issuance_task.id,
             doc_type,
         )
-        raise InternalServerErrorException("발급 태스크 생성에 실패했습니다.") from exc
+        raise InternalServerErrorException("발급 작업 생성에 실패했습니다.") from exc
 
     issuance_task.celery_task_id = celery_result.id
     await db.commit()
@@ -192,22 +208,22 @@ async def get_issuance_status(
 ) -> IssuanceTask:
     """
     Input:
-        db (AsyncSession): 비동기 데이터베이스 세션
-        nest_id (uuid.UUID): 발급 대상 둥지 ID
-        task_id (uuid.UUID): 조회할 발급 태스크 ID
-        user_id (uuid.UUID): 조회를 요청한 사용자 ID
-        doc_type (DocumentTypeEnum): 조회할 문서 종류
+        - db (AsyncSession): 데이터베이스 비동기 세션
+        - nest_id (uuid.UUID): 발급 대상 둥지 ID
+        - task_id (uuid.UUID): 조회할 발급 작업 ID
+        - user_id (uuid.UUID): 조회 요청 사용자 ID
+        - doc_type (DocumentTypeEnum): 조회할 문서 종류
 
     Output:
-        IssuanceTask: 조회된 발급 태스크 레코드
+        - IssuanceTask: 조회된 발급 작업 레코드
 
     Exception:
-        IssuanceTaskNotFoundException(404): task_id가 없거나 nest/doc_type이 일치하지 않는 경우
-        NestPermissionException(403): 요청 사용자가 둥지 소유자가 아닌 경우
+        - IssuanceTaskNotFoundException(404): task_id가 없거나 nest/doc_type과 일치하지 않는 경우
+        - NestPermissionException(403): 요청 사용자가 둥지 소유자가 아닌 경우
 
     Description:
-        - task_id, nest_id, 문서 타입이 모두 일치하는 발급 태스크를 조회합니다.
-        - 태스크를 찾은 뒤 둥지 소유권을 다시 검증해 다른 사용자의 상태 조회를 차단합니다.
+        - `task_id`, `nest_id`, `doc_type`이 모두 일치하는 발급 작업을 조회합니다.
+        - 작업 존재 확인 후 둥지 소유 권한을 다시 검증해 다른 사용자의 상태 조회를 차단합니다.
     """
     result = await db.execute(
         select(IssuanceTask).where(

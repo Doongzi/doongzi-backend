@@ -1,7 +1,7 @@
 """
 체크리스트 문서 발급 Celery task 모음.
 
-등기부등본과 건축물대장 발급 task의 세션 초기화, 상태 전이, 성공/실패 저장을 담당한다.
+등기부등본과 건축물대장 발급 task의 세션 초기화, 상태 전이, 성공/실패 저장을 담당합니다.
 """
 
 import asyncio
@@ -29,7 +29,7 @@ from app.models.enums import DocumentTypeEnum, IssuanceErrorCodeEnum, TaskStatus
 from app.models.issuance import IssuanceTask
 from app.models.nest import Nest
 
-logger = logging.getLogger(__name__)
+logger = logging.getLogger("checklist.issuance.tasks")
 
 _task_engine = None
 _task_session_factory = None
@@ -37,7 +37,7 @@ _task_engine_pid = None
 
 
 class ClassifiedIssuanceTaskError(Exception):
-    """에러 코드와 함께 Celery on_failure까지 전달할 발급 task 예외."""
+    """에러 코드를 포함해 Celery `on_failure`까지 전달할 발급 task 예외."""
 
     def __init__(self, error_code: IssuanceErrorCodeEnum, message: str) -> None:
         super().__init__(message)
@@ -46,20 +46,18 @@ class ClassifiedIssuanceTaskError(Exception):
 
 def _get_task_session_factory() -> async_sessionmaker:
     """
-    Celery worker 프로세스 전용 async session factory를 반환한다.
-
     Input:
-        없음
+        - 없음
 
     Output:
-        async_sessionmaker: 현재 worker PID에 종속된 SQLAlchemy async session factory
+        - async_sessionmaker: 현재 worker PID에 종속된 SQLAlchemy async session factory
 
     Exception:
-        없음
+        - 없음
 
     Description:
-        - prefork 환경에서는 부모 프로세스의 전역 상태가 자식 worker에 복제되므로 PID별 engine을 분리한다.
-        - Celery task에서는 이벤트 루프 간 연결 재사용을 피하기 위해 NullPool 기반 engine을 지연 생성한다.
+        - prefork 환경에서는 부모 프로세스의 전역 상태가 자식 worker에 복제되므로 PID별 engine을 분리합니다.
+        - Celery task에서는 이벤트 루프 간 연결 재사용을 피하기 위해 NullPool 기반 engine을 지연 생성합니다.
     """
     global _task_engine, _task_session_factory, _task_engine_pid
 
@@ -86,20 +84,18 @@ def _get_task_session_factory() -> async_sessionmaker:
 
 async def _set_task_processing(task_id: str) -> tuple[str, uuid.UUID] | None:
     """
-    발급 task를 PROCESSING 상태로 전이하고 작업 대상 정보를 반환한다.
-
     Input:
-        task_id (str): 상태를 전이할 IssuanceTask ID 문자열
+        - task_id (str): 상태를 전이할 IssuanceTask ID 문자열
 
     Output:
-        tuple[str, uuid.UUID] | None: 처리 대상 주소와 nest ID, 이미 처리 중이면 None
+        - tuple[str, uuid.UUID] | None: 처리 대상 주소와 nest ID, 이미 처리 중이면 None
 
     Exception:
-        RuntimeError: 대상 IssuanceTask 또는 Nest가 존재하지 않을 때 발생한다.
+        - RuntimeError: 대상 IssuanceTask 또는 Nest가 존재하지 않을 때 발생합니다.
 
     Description:
-        - task row를 잠근 뒤 PENDING 상태인 경우에만 PROCESSING으로 변경한다.
-        - 후속 발급 automation에서 사용할 도로명 주소와 nest ID를 함께 반환한다.
+        - task row를 잠근 뒤 PENDING 상태인 경우에만 PROCESSING으로 변경합니다.
+        - 후속 발급 automation에서 사용할 도로명 주소와 nest ID를 함께 반환합니다.
     """
     session_factory = _get_task_session_factory()
     async with session_factory() as session:
@@ -137,23 +133,21 @@ async def _save_success(
     s3_key: str,
 ) -> None:
     """
-    발급 성공 결과를 파일 레코드와 함께 저장한다.
-
     Input:
-        task_id (str): 성공 처리할 IssuanceTask ID 문자열
-        nest_id (uuid.UUID): 발급 파일이 연결될 Nest ID
-        doc_type (DocumentTypeEnum): 저장할 문서 유형
-        s3_key (str): 업로드 완료된 S3 객체 키
+        - task_id (str): 성공 처리할 IssuanceTask ID 문자열
+        - nest_id (uuid.UUID): 발급 파일이 연결될 Nest ID
+        - doc_type (DocumentTypeEnum): 저장할 문서 유형
+        - s3_key (str): 업로드 완료된 S3 객체 키
 
     Output:
-        None
+        - None
 
     Exception:
-        없음
+        - 없음
 
     Description:
-        - File 레코드를 생성한 뒤 IssuanceTask 상태를 SUCCESS로 변경한다.
-        - 생성된 File ID를 IssuanceTask.file_id에 연결한다.
+        - File 레코드를 생성한 뒤 IssuanceTask 상태를 SUCCESS로 변경합니다.
+        - 생성된 File ID를 IssuanceTask.file_id에 연결합니다.
     """
     session_factory = _get_task_session_factory()
     async with session_factory() as session:
@@ -177,21 +171,19 @@ async def _save_success(
 
 async def _save_failure(task_id: str, error_code: IssuanceErrorCodeEnum) -> None:
     """
-    발급 실패 상태와 에러 코드를 저장한다.
-
     Input:
-        task_id (str): 실패 처리할 IssuanceTask ID 문자열
-        error_code (IssuanceErrorCodeEnum): 저장할 발급 실패 코드
+        - task_id (str): 실패 처리할 IssuanceTask ID 문자열
+        - error_code (IssuanceErrorCodeEnum): 저장할 발급 실패 코드
 
     Output:
-        None
+        - None
 
     Exception:
-        없음
+        - 없음
 
     Description:
-        - 대상 task가 존재할 때만 FAILED 상태와 에러 코드를 반영한다.
-        - 이미 삭제되었거나 조회되지 않으면 조용히 종료한다.
+        - 대상 task가 존재할 때만 FAILED 상태와 에러 코드를 반영합니다.
+        - 이미 삭제되었거나 조회되지 않으면 조용히 종료합니다.
     """
     session_factory = _get_task_session_factory()
     async with session_factory() as session:
@@ -208,7 +200,21 @@ async def _save_failure(task_id: str, error_code: IssuanceErrorCodeEnum) -> None
 
 
 async def _mark_failure(task_id: str, error_code: IssuanceErrorCodeEnum) -> None:
-    """실패 코드를 저장하고, 저장 실패 시 분류된 예외를 다시 발생시킨다."""
+    """
+    Input:
+        - task_id (str): 실패 상태를 저장할 IssuanceTask ID 문자열
+        - error_code (IssuanceErrorCodeEnum): 저장할 발급 실패 코드
+
+    Output:
+        - None
+
+    Exception:
+        - ClassifiedIssuanceTaskError: 실패 상태 저장 자체가 실패한 경우
+
+    Description:
+        - 먼저 `_save_failure()`로 FAILED 상태와 에러 코드를 저장합니다.
+        - 저장 과정이 실패하면 Celery `on_failure`까지 전달할 분류 예외로 감싸 다시 발생시킵니다.
+    """
     try:
         await _save_failure(task_id, error_code)
     except Exception as exc:
@@ -224,6 +230,7 @@ async def _mark_failure(task_id: str, error_code: IssuanceErrorCodeEnum) -> None
 
 
 def _resolve_error_code(exc: Exception) -> IssuanceErrorCodeEnum:
+    """예외 객체를 발급 실패 코드로 변환합니다."""
     if isinstance(exc, ClassifiedIssuanceTaskError):
         return exc.error_code
     if isinstance(exc, DuplicatePaymentError):
@@ -232,6 +239,7 @@ def _resolve_error_code(exc: Exception) -> IssuanceErrorCodeEnum:
 
 
 def _quit_bot_safely(bot: SimpleIrosBot | BuildingLedgerBot, task_id: str) -> None:
+    """bot 정리 중 예외가 나도 로깅만 남기고 종료합니다."""
     try:
         bot.quit()
     except Exception:
@@ -245,25 +253,23 @@ class AnalysisTask(Task):
 
     def on_failure(self, exc, task_id, args, kwargs, einfo):
         """
-        Celery task 예외 발생 시 IssuanceTask를 분류된 실패 코드로 마감한다.
-
         Input:
-            exc (Exception): Celery가 전달한 원본 예외 객체
-            task_id (str): Celery task ID
-            args (tuple): task 호출 위치 인자
-            kwargs (dict): task 호출 키워드 인자
-            einfo (ExceptionInfo): Celery 예외 컨텍스트
+            - exc (Exception): Celery가 전달한 원본 예외 객체
+            - task_id (str): Celery task ID
+            - args (tuple): task 호출 위치 인자
+            - kwargs (dict): task 호출 키워드 인자
+            - einfo (ExceptionInfo): Celery 예외 컨텍스트
 
         Output:
-            None
+            - None
 
         Exception:
-            없음
+            - 없음
 
         Description:
-            - positional/keyword 인자에서 issuance_task_id를 추출해 실패 상태 저장에 사용한다.
-            - 예외 객체에 error_code가 있으면 해당 값을, 없으면 UNKNOWN을 사용한다.
-            - 후처리 자체가 실패해도 원래 예외 흐름을 가리지 않도록 로그만 남기고 종료한다.
+            - positional/keyword 인자에서 issuance_task_id를 추출해 실패 상태 저장에 사용합니다.
+            - 예외 객체에 error_code가 있으면 해당 값을, 없으면 UNKNOWN을 사용합니다.
+            - 후처리 자체가 실패해도 원래 예외 흐름을 가리지 않도록 로깅만 남기고 종료합니다.
         """
         issuance_task_id = kwargs.get("issuance_task_id") or (args[0] if args else None)
         if not issuance_task_id:
@@ -273,28 +279,27 @@ class AnalysisTask(Task):
             asyncio.run(_save_failure(issuance_task_id, _resolve_error_code(exc)))
         except Exception:
             logger.exception(
-                "on_failure 처리 중 오류 발생: issuance_task_id=%s", issuance_task_id
+                "Issuance task on_failure handling failed: issuance_task_id=%s",
+                issuance_task_id,
             )
 
 
 async def _issue_registry_task_async(issuance_task_id: str) -> None:
     """
-    등기부등본 발급 automation을 실행하고 결과를 저장한다.
-
     Input:
-        issuance_task_id (str): 발급할 IssuanceTask ID 문자열
+        - issuance_task_id (str): 발급할 IssuanceTask ID 문자열
 
     Output:
-        None
+        - None
 
     Exception:
-        DuplicatePaymentError: 중복 결제가 감지되면 별도 에러 코드로 처리한다.
+        - DuplicatePaymentError: 중복 결제가 감지되면 별도 에러 코드로 처리합니다.
 
     Description:
-        - task를 PROCESSING으로 전이한 뒤 자동 발급 bot으로 PDF를 내려받는다.
-        - PDF 업로드 성공 시 SUCCESS로 저장하고, 실패 시 적절한 에러 코드로 FAILED 처리한다.
+        - task를 PROCESSING으로 전이한 뒤 등기부등본 발급 bot으로 PDF를 내려받습니다.
+        - PDF 업로드 성공 시 SUCCESS로 저장하고, 실패 시 적절한 에러 코드로 FAILED 처리합니다.
     """
-    logger.info("등기부등본 발급 태스크 시작: issuance_task_id=%s", issuance_task_id)
+    logger.info("Registry issuance task started: issuance_task_id=%s", issuance_task_id)
 
     processing_context = await _set_task_processing(issuance_task_id)
     if processing_context is None:
@@ -308,7 +313,7 @@ async def _issue_registry_task_async(issuance_task_id: str) -> None:
             bot = SimpleIrosBot(headless=True, download_dir=tmp_dir)
         except Exception:
             logger.exception(
-                "등기부등본 자동 발급 bot 초기화 실패: issuance_task_id=%s",
+                "Registry issuance bot initialization failed: issuance_task_id=%s",
                 issuance_task_id,
             )
             await _mark_failure(
@@ -320,14 +325,17 @@ async def _issue_registry_task_async(issuance_task_id: str) -> None:
             try:
                 pdf_path = bot.run(address)
             except DuplicatePaymentError:
-                logger.warning("중복결제 감지: issuance_task_id=%s", issuance_task_id)
+                logger.warning(
+                    "Duplicate payment detected: issuance_task_id=%s",
+                    issuance_task_id,
+                )
                 await _mark_failure(
                     issuance_task_id, IssuanceErrorCodeEnum.DUPLICATE_PAYMENT
                 )
                 return
             except Exception:
                 logger.exception(
-                    "등기부등본 자동 발급 중 예외 발생: issuance_task_id=%s",
+                    "Registry issuance automation failed: issuance_task_id=%s",
                     issuance_task_id,
                 )
                 await _mark_failure(
@@ -337,7 +345,8 @@ async def _issue_registry_task_async(issuance_task_id: str) -> None:
 
             if not pdf_path:
                 logger.error(
-                    "등기부등본 발급 실패 (pdf_path=None): %s", issuance_task_id
+                    "Registry issuance failed with empty pdf_path: issuance_task_id=%s",
+                    issuance_task_id,
                 )
                 await _mark_failure(
                     issuance_task_id, IssuanceErrorCodeEnum.AUTOMATION_FAILED
@@ -349,7 +358,7 @@ async def _issue_registry_task_async(issuance_task_id: str) -> None:
                 upload_file(pdf_path, s3_key)
             except Exception:
                 logger.exception(
-                    "등기부등본 S3 업로드 실패: issuance_task_id=%s, s3_key=%s",
+                    "Registry issuance upload failed: issuance_task_id=%s, s3_key=%s",
                     issuance_task_id,
                     s3_key,
                 )
@@ -367,7 +376,7 @@ async def _issue_registry_task_async(issuance_task_id: str) -> None:
                 )
             except Exception:
                 logger.exception(
-                    "등기부등본 발급 결과 저장 실패: issuance_task_id=%s, s3_key=%s",
+                    "Registry issuance persistence failed: issuance_task_id=%s, s3_key=%s",
                     issuance_task_id,
                     s3_key,
                 )
@@ -375,7 +384,7 @@ async def _issue_registry_task_async(issuance_task_id: str) -> None:
                 return
 
             logger.info(
-                "등기부등본 발급 성공: issuance_task_id=%s, s3_key=%s",
+                "Registry issuance succeeded: issuance_task_id=%s, s3_key=%s",
                 issuance_task_id,
                 s3_key,
             )
@@ -385,22 +394,20 @@ async def _issue_registry_task_async(issuance_task_id: str) -> None:
 
 async def _issue_ledger_task_async(issuance_task_id: str) -> None:
     """
-    건축물대장 발급 automation을 실행하고 결과를 저장한다.
-
     Input:
-        issuance_task_id (str): 발급할 IssuanceTask ID 문자열
+        - issuance_task_id (str): 발급할 IssuanceTask ID 문자열
 
     Output:
-        None
+        - None
 
     Exception:
-        없음
+        - 없음
 
     Description:
-        - task를 PROCESSING으로 전이한 뒤 건축물대장 발급 bot으로 PDF를 생성한다.
-        - 결과 PDF를 S3에 업로드하고 성공/실패 상태를 IssuanceTask에 반영한다.
+        - task를 PROCESSING으로 전이한 뒤 건축물대장 발급 bot으로 PDF를 생성합니다.
+        - 결과 PDF를 S3에 업로드하고 성공/실패 상태를 IssuanceTask에 반영합니다.
     """
-    logger.info("건축물대장 발급 태스크 시작: issuance_task_id=%s", issuance_task_id)
+    logger.info("Ledger issuance task started: issuance_task_id=%s", issuance_task_id)
 
     processing_context = await _set_task_processing(issuance_task_id)
     if processing_context is None:
@@ -414,7 +421,7 @@ async def _issue_ledger_task_async(issuance_task_id: str) -> None:
             bot = BuildingLedgerBot(headless=True, pdf_dir=tmp_dir)
         except Exception:
             logger.exception(
-                "건축물대장 자동 발급 bot 초기화 실패: issuance_task_id=%s",
+                "Ledger issuance bot initialization failed: issuance_task_id=%s",
                 issuance_task_id,
             )
             await _mark_failure(
@@ -427,7 +434,7 @@ async def _issue_ledger_task_async(issuance_task_id: str) -> None:
                 pdf_path = bot.run(address)
             except Exception:
                 logger.exception(
-                    "건축물대장 자동 발급 중 예외 발생: issuance_task_id=%s",
+                    "Ledger issuance automation failed: issuance_task_id=%s",
                     issuance_task_id,
                 )
                 await _mark_failure(
@@ -437,7 +444,8 @@ async def _issue_ledger_task_async(issuance_task_id: str) -> None:
 
             if not pdf_path:
                 logger.error(
-                    "건축물대장 발급 실패 (pdf_path=None): %s", issuance_task_id
+                    "Ledger issuance failed with empty pdf_path: issuance_task_id=%s",
+                    issuance_task_id,
                 )
                 await _mark_failure(
                     issuance_task_id, IssuanceErrorCodeEnum.AUTOMATION_FAILED
@@ -449,7 +457,7 @@ async def _issue_ledger_task_async(issuance_task_id: str) -> None:
                 upload_file(pdf_path, s3_key)
             except Exception:
                 logger.exception(
-                    "건축물대장 S3 업로드 실패: issuance_task_id=%s, s3_key=%s",
+                    "Ledger issuance upload failed: issuance_task_id=%s, s3_key=%s",
                     issuance_task_id,
                     s3_key,
                 )
@@ -467,7 +475,7 @@ async def _issue_ledger_task_async(issuance_task_id: str) -> None:
                 )
             except Exception:
                 logger.exception(
-                    "건축물대장 발급 결과 저장 실패: issuance_task_id=%s, s3_key=%s",
+                    "Ledger issuance persistence failed: issuance_task_id=%s, s3_key=%s",
                     issuance_task_id,
                     s3_key,
                 )
@@ -475,7 +483,7 @@ async def _issue_ledger_task_async(issuance_task_id: str) -> None:
                 return
 
             logger.info(
-                "건축물대장 발급 성공: issuance_task_id=%s, s3_key=%s",
+                "Ledger issuance succeeded: issuance_task_id=%s, s3_key=%s",
                 issuance_task_id,
                 s3_key,
             )
@@ -490,20 +498,18 @@ async def _issue_ledger_task_async(issuance_task_id: str) -> None:
 )
 def issue_registry_task(self, issuance_task_id: str) -> None:
     """
-    등기부등본 발급 비동기 로직을 Celery entrypoint에서 실행한다.
-
     Input:
-        self (AnalysisTask): 현재 Celery task 인스턴스
-        issuance_task_id (str): 발급할 IssuanceTask ID 문자열
+        - self (AnalysisTask): 현재 Celery task 인스턴스
+        - issuance_task_id (str): 발급할 IssuanceTask ID 문자열
 
     Output:
-        None
+        - None
 
     Exception:
-        없음
+        - 없음
 
     Description:
-        - Celery의 동기 task entrypoint에서 asyncio.run()으로 async 발급 로직을 실행한다.
+        - Celery의 동기 task entrypoint에서 `asyncio.run()`으로 async 발급 로직을 실행합니다.
     """
     asyncio.run(_issue_registry_task_async(issuance_task_id))
 
@@ -515,19 +521,17 @@ def issue_registry_task(self, issuance_task_id: str) -> None:
 )
 def issue_ledger_task(self, issuance_task_id: str) -> None:
     """
-    건축물대장 발급 비동기 로직을 Celery entrypoint에서 실행한다.
-
     Input:
-        self (AnalysisTask): 현재 Celery task 인스턴스
-        issuance_task_id (str): 발급할 IssuanceTask ID 문자열
+        - self (AnalysisTask): 현재 Celery task 인스턴스
+        - issuance_task_id (str): 발급할 IssuanceTask ID 문자열
 
     Output:
-        None
+        - None
 
     Exception:
-        없음
+        - 없음
 
     Description:
-        - Celery의 동기 task entrypoint에서 asyncio.run()으로 async 발급 로직을 실행한다.
+        - Celery의 동기 task entrypoint에서 `asyncio.run()`으로 async 발급 로직을 실행합니다.
     """
     asyncio.run(_issue_ledger_task_async(issuance_task_id))
