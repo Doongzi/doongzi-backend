@@ -36,6 +36,26 @@ _task_session_factory = None
 _task_engine_pid = None
 
 
+def _parse_task_id(task_id: str | uuid.UUID) -> uuid.UUID:
+    """
+    Input:
+        - task_id (str | uuid.UUID): Celery 경계 또는 내부 로직에서 전달된 발급 작업 ID
+
+    Output:
+        - uuid.UUID: 내부 표준 타입으로 정규화한 발급 작업 ID
+
+    Exception:
+        - ValueError: UUID 형식이 아닌 문자열이 전달된 경우
+
+    Description:
+        - Celery 인자처럼 문자열로 넘어오는 task_id를 내부 처리 전용 UUID로 변환합니다.
+    """
+    if isinstance(task_id, uuid.UUID):
+        return task_id
+
+    return uuid.UUID(task_id)
+
+
 class ClassifiedIssuanceTaskError(Exception):
     """에러 코드를 포함해 Celery `on_failure`까지 전달할 발급 task 예외."""
 
@@ -82,10 +102,10 @@ def _get_task_session_factory() -> async_sessionmaker:
     return _task_session_factory
 
 
-async def _set_task_processing(task_id: str) -> tuple[str, uuid.UUID] | None:
+async def _set_task_processing(task_id: uuid.UUID) -> tuple[str, uuid.UUID] | None:
     """
     Input:
-        - task_id (str): 상태를 전이할 IssuanceTask ID 문자열
+        - task_id (uuid.UUID): 상태를 전이할 IssuanceTask ID
 
     Output:
         - tuple[str, uuid.UUID] | None: 처리 대상 주소와 nest ID, 이미 처리 중이면 None
@@ -100,9 +120,7 @@ async def _set_task_processing(task_id: str) -> tuple[str, uuid.UUID] | None:
     session_factory = _get_task_session_factory()
     async with session_factory() as session:
         result = await session.execute(
-            select(IssuanceTask)
-            .where(IssuanceTask.id == uuid.UUID(task_id))
-            .with_for_update()
+            select(IssuanceTask).where(IssuanceTask.id == task_id).with_for_update()
         )
         issuance_task = result.scalar_one_or_none()
         if issuance_task is None:
@@ -127,14 +145,14 @@ async def _set_task_processing(task_id: str) -> tuple[str, uuid.UUID] | None:
 
 
 async def _save_success(
-    task_id: str,
+    task_id: uuid.UUID,
     nest_id: uuid.UUID,
     doc_type: DocumentTypeEnum,
     s3_key: str,
 ) -> None:
     """
     Input:
-        - task_id (str): 성공 처리할 IssuanceTask ID 문자열
+        - task_id (uuid.UUID): 성공 처리할 IssuanceTask ID
         - nest_id (uuid.UUID): 발급 파일이 연결될 Nest ID
         - doc_type (DocumentTypeEnum): 저장할 문서 유형
         - s3_key (str): 업로드 완료된 S3 객체 키
@@ -160,7 +178,7 @@ async def _save_success(
         await session.flush()
 
         result = await session.execute(
-            select(IssuanceTask).where(IssuanceTask.id == uuid.UUID(task_id))
+            select(IssuanceTask).where(IssuanceTask.id == task_id)
         )
         issuance_task = result.scalar_one()
         issuance_task.status = TaskStatusEnum.SUCCESS
@@ -169,10 +187,10 @@ async def _save_success(
         await session.commit()
 
 
-async def _save_failure(task_id: str, error_code: IssuanceErrorCodeEnum) -> None:
+async def _save_failure(task_id: uuid.UUID, error_code: IssuanceErrorCodeEnum) -> None:
     """
     Input:
-        - task_id (str): 실패 처리할 IssuanceTask ID 문자열
+        - task_id (uuid.UUID): 실패 처리할 IssuanceTask ID
         - error_code (IssuanceErrorCodeEnum): 저장할 발급 실패 코드
 
     Output:
@@ -188,7 +206,7 @@ async def _save_failure(task_id: str, error_code: IssuanceErrorCodeEnum) -> None
     session_factory = _get_task_session_factory()
     async with session_factory() as session:
         result = await session.execute(
-            select(IssuanceTask).where(IssuanceTask.id == uuid.UUID(task_id))
+            select(IssuanceTask).where(IssuanceTask.id == task_id)
         )
         issuance_task = result.scalar_one_or_none()
         if issuance_task is None:
@@ -199,10 +217,10 @@ async def _save_failure(task_id: str, error_code: IssuanceErrorCodeEnum) -> None
         await session.commit()
 
 
-async def _mark_failure(task_id: str, error_code: IssuanceErrorCodeEnum) -> None:
+async def _mark_failure(task_id: uuid.UUID, error_code: IssuanceErrorCodeEnum) -> None:
     """
     Input:
-        - task_id (str): 실패 상태를 저장할 IssuanceTask ID 문자열
+        - task_id (uuid.UUID): 실패 상태를 저장할 IssuanceTask ID
         - error_code (IssuanceErrorCodeEnum): 저장할 발급 실패 코드
 
     Output:
@@ -238,7 +256,9 @@ def _resolve_error_code(exc: Exception) -> IssuanceErrorCodeEnum:
     return IssuanceErrorCodeEnum.UNKNOWN
 
 
-def _quit_bot_safely(bot: SimpleIrosBot | BuildingLedgerBot, task_id: str) -> None:
+def _quit_bot_safely(
+    bot: SimpleIrosBot | BuildingLedgerBot, task_id: uuid.UUID
+) -> None:
     """bot 정리 중 예외가 나도 로깅만 남기고 종료합니다."""
     try:
         bot.quit()
@@ -276,7 +296,12 @@ class AnalysisTask(Task):
             return
 
         try:
-            asyncio.run(_save_failure(issuance_task_id, _resolve_error_code(exc)))
+            asyncio.run(
+                _save_failure(
+                    _parse_task_id(issuance_task_id),
+                    _resolve_error_code(exc),
+                )
+            )
         except Exception:
             logger.exception(
                 "Issuance task on_failure handling failed: issuance_task_id=%s",
@@ -284,10 +309,10 @@ class AnalysisTask(Task):
             )
 
 
-async def _issue_registry_task_async(issuance_task_id: str) -> None:
+async def _issue_registry_task_async(issuance_task_id: uuid.UUID) -> None:
     """
     Input:
-        - issuance_task_id (str): 발급할 IssuanceTask ID 문자열
+        - issuance_task_id (uuid.UUID): 발급할 IssuanceTask ID
 
     Output:
         - None
@@ -306,7 +331,6 @@ async def _issue_registry_task_async(issuance_task_id: str) -> None:
         return
 
     address, nest_uuid = processing_context
-    nest_id = str(nest_uuid)
 
     with tempfile.TemporaryDirectory() as tmp_dir:
         try:
@@ -353,7 +377,7 @@ async def _issue_registry_task_async(issuance_task_id: str) -> None:
                 )
                 return
 
-            s3_key = build_s3_key(nest_id, "registry", bot.timestamp)
+            s3_key = build_s3_key(nest_uuid, "registry", bot.timestamp)
             try:
                 upload_file(pdf_path, s3_key)
             except Exception:
@@ -392,10 +416,10 @@ async def _issue_registry_task_async(issuance_task_id: str) -> None:
             _quit_bot_safely(bot, issuance_task_id)
 
 
-async def _issue_ledger_task_async(issuance_task_id: str) -> None:
+async def _issue_ledger_task_async(issuance_task_id: uuid.UUID) -> None:
     """
     Input:
-        - issuance_task_id (str): 발급할 IssuanceTask ID 문자열
+        - issuance_task_id (uuid.UUID): 발급할 IssuanceTask ID
 
     Output:
         - None
@@ -414,7 +438,6 @@ async def _issue_ledger_task_async(issuance_task_id: str) -> None:
         return
 
     address, nest_uuid = processing_context
-    nest_id = str(nest_uuid)
 
     with tempfile.TemporaryDirectory() as tmp_dir:
         try:
@@ -452,7 +475,7 @@ async def _issue_ledger_task_async(issuance_task_id: str) -> None:
                 )
                 return
 
-            s3_key = build_s3_key(nest_id, "ledger", bot.timestamp)
+            s3_key = build_s3_key(nest_uuid, "ledger", bot.timestamp)
             try:
                 upload_file(pdf_path, s3_key)
             except Exception:
@@ -511,7 +534,7 @@ def issue_registry_task(self, issuance_task_id: str) -> None:
     Description:
         - Celery의 동기 task entrypoint에서 `asyncio.run()`으로 async 발급 로직을 실행합니다.
     """
-    asyncio.run(_issue_registry_task_async(issuance_task_id))
+    asyncio.run(_issue_registry_task_async(_parse_task_id(issuance_task_id)))
 
 
 @shared_task(
@@ -534,4 +557,4 @@ def issue_ledger_task(self, issuance_task_id: str) -> None:
     Description:
         - Celery의 동기 task entrypoint에서 `asyncio.run()`으로 async 발급 로직을 실행합니다.
     """
-    asyncio.run(_issue_ledger_task_async(issuance_task_id))
+    asyncio.run(_issue_ledger_task_async(_parse_task_id(issuance_task_id)))

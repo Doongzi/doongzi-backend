@@ -9,7 +9,8 @@ from app.models.enums import DocumentTypeEnum, IssuanceErrorCodeEnum
 
 
 def test_issue_registry_task_success_flow() -> None:
-    issuance_task_id = str(uuid.uuid4())
+    issuance_task_uuid = uuid.uuid4()
+    issuance_task_id = str(issuance_task_uuid)
     nest_id = uuid.uuid4()
     mock_bot = MagicMock()
     mock_bot.run.return_value = "C:\\temp\\registry.pdf"
@@ -44,12 +45,12 @@ def test_issue_registry_task_success_flow() -> None:
         "issuance/test/registry.pdf",
     )
     mock_build_key.assert_called_once_with(
-        str(nest_id),
+        nest_id,
         "registry",
         "20260309_010203",
     )
     mock_save_success.assert_awaited_once_with(
-        issuance_task_id,
+        issuance_task_uuid,
         nest_id,
         DocumentTypeEnum.REGISTRY,
         "issuance/test/registry.pdf",
@@ -58,7 +59,8 @@ def test_issue_registry_task_success_flow() -> None:
 
 
 def test_issue_registry_task_skips_when_task_is_not_pending() -> None:
-    issuance_task_id = str(uuid.uuid4())
+    issuance_task_uuid = uuid.uuid4()
+    issuance_task_id = str(issuance_task_uuid)
 
     with (
         patch(
@@ -71,12 +73,13 @@ def test_issue_registry_task_skips_when_task_is_not_pending() -> None:
     ):
         issue_registry_task.run(issuance_task_id)
 
-    mock_set_processing.assert_awaited_once_with(issuance_task_id)
+    mock_set_processing.assert_awaited_once_with(issuance_task_uuid)
     mock_bot_cls.assert_not_called()
 
 
 def test_issue_registry_task_handles_duplicate_payment() -> None:
-    issuance_task_id = str(uuid.uuid4())
+    issuance_task_uuid = uuid.uuid4()
+    issuance_task_id = str(issuance_task_uuid)
     nest_id = uuid.uuid4()
     mock_bot = MagicMock()
     mock_bot.run.side_effect = DuplicatePaymentError()
@@ -98,14 +101,15 @@ def test_issue_registry_task_handles_duplicate_payment() -> None:
         issue_registry_task.run(issuance_task_id)
 
     mock_mark_failure.assert_awaited_once_with(
-        issuance_task_id,
+        issuance_task_uuid,
         IssuanceErrorCodeEnum.DUPLICATE_PAYMENT,
     )
     mock_bot.quit.assert_called_once()
 
 
 def test_issue_registry_task_marks_automation_failed_when_pdf_missing() -> None:
-    issuance_task_id = str(uuid.uuid4())
+    issuance_task_uuid = uuid.uuid4()
+    issuance_task_id = str(issuance_task_uuid)
     nest_id = uuid.uuid4()
     mock_bot = MagicMock()
     mock_bot.run.return_value = None
@@ -127,14 +131,15 @@ def test_issue_registry_task_marks_automation_failed_when_pdf_missing() -> None:
         issue_registry_task.run(issuance_task_id)
 
     mock_mark_failure.assert_awaited_once_with(
-        issuance_task_id,
+        issuance_task_uuid,
         IssuanceErrorCodeEnum.AUTOMATION_FAILED,
     )
     mock_bot.quit.assert_called_once()
 
 
 def test_issue_ledger_task_success_flow() -> None:
-    issuance_task_id = str(uuid.uuid4())
+    issuance_task_uuid = uuid.uuid4()
+    issuance_task_id = str(issuance_task_uuid)
     nest_id = uuid.uuid4()
     mock_bot = MagicMock()
     mock_bot.run.return_value = "C:\\temp\\ledger.pdf"
@@ -171,12 +176,12 @@ def test_issue_ledger_task_success_flow() -> None:
         "issuance/test/ledger.pdf",
     )
     mock_build_key.assert_called_once_with(
-        str(nest_id),
+        nest_id,
         "ledger",
         "20260309_010203",
     )
     mock_save_success.assert_awaited_once_with(
-        issuance_task_id,
+        issuance_task_uuid,
         nest_id,
         DocumentTypeEnum.LEDGER,
         "issuance/test/ledger.pdf",
