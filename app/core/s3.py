@@ -13,6 +13,7 @@ S3 오브젝트 키 규칙:
 """
 
 import logging
+import uuid
 
 import boto3
 from botocore.client import BaseClient
@@ -55,12 +56,12 @@ def _get_client() -> BaseClient:
     return boto3.client("s3", region_name=settings.AWS_REGION)
 
 
-def build_s3_key(nest_id: str, doc_type: str, timestamp: str) -> str:
+def build_s3_key(nest_id: uuid.UUID, doc_type: str, timestamp: str) -> str:
     """
     S3 오브젝트 키를 생성합니다.
 
     Input:
-        nest_id (str): 둥지 UUID 문자열
+        nest_id (uuid.UUID): 둥지 ID
         doc_type (str): 문서 종류 ("registry" | "ledger" | "contract")
         timestamp (str): "YYYYMMDD_HHmmss" 형식 타임스탬프
 

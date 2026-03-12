@@ -1,3 +1,5 @@
+import uuid
+
 from pydantic import BaseModel
 
 from app.models.enums import TaskStatusEnum
@@ -11,7 +13,7 @@ class IssuanceData(BaseModel):
         - POST /nests/{nestId}/analysis/{docType}/issue 응답에 사용합니다.
     """
 
-    task_id: str
+    task_id: uuid.UUID
     status: TaskStatusEnum
 
 
@@ -25,7 +27,7 @@ class IssuanceStatusData(BaseModel):
         - FAILED 시 error_code가 채워집니다.
     """
 
-    task_id: str
+    task_id: uuid.UUID
     status: TaskStatusEnum
     file_url: str | None = None
     error_code: str | None = None

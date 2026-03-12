@@ -59,7 +59,7 @@ async def issue_registry(
         status=status.HTTP_202_ACCEPTED,
         message="Accepted",
         data=IssuanceData(
-            task_id=str(issuance_task.id),
+            task_id=issuance_task.id,
             status=issuance_task.status,
         ),
     )
@@ -113,7 +113,7 @@ async def get_registry_issue_status(
 
     return BaseResponse(
         data=IssuanceStatusData(
-            task_id=str(issuance_task.id),
+            task_id=issuance_task.id,
             status=issuance_task.status,
             file_url=file_url,
             error_code=issuance_task.error_code,
@@ -162,7 +162,7 @@ async def issue_ledger(
         status=status.HTTP_202_ACCEPTED,
         message="Accepted",
         data=IssuanceData(
-            task_id=str(issuance_task.id),
+            task_id=issuance_task.id,
             status=issuance_task.status,
         ),
     )
@@ -216,7 +216,7 @@ async def get_ledger_issue_status(
 
     return BaseResponse(
         data=IssuanceStatusData(
-            task_id=str(issuance_task.id),
+            task_id=issuance_task.id,
             status=issuance_task.status,
             file_url=file_url,
             error_code=issuance_task.error_code,
