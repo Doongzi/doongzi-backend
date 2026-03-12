@@ -8,6 +8,8 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from redis.exceptions import RedisError
 
+import jwt
+from jwt import PyJWKClient
 from google.oauth2 import id_token
 from google.auth.transport import requests
 
@@ -549,6 +551,49 @@ async def process_google_login(
         nickname=idinfo.get("name"),
         profile_url=idinfo.get("picture"),
         provider=ProviderEnum.GOOGLE,
+    )
+
+
+async def process_kakao_login(
+    db: AsyncSession, redis: Redis, payload: SocialLoginRequest
+) -> tuple[str, str, str]:
+    """
+    Input:
+        db (AsyncSession): 데이터베이스 비동기 세션
+        redis (Redis): 레디스 클라이언트
+        payload (SocialLoginRequest): 프론트엔드에서 전달받은 카카오 ID 토큰(OIDC)
+    Output:
+        tuple[str, str, str]: (access_token, refresh_token, redirect_url)
+    Exception:
+        OAuthSessionExpiredException: 카카오 JWKS를 통한 서명 검증 실패 시
+    Description:
+        - 카카오 공개키(JWKS)를 조회하여 ID 토큰의 RS256 서명을 직접 검증합니다.
+        - 페이로드에서 이메일, 닉네임(nickname), 프로필 사진(picture)을 추출해 공통 함수로 넘깁니다.
+    """
+    KAKAO_JWKS_URL = "https://kauth.kakao.com/.well-known/jwks.json"
+    kakao_jwks_client = PyJWKClient(KAKAO_JWKS_URL)
+
+    try:
+        signing_key = kakao_jwks_client.get_signing_key_from_jwt(payload.id_token)
+
+        idinfo = jwt.decode(
+            payload.id_token,
+            signing_key.key,
+            algorithms=["RS256"],
+            audience=_settings.KAKAO_CLIENT_ID,
+            issuer="https://kauth.kakao.com",
+        )
+    except jwt.PyJWTError:
+        raise OAuthSessionExpiredException()
+
+    return await _register_or_login_social_user(
+        db=db,
+        redis=redis,
+        email=idinfo.get("email"),
+        social_id=idinfo.get("sub"),
+        nickname=idinfo.get("nickname"),
+        profile_url=idinfo.get("picture"),
+        provider=ProviderEnum.KAKAO,
     )
 
 

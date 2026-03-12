@@ -35,6 +35,7 @@ from app.domains.auth.service import (
     reissue_access_token,
     process_logout,
     reset_password_by_token,
+    process_kakao_login,
 )
 from app.models.enums import EmailPurposeEnum, ProviderEnum
 
@@ -232,6 +233,10 @@ async def social_login(
     """
     if provider == ProviderEnum.GOOGLE:
         access_token, refresh_token, redirect_url = await process_google_login(
+            db=db, redis=redis, payload=request
+        )
+    elif provider == ProviderEnum.KAKAO:
+        access_token, refresh_token, redirect_url = await process_kakao_login(
             db=db, redis=redis, payload=request
         )
     else:
