@@ -214,24 +214,28 @@ async def social_login(
 ) -> BaseResponse[LoginData]:
     """
     Input:
-        - provider (ProviderEnum): 소셜 제공자 (현재 'GOOGLE'만 지원, 잘못된 값은 422 자동 반환)
-        - request (SocialLoginRequest): 구글 SDK에서 발급받은 ID 토큰
+        - provider (ProviderEnum): 소셜 제공자
+        - request (SocialLoginRequest): 발급받은 OIDC ID 토큰
         - db (AsyncSession): 데이터베이스 세션
         - redis (Redis): 레디스 클라이언트
 
     Output:
-        - BaseResponse[LoginData]: 액세스 토큰, 리프레시 토큰, 리다이렉트 URL
+        - BaseResponse[LoginData]: 둥지의 액세스 토큰, 리프레시 토큰, 리다이렉트 URL
 
     Exception:
-        - 비즈니스 로직(process_google_login) 내 예외 위임
+        - 422 Unprocessable Entity: 미지원 소셜 제공자(예: FACEBOOK) 요청 시 자동 반환
+        - 각 소셜 비즈니스 로직(서비스 레이어) 내 예외 위임
 
     Description:
-        - 구글 등 소셜 프로바이더가 발급한 ID 토큰을 검증하고 로그인(및 자동 가입)을 처리합니다.
+        - 전달받은 소셜 프로바이더에 따라 전용 비즈니스 로직으로 분기하여 로그인을 처리합니다.
         - 응답 규격은 로컬 로그인(/login)과 동일합니다.
     """
-    access_token, refresh_token, redirect_url = await process_google_login(
-        db=db, redis=redis, payload=request, provider=provider
-    )
+    if provider == ProviderEnum.GOOGLE:
+        access_token, refresh_token, redirect_url = await process_google_login(
+            db=db, redis=redis, payload=request
+        )
+    else:
+        raise ValueError(f"지원하지 않는 소셜 로그인 방식입니다: {provider}")
 
     return BaseResponse(
         data=LoginData(
