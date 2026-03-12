@@ -65,6 +65,10 @@ services:
         target: GOOGLE_CLIENT_ID
         uid: '1000'
         mode: 0400
+      - source: KAKAO_CLIENT_ID
+        target: KAKAO_CLIENT_ID
+        uid: '1000'
+        mode: 0400
 
     environment:
       # ENV_MODE는 .env.dev / .env.prod 에서 주입 (dev | prod)
@@ -159,6 +163,10 @@ services:
         target: GOOGLE_CLIENT_ID
         uid: '1000'
         mode: 0400
+      - source: KAKAO_CLIENT_ID
+        target: KAKAO_CLIENT_ID
+        uid: '1000'
+        mode: 0400
 
     environment:
       - ENV_MODE=${ENV_MODE}
@@ -215,3 +223,5 @@ secrets:
     file: ../secrets/KHUG_PRESALE_API_KEY.txt
   GOOGLE_CLIENT_ID:
     file: ../secrets/GOOGLE_CLIENT_ID.txt
+  KAKAO_CLIENT_ID:
+    file: ../secrets/KAKAO_CLIENT_ID.txt

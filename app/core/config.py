@@ -40,6 +40,7 @@ class Settings(BaseSettings):
 
     # 소셜 로그인
     GOOGLE_CLIENT_ID: str
+    KAKAO_CLIENT_ID: str
 
     # 이메일 발송 - SMTP 설정
     SMTP_HOST: str = "smtp.gmail.com"
