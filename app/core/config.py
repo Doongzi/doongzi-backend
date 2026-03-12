@@ -118,6 +118,27 @@ class Settings(BaseSettings):
 
     @computed_field
     @property
+    def refresh_token_expire_seconds(self) -> int:
+        """
+        리프레시 토큰의 만료 기간(일)을 초(Seconds) 단위로 변환하여 반환합니다.
+
+        Input:
+            없음
+
+        Output:
+            int: 초 단위로 변환된 리프레시 토큰 만료 시간
+
+        Exception:
+            없음
+
+        Description:
+            - 환경변수로 주입받은 REFRESH_TOKEN_EXPIRE_DAYS를 기반으로 계산됩니다.
+            - Redis의 TTL 설정(`ex` 파라미터) 등 초 단위 시간이 필요한 로직에서 전역적으로 사용됩니다.
+        """
+        return self.REFRESH_TOKEN_EXPIRE_DAYS * 24 * 60 * 60
+
+    @computed_field
+    @property
     def database_url(self) -> PostgresDsn:
         """
         데이터베이스 접속을 위한 비동기 URL 문자열을 안전하게 생성합니다.

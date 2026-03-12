@@ -75,8 +75,8 @@ EMAIL_VERIFY_TTL = 180  # 이메일 인증 코드의 TTL(Time To Live, 유효 �
 PASSWORD_RESET_TTL = 1800  # 비밀번호 재설정 토큰의 TTL(Time To Live, 유효 기간) (30분)
 SIGNUP_VERIFY_TTL = 1800  # 이메일 인증 후 회원가입 시 유효시간
 REFRESH_TOKEN_TTL = (
-    _settings.REFRESH_TOKEN_EXPIRE_DAYS * 86400
-)  # 리프레시 토큰 TTL (초 단위)
+    _settings.refresh_token_expire_seconds
+)  # Redis 리프레시 토큰의 TTL (초 단위)
 
 
 async def process_email_sending(
@@ -498,7 +498,7 @@ async def _register_or_login_social_user(
 
     # Redis 리프레시 토큰 화이트리스트 등록
     await redis.set(
-        f"auth:refresh_token:{user_id}", refresh_token, ex=_settings.REFRESH_TOKEN_TTL
+        f"auth:refresh_token:{user_id}", refresh_token, ex=REFRESH_TOKEN_TTL
     )
 
     return access_token, refresh_token, redirect_url
