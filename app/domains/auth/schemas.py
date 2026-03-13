@@ -1,4 +1,5 @@
 from datetime import date
+from typing import Optional
 from pydantic import BaseModel, EmailStr, Field, field_validator
 from app.models.enums import EmailPurposeEnum as EmailPurpose
 from app.core.config import get_settings
@@ -86,8 +87,11 @@ class SignUpData(BaseModel):
 
 # 소셜 로그인 (회원가입 포함)
 class SocialLoginRequest(BaseModel):
-    id_token: str = Field(
-        ..., description="소셜 프로바이더(Google 등)로부터 발급받은 JWT ID 토큰"
+    id_token: Optional[str] = Field(
+        default=None, description="OIDC ID 토큰 (Google, Kakao)"
+    )
+    access_token: Optional[str] = Field(
+        default=None, description="OAuth2.0 액세스 토큰 (Naver)"
     )
 
 
