@@ -14,6 +14,7 @@ import httpx
 
 from app.domains.checklist.utils.price.address import ResolvedAddress
 from app.domains.checklist.utils.price.constants import (
+    DEFAULT_TIMEOUT,
     MAX_RETRIES,
     RETRY_BACKOFF_BASE,
     SOURCE_TIMEOUT,
@@ -44,7 +45,7 @@ class BaseClient(ABC):
     @property
     @abstractmethod
     def source_name(self) -> str:
-        """데이터 소스 식별자 (예: "kb", "rtech")."""
+        """데이터 소스 식별자 (예: "rtech", "realtyprice")."""
         ...
 
     @property
@@ -87,7 +88,7 @@ class BaseClient(ABC):
     @property
     def timeout(self) -> float:
         """소스 특성에 맞는 타임아웃 (초)."""
-        return SOURCE_TIMEOUT.get(self.source, 5.0)
+        return SOURCE_TIMEOUT.get(self.source.value, DEFAULT_TIMEOUT)
 
     def _extract_address_key(self, address: ResolvedAddress) -> dict:
         """API별 주소 키를 추출한다. 필요 시 하위 클래스가 override."""
@@ -103,13 +104,29 @@ class BaseClient(ABC):
         - 모든 예외를 캐치하여 None 반환 (Fallback 판단은 Service가 담당)
         """
         last_error: Exception | None = None
+        last_attempt = 0
 
         for attempt in range(1, MAX_RETRIES + 1):
+            last_attempt = attempt
             start = time.monotonic()
             try:
                 result = await self._do_fetch(query)
                 duration_ms = (time.monotonic() - start) * 1000
-                self._log(query, success=True, duration_ms=duration_ms, attempt=attempt)
+                if result is None:
+                    self._log(
+                        query,
+                        success=False,
+                        duration_ms=duration_ms,
+                        attempt=attempt,
+                        error="데이터 없음",
+                    )
+                else:
+                    self._log(
+                        query,
+                        success=True,
+                        duration_ms=duration_ms,
+                        attempt=attempt,
+                    )
                 return result
 
             except httpx.TimeoutException as e:
@@ -158,7 +175,10 @@ class BaseClient(ABC):
                 break
 
         logger.warning(
-            "[%s] 최종 실패 (시도 %d회): %s", self.source_name, MAX_RETRIES, last_error
+            "[%s] 최종 실패 (시도 %d회): %s",
+            self.source_name,
+            last_attempt,
+            last_error,
         )
         return None
 
