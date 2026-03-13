@@ -8,6 +8,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from redis.exceptions import RedisError
 
+import httpx
 import jwt
 from jwt import PyJWKClient
 from google.oauth2 import id_token
@@ -594,6 +595,49 @@ async def process_kakao_login(
         nickname=idinfo.get("nickname"),
         profile_url=idinfo.get("picture"),
         provider=ProviderEnum.KAKAO,
+    )
+
+
+async def process_naver_login(
+    db: AsyncSession, redis: Redis, payload: SocialLoginRequest
+) -> tuple[str, str, str]:
+    """
+    Input:
+        db (AsyncSession): 데이터베이스 비동기 세션
+        redis (Redis): 레디스 클라이언트
+        payload (SocialLoginRequest): 프론트엔드에서 전달받은 네이버 access_token
+    Output:
+        tuple[str, str, str]: (access_token, refresh_token, redirect_url)
+    Exception:
+        OAuthSessionExpiredException: 네이버 API 호출 실패 또는 토큰 무효 시 발생
+        ValueError: payload에 access_token이 누락된 경우 발생
+    Description:
+        전달받은 access_token을 사용해 네이버 프로필 API를 호출하여 유저 정보를 추출한 후 로그인 처리합니다.
+    """
+    if not payload.access_token:
+        raise ValueError("네이버 로그인을 위한 access_token이 누락되었습니다.")
+
+    headers = {"Authorization": f"Bearer {payload.access_token}"}
+
+    # httpx를 이용한 외부 API 비동기 호출
+    async with httpx.AsyncClient() as client:
+        response = await client.get(
+            "https://openapi.naver.com/v1/nid/me", headers=headers
+        )
+
+    if response.status_code != 200:
+        raise OAuthSessionExpiredException()
+
+    user_info = response.json().get("response", {})
+
+    return await _register_or_login_social_user(
+        db=db,
+        redis=redis,
+        email=user_info.get("email"),
+        social_id=user_info.get("id"),
+        nickname=user_info.get("nickname"),
+        profile_url=user_info.get("profile_image"),
+        provider=ProviderEnum.NAVER,
     )
 
 

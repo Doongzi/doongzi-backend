@@ -32,10 +32,11 @@ from app.domains.auth.service import (
     process_signup,
     process_login,
     process_google_login,
+    process_kakao_login,
+    process_naver_login,
     reissue_access_token,
     process_logout,
     reset_password_by_token,
-    process_kakao_login,
 )
 from app.models.enums import EmailPurposeEnum, ProviderEnum
 
@@ -237,6 +238,10 @@ async def social_login(
         )
     elif provider == ProviderEnum.KAKAO:
         access_token, refresh_token, redirect_url = await process_kakao_login(
+            db=db, redis=redis, payload=request
+        )
+    elif provider == ProviderEnum.NAVER:
+        access_token, refresh_token, redirect_url = await process_naver_login(
             db=db, redis=redis, payload=request
         )
     else:

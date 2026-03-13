@@ -78,6 +78,7 @@ services:
       - JWT_SECRET_KEY=${JWT_SECRET_KEY}
       # [소셜 로그인]
       - GOOGLE_CLIENT_ID=${GOOGLE_CLIENT_ID}
+      - KAKAO_CLIENT_ID=${KAKAO_CLIENT_ID}
     depends_on:
       db:
         condition: service_healthy
