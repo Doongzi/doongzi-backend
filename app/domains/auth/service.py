@@ -54,7 +54,6 @@ from app.domains.auth.tasks import send_email_task
 from app.core.config import get_settings
 
 logger = logging.getLogger("auth.service")
-_settings = get_settings()
 
 # Lua 스크립트: 저장된 토큰 검증 + 새 토큰 저장을 원자적으로 처리 (경쟁 상태 방지)
 _ROTATE_TOKEN_SCRIPT = """
@@ -79,7 +78,7 @@ EMAIL_VERIFY_TTL = 180  # 이메일 인증 코드의 TTL(Time To Live, 유효 �
 PASSWORD_RESET_TTL = 1800  # 비밀번호 재설정 토큰의 TTL(Time To Live, 유효 기간) (30분)
 SIGNUP_VERIFY_TTL = 1800  # 이메일 인증 후 회원가입 시 유효시간
 REFRESH_TOKEN_TTL = (
-    _settings.refresh_token_expire_seconds
+    get_settings().refresh_token_expire_seconds
 )  # Redis 리프레시 토큰의 TTL (초 단위)
 
 
@@ -540,7 +539,7 @@ async def process_google_login(
     """
     try:
         # Google ID Token 서명 및 만료 시간 검증
-        client_id = _settings.GOOGLE_CLIENT_ID
+        client_id = get_settings().GOOGLE_CLIENT_ID
         idinfo = id_token.verify_oauth2_token(
             payload.id_token, requests.Request(), client_id
         )
@@ -590,7 +589,7 @@ async def process_kakao_login(
             payload.id_token,
             signing_key.key,
             algorithms=["RS256"],
-            audience=_settings.KAKAO_CLIENT_ID,
+            audience=get_settings().KAKAO_CLIENT_ID,
             issuer="https://kauth.kakao.com",
         )
     except jwt.PyJWTError:

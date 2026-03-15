@@ -4,8 +4,6 @@ from pydantic import BaseModel, EmailStr, Field, field_validator
 from app.models.enums import EmailPurposeEnum as EmailPurpose
 from app.core.config import get_settings
 
-_settings = get_settings()
-
 
 # 이메일 전송
 class EmailSendRequest(BaseModel):
@@ -106,7 +104,7 @@ class LoginData(BaseModel):
     refresh_token: str = Field(..., description="발급된 JWT 리프레시 토큰")
     token_type: str = Field(default="Bearer", description="토큰 타입")
     expires_in: int = Field(
-        default=_settings.ACCESS_TOKEN_EXPIRE_MINUTES * 60,
+        default_factory=lambda: get_settings().ACCESS_TOKEN_EXPIRE_MINUTES * 60,
         description="액세스 토큰 만료 시간 (초 단위)",
     )
     redirect_url: str = Field(..., description="로그인 성공 후 리다이렉트할 URL")
@@ -122,7 +120,7 @@ class TokenRefreshData(BaseModel):
     refresh_token: str = Field(..., description="교체된 JWT 리프레시 토큰")
     token_type: str = Field(default="Bearer", description="토큰 타입")
     expires_in: int = Field(
-        default=_settings.ACCESS_TOKEN_EXPIRE_MINUTES * 60,
+        default_factory=lambda: get_settings().ACCESS_TOKEN_EXPIRE_MINUTES * 60,
         description="액세스 토큰 만료 시간 (초 단위)",
     )
 
