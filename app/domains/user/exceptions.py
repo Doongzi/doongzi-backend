@@ -1,0 +1,21 @@
+from app.core.exceptions import BadRequestException, ConflictException
+
+
+class AlreadyWithdrawnException(BadRequestException):
+    """
+    이미 탈퇴 처리된 계정으로 요청이 들어온 경우 발생합니다.
+    탈퇴 API 재호출 및 탈퇴 계정의 로그인 시도 시 사용됩니다.
+    """
+
+    def __init__(self, detail: str = "이미 탈퇴한 계정입니다."):
+        super().__init__(detail=detail)
+
+
+class UnpaidSubscriptionException(ConflictException):
+    """
+    미결제 구독이 존재하여 탈퇴가 불가한 경우 발생합니다.
+    Payment 모델 도입 후 활성화됩니다.
+    """
+
+    def __init__(self, detail: str = "미결제 구독이 존재하여 탈퇴할 수 없습니다."):
+        super().__init__(detail=detail)

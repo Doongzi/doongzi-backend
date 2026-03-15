@@ -195,6 +195,27 @@ class ForbiddenException(AppBaseException):
         super().__init__(status_code=status.HTTP_403_FORBIDDEN, detail=detail)
 
 
+class ConflictException(AppBaseException):
+    """
+    409 Conflict 상황을 위한 예외 클래스입니다.
+
+    Input:
+        detail (str): 에러 상세 메시지 (기본값: "요청이 현재 서버 상태와 충돌합니다.")
+
+    Output:
+        None: 결과값 없음
+
+    Exception:
+        None: 발생 가능한 예외 상황 없음
+
+    Description:
+        - 현재 리소스 상태와 충돌하는 요청일 때 사용합니다.
+    """
+
+    def __init__(self, detail: str = "요청이 현재 서버 상태와 충돌합니다."):
+        super().__init__(status_code=status.HTTP_409_CONFLICT, detail=detail)
+
+
 class TooManyRequestsException(AppBaseException):
     """
     429 Too Many Requests 상황을 위한 예외 클래스입니다.

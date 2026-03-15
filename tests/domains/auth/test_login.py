@@ -28,6 +28,7 @@ class _FakeUser:
             else None
         )
         self.provider = provider
+        self.deleted_at = None
 
 
 def _db_override_for_login(user=None, has_nest: bool = False):
