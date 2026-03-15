@@ -164,7 +164,7 @@ async def test_withdrawal_integration_kakao(
     redis: Redis,
 ) -> None:
     """
-    KAKAO 유저 탈퇴 시 DB 마스킹, Redis 삭제, Revoke API 호출이 이루어지는지 검증합니다.
+    KAKAO 유저 탈퇴 시 DB 마스킹, Redis 삭제가 정상 처리되는지 검증합니다.
 
     Input:
         client_with_db (AsyncClient): 실제 DB/Redis가 연동된 HTTP 테스트 클라이언트
@@ -175,10 +175,12 @@ async def test_withdrawal_integration_kakao(
         None
 
     Exception:
-        AssertionError: 응답 또는 상태가 예상과 다를 경우 발생
+        AssertionError: 응답 또는 DB/Redis 상태가 예상과 다를 경우 발생
 
     Description:
-        카카오 Revoke API는 httpx mock으로 대체하여 외부 네트워크 의존 없이 검증합니다.
+        카카오 Revoke API는 httpx mock으로 대체하여 외부 네트워크 호출을 차단합니다.
+        Revoke 호출 여부는 검증하지 않으며, 탈퇴 후 DB(email, nickname, deleted_at)와
+        Redis(refresh_token 삭제) 상태가 올바른지 확인합니다.
     """
     user = await _create_user(
         db_session,
@@ -217,7 +219,7 @@ async def test_withdrawal_integration_naver(
     redis: Redis,
 ) -> None:
     """
-    NAVER 유저 탈퇴 시 DB 마스킹, Redis 삭제, Revoke API 호출이 이루어지는지 검증합니다.
+    NAVER 유저 탈퇴 시 DB 마스킹, Redis 삭제가 정상 처리되는지 검증합니다.
 
     Input:
         client_with_db (AsyncClient): 실제 DB/Redis가 연동된 HTTP 테스트 클라이언트
@@ -228,10 +230,12 @@ async def test_withdrawal_integration_naver(
         None
 
     Exception:
-        AssertionError: 응답 또는 상태가 예상과 다를 경우 발생
+        AssertionError: 응답 또는 DB/Redis 상태가 예상과 다를 경우 발생
 
     Description:
-        네이버 Revoke API는 httpx mock으로 대체하여 외부 네트워크 의존 없이 검증합니다.
+        네이버 Revoke API는 httpx mock으로 대체하여 외부 네트워크 호출을 차단합니다.
+        Revoke 호출 여부는 검증하지 않으며, 탈퇴 후 DB(email, deleted_at)와
+        Redis(refresh_token 삭제) 상태가 올바른지 확인합니다.
     """
     user = await _create_user(
         db_session,
@@ -268,7 +272,7 @@ async def test_withdrawal_integration_google(
     db_session: AsyncSession,
 ) -> None:
     """
-    GOOGLE 유저 탈퇴 시 백엔드 Revoke 없이 200 OK를 반환하는지 검증합니다.
+    GOOGLE 유저 탈퇴 시 백엔드 httpx 호출 없이 200 OK를 반환하는지 검증합니다.
 
     Input:
         client_with_db (AsyncClient): 실제 DB/Redis가 연동된 HTTP 테스트 클라이언트
@@ -278,10 +282,11 @@ async def test_withdrawal_integration_google(
         None
 
     Exception:
-        AssertionError: 응답 코드가 200이 아닐 경우 발생
+        AssertionError: 응답 코드가 200이 아닐 경우, 또는 httpx.AsyncClient가 호출된 경우 발생
 
     Description:
-        GOOGLE Revoke는 프론트 책임이므로 백엔드에서 httpx 호출이 없어야 합니다.
+        GOOGLE Revoke는 프론트엔드 책임이므로 백엔드에서 httpx.AsyncClient가
+        인스턴스화되지 않아야 합니다. mock_http.assert_not_called()로 이를 검증합니다.
     """
     user = await _create_user(
         db_session,
@@ -380,7 +385,7 @@ async def test_login_blocked_after_local_withdrawal(
     db_session: AsyncSession,
 ) -> None:
     """
-    탈퇴 완료 후 동일 이메일로 로컬 로그인 시도 시 400 Bad Request를 반환하는지 검증합니다.
+    탈퇴 완료 후 동일 이메일로 로컬 로그인 시도 시 401 Unauthorized를 반환하는지 검증합니다.
 
     Input:
         client_with_db (AsyncClient): 실제 DB/Redis가 연동된 HTTP 테스트 클라이언트
@@ -390,12 +395,12 @@ async def test_login_blocked_after_local_withdrawal(
         None
 
     Exception:
-        AssertionError: 탈퇴 후 로그인 응답이 400이 아닐 경우 발생
+        AssertionError: 탈퇴 후 로그인 응답이 401이 아닐 경우 발생
 
     Description:
-        탈퇴 후 email=None 마스킹으로 인해 이메일 조회 자체가 실패하므로
-        InvalidCredentialsException(401)이 반환됩니다.
-        deleted_at 체크는 이메일 조회 성공을 전제로 하므로 도달하지 않습니다.
+        탈퇴 시 email=None으로 마스킹되므로, 동일 이메일로 로그인을 시도해도
+        DB 조회 자체가 실패하여 InvalidCredentialsException(401)이 반환됩니다.
+        deleted_at 체크는 이메일 조회 성공을 전제로 하므로 이 경로에서는 도달하지 않습니다.
     """
     email = "block_after_withdrawal@example.com"
     user = await _create_user(db_session, email=email, nickname="로그인차단유저")

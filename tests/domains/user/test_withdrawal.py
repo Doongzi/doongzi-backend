@@ -224,7 +224,9 @@ async def test_withdrawal_success_local(client: AsyncClient) -> None:
         None
 
     Exception:
-        AssertionError: 응답 코드가 200이 아니거나 is_deleted가 True가 아닐 경우 발생
+        AssertionError: 응답 코드가 200이 아니거나, is_deleted가 True가 아니거나,
+                        DB Soft Delete(deleted_at, email, nickname, commit) 또는
+                        Redis delete 호출이 예상과 다를 경우 발생
 
     Description:
         LOCAL 프로바이더는 소셜 Revoke 없이 DB Soft Delete와 Redis 삭제만 수행합니다.
@@ -364,10 +366,11 @@ async def test_withdrawal_success_google(client: AsyncClient) -> None:
         None
 
     Exception:
-        AssertionError: 응답 코드가 200이 아닐 경우 발생
+        AssertionError: 응답 코드가 200이 아닐 경우, 또는 httpx.AsyncClient가 호출된 경우 발생
 
     Description:
         GOOGLE 프로바이더의 Revoke는 프론트엔드 책임이므로 백엔드에서 httpx 호출이 없습니다.
+        mock_http.assert_not_called()로 httpx.AsyncClient 인스턴스화 여부를 검증합니다.
     """
     user = _FakeUser(provider=ProviderEnum.GOOGLE)
     db_override, _ = _db_override_for_withdrawal(user)
@@ -467,10 +470,11 @@ async def test_withdrawal_kakao_without_access_token_still_succeeds(
         None
 
     Exception:
-        AssertionError: 응답 코드가 200이 아닐 경우 발생
+        AssertionError: 응답 코드가 200이 아닐 경우, 또는 httpx.AsyncClient가 호출된 경우 발생
 
     Description:
         social_access_token이 없으면 Revoke를 건너뛰고 탈퇴는 정상 완료됩니다.
+        mock_http.assert_not_called()로 httpx.AsyncClient가 인스턴스화되지 않았음을 검증합니다.
     """
     user = _FakeUser(provider=ProviderEnum.KAKAO)
     db_override, _ = _db_override_for_withdrawal(user)
