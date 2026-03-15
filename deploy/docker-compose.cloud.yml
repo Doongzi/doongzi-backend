@@ -69,6 +69,14 @@ services:
         target: KAKAO_CLIENT_ID
         uid: '1000'
         mode: 0400
+      - source: NAVER_CLINET_ID
+        target: NAVER_CLINET_ID
+        uid: '1000'
+        mode: 0400
+      - source: NAVER_CLIENT_SECRET
+        target: NAVER_CLIENT_SECRET
+        uid: '1000'
+        mode: 0400
 
     environment:
       # ENV_MODE는 .env.dev / .env.prod 에서 주입 (dev | prod)
@@ -167,6 +175,14 @@ services:
         target: KAKAO_CLIENT_ID
         uid: '1000'
         mode: 0400
+      - source: NAVER_CLINET_ID
+        target: NAVER_CLINET_ID
+        uid: '1000'
+        mode: 0400
+      - source: NAVER_CLIENT_SECRET
+        target: NAVER_CLIENT_SECRET
+        uid: '1000'
+        mode: 0400
 
     environment:
       - ENV_MODE=${ENV_MODE}
@@ -225,3 +241,7 @@ secrets:
     file: ../secrets/GOOGLE_CLIENT_ID.txt
   KAKAO_CLIENT_ID:
     file: ../secrets/KAKAO_CLIENT_ID.txt
+  NAVER_CLINET_ID:
+    file: ../secrets/NAVER_CLINET_ID.txt
+  NAVER_CLIENT_SECRET:
+    file: ../secrets/NAVER_CLIENT_SECRET.txt
