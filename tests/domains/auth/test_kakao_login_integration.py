@@ -202,7 +202,7 @@ async def test_kakao_login_integration_new_user_without_nest(
 
     Description:
         신규 카카오 유저 로그인 시 유저가 DB에 생성되고 social_id가 저장되며,
-        리프레시 토큰이 Redis에 저장되고 redirect_url="/profile/nests/new"를 반환하는지 검증합니다.
+        리프레시 토큰이 Redis에 저장되고 has_nest=False를 반환하는지 검증합니다.
     """
     idinfo = _kakao_idinfo()
     jwks_patch, decode_patch = _patch_kakao_jwt_verify(idinfo)
@@ -215,7 +215,7 @@ async def test_kakao_login_integration_new_user_without_nest(
     data = response.json()["data"]
     assert isinstance(data["access_token"], str) and data["access_token"]
     assert isinstance(data["refresh_token"], str) and data["refresh_token"]
-    assert data["redirect_url"] == "/profile/nests/new"
+    assert not data["has_nest"]
 
     # DB에 유저가 생성되고 social_id가 저장되었는지 검증
     result = await db_session.execute(
@@ -260,7 +260,7 @@ async def test_kakao_login_integration_existing_user_with_nest(
         response = await client_with_db.post(KAKAO_LOGIN_URL, json=VALID_PAYLOAD)
 
     assert response.status_code == 200
-    assert response.json()["data"]["redirect_url"] == "/"
+    assert response.json()["data"]["has_nest"]
 
 
 @pytest.mark.asyncio
@@ -280,7 +280,7 @@ async def test_kakao_login_integration_existing_user_without_nest(
         AssertionError: 응답 코드가 200이 아니거나 결과가 예상과 다를 경우 발생
 
     Description:
-        Nest가 없는 기존 카카오 유저 재로그인 시 200 OK, redirect_url="/profile/nests/new",
+        Nest가 없는 기존 카카오 유저 재로그인 시 200 OK, has_nest=False,
         리프레시 토큰이 Redis에 저장되는지 검증합니다.
     """
     user = await _create_kakao_user(db_session)
@@ -294,7 +294,7 @@ async def test_kakao_login_integration_existing_user_without_nest(
     assert response.status_code == 200
 
     data = response.json()["data"]
-    assert data["redirect_url"] == "/profile/nests/new"
+    assert not data["has_nest"]
 
     stored = await redis.get(f"auth:refresh_token:{user.id}")
     assert stored == data["refresh_token"]
@@ -547,7 +547,7 @@ async def test_kakao_login_real_token_new_user(
     data = response.json()["data"]
     assert isinstance(data["access_token"], str) and data["access_token"]
     assert isinstance(data["refresh_token"], str) and data["refresh_token"]
-    assert data["redirect_url"] in ("/", "/profile/nests/new")
+    assert isinstance(data["has_nest"], bool)
 
     # DB에 유저가 생성되고 social_id(sub)가 저장되었는지 검증
     result = await db_session.execute(select(User))

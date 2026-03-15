@@ -224,7 +224,7 @@ async def test_withdrawal_success_local(client: AsyncClient) -> None:
         None
 
     Exception:
-        AssertionError: 응답 코드가 200이 아니거나, is_deleted가 True가 아니거나,
+        AssertionError: 응답 코드가 200이 아니거나,
                         DB Soft Delete(deleted_at, email, nickname, commit) 또는
                         Redis delete 호출이 예상과 다를 경우 발생
 
@@ -245,7 +245,6 @@ async def test_withdrawal_success_local(client: AsyncClient) -> None:
     )
 
     assert response.status_code == status.HTTP_200_OK
-    assert response.json()["data"]["is_deleted"] is True
 
     # DB Soft Delete 검증
     assert user.deleted_at is not None

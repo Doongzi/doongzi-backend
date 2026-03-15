@@ -29,10 +29,6 @@ class EmailVerifyRequest(BaseModel):
     )
 
 
-class EmailVerifyData(BaseModel):
-    verified: bool = Field(..., description="인증 성공 여부")
-
-
 # 랜덤 닉네임 생성
 class RandomNicknameData(BaseModel):
     nickname: str = Field(..., description="자동 생성된 고유한 닉네임")
@@ -79,10 +75,6 @@ class SignUpRequest(BaseModel):
         return v
 
 
-class SignUpData(BaseModel):
-    url: str = Field(..., description="가입 성공 후 리다이렉트할 프론트엔드 URL")
-
-
 # 소셜 로그인 (회원가입 포함)
 class SocialLoginRequest(BaseModel):
     id_token: Optional[str] = Field(
@@ -107,7 +99,7 @@ class LoginData(BaseModel):
         default_factory=lambda: get_settings().ACCESS_TOKEN_EXPIRE_MINUTES * 60,
         description="액세스 토큰 만료 시간 (초 단위)",
     )
-    redirect_url: str = Field(..., description="로그인 성공 후 리다이렉트할 URL")
+    has_nest: bool = Field(..., description="Nest(집 주소) 등록 여부")
 
 
 # JWT 재발급
@@ -123,11 +115,6 @@ class TokenRefreshData(BaseModel):
         default_factory=lambda: get_settings().ACCESS_TOKEN_EXPIRE_MINUTES * 60,
         description="액세스 토큰 만료 시간 (초 단위)",
     )
-
-
-# 로그아웃
-class LogoutData(BaseModel):
-    logged_out: bool = Field(..., description="로그아웃 성공 여부")
 
 
 # 비밀번호 재설정(초기화)
@@ -168,7 +155,3 @@ class PasswordResetRequest(BaseModel):
                 "비밀번호는 영문, 숫자, 특수문자를 모두 포함해야 하며 공백은 허용되지 않습니다."
             )
         return v
-
-
-class PasswordResetData(BaseModel):
-    password_updated: bool = Field(..., description="비밀번호 재설정 성공 여부")

@@ -224,7 +224,7 @@ async def test_naver_login_new_user_without_nest(client: AsyncClient) -> None:
     data = response.json()["data"]
     assert "access_token" in data
     assert "refresh_token" in data
-    assert data["redirect_url"] == "/profile/nests/new"
+    assert not data["has_nest"]
 
 
 @pytest.mark.asyncio
@@ -253,7 +253,7 @@ async def test_naver_login_existing_user_with_nest(client: AsyncClient) -> None:
         response = await client.post(NAVER_LOGIN_URL, json=VALID_PAYLOAD)
 
     assert response.status_code == status.HTTP_200_OK
-    assert response.json()["data"]["redirect_url"] == "/"
+    assert response.json()["data"]["has_nest"]
 
 
 @pytest.mark.asyncio
@@ -282,7 +282,7 @@ async def test_naver_login_existing_user_without_nest(client: AsyncClient) -> No
         response = await client.post(NAVER_LOGIN_URL, json=VALID_PAYLOAD)
 
     assert response.status_code == status.HTTP_200_OK
-    assert response.json()["data"]["redirect_url"] == "/profile/nests/new"
+    assert not response.json()["data"]["has_nest"]
 
 
 # ---------------------------------------------------------------------------

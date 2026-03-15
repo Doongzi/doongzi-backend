@@ -104,10 +104,6 @@ async def test_signup_success(client: AsyncClient, redis: Redis) -> None:
 
     assert response.status_code == status.HTTP_201_CREATED
 
-    data = response.json()["data"]
-    assert "url" in data
-    assert isinstance(data["url"], str)
-
     # 가입 성공 후 인증 완료 키 파기 확인
     remaining = await redis.get(verified_key)
     assert remaining is None

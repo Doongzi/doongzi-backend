@@ -362,7 +362,7 @@ async def process_signup(
 
 async def process_login(
     db: AsyncSession, redis: Redis, payload: LoginRequest
-) -> tuple[str, str, str]:
+) -> tuple[str, str, bool]:
     """
     로컬 로그인 전용
 
@@ -372,7 +372,7 @@ async def process_login(
         - payload (LoginRequest): 로그인 요청 데이터 (이메일, 비밀번호)
 
     Output:
-        - tuple[str, str, str]: (access_token, refresh_token, redirect_url)
+        - tuple[str, str, bool]: (access_token, refresh_token, has_nest)
 
     Exception:
         - InvalidCredentialsException(401): 이메일이 존재하지 않거나 비밀번호가 불일치한 경우
@@ -381,7 +381,7 @@ async def process_login(
     Description:
         - 이메일/비밀번호 검증 후 JWT 액세스 토큰과 리프레시 토큰을 발급합니다.
         - 발급한 리프레시 토큰을 Redis 화이트리스트(auth:refresh_token:{user_id})에 저장합니다.
-        - Nest 존재 여부에 따라 리다이렉트 URL을 결정합니다.
+        - Nest 존재 여부를 반환하며, 라우팅은 프론트엔드가 결정합니다.
     """
     # 유저 조회
     stmt = select(User).where(User.email == payload.email)
@@ -404,12 +404,10 @@ async def process_login(
     if not verify_password(payload.password, user.password):
         raise InvalidCredentialsException()
 
-    # Nest 존재 여부로 리다이렉트 URL 결정
+    # Nest 존재 여부 확인
     nest_stmt = select(Nest.id).where(Nest.user_id == user.id).limit(1)
     nest_result = await db.execute(nest_stmt)
     has_nest = nest_result.scalar_one_or_none() is not None
-    # TODO: 프론트엔드의 집 주소 입력 페이지(PR-021) 라우팅 주소로 변경
-    redirect_url = "/" if has_nest else "/profile/nests/new"
 
     # 토큰 발급
     user_id = str(user.id)
@@ -421,7 +419,7 @@ async def process_login(
         f"auth:refresh_token:{user_id}", refresh_token, ex=REFRESH_TOKEN_TTL
     )
 
-    return access_token, refresh_token, redirect_url
+    return access_token, refresh_token, has_nest
 
 
 async def _register_or_login_social_user(
@@ -432,7 +430,7 @@ async def _register_or_login_social_user(
     nickname: str | None,
     profile_url: str | None,
     provider: ProviderEnum,
-) -> tuple[str, str, str]:
+) -> tuple[str, str, bool]:
     """
     Input:
         db (AsyncSession): 데이터베이스 비동기 세션
@@ -443,13 +441,14 @@ async def _register_or_login_social_user(
         profile_url (str | None): 추출한 프로필 이미지 URL (없을 시 None)
         provider (ProviderEnum): 소셜 로그인 제공자
     Output:
-        tuple[str, str, str]: 액세스 토큰, 리프레시 토큰, 리다이렉트 URL
+        tuple[str, str, bool]: 액세스 토큰, 리프레시 토큰, has_nest
     Exception:
         OAuthPermissionDeniedException(400): 필수 식별자(이메일, social_id) 누락 시
         LocalAccountAlreadyExistsException(400): 일반 계정과 이메일 충돌 시
     Description:
         - 구글/카카오 검증 함수로부터 전달받은 정보를 바탕으로 DB를 갱신하거나 신규 가입을 처리합니다.
         - 공통된 JWT 발급 및 Redis 세션 관리를 수행합니다.
+        - Nest 존재 여부를 반환하며, 라우팅은 프론트엔드가 결정합니다.
     """
     if not email or not social_id:
         raise OAuthPermissionDeniedException()
@@ -495,12 +494,10 @@ async def _register_or_login_social_user(
             result = await db.execute(stmt)
             user = result.scalar_one()
 
-    # Nest(집 주소) 등록 여부 검증 및 리다이렉트 결정
+    # Nest(집 주소) 등록 여부 확인
     nest_stmt = select(Nest.id).where(Nest.user_id == user.id).limit(1)
     nest_result = await db.execute(nest_stmt)
     has_nest = nest_result.scalar_one_or_none() is not None
-    # TODO: 프론트엔드의 집 주소 입력 페이지(PR-021) 라우팅 주소로 변경
-    redirect_url = "/" if has_nest else "/profile/nests/new"
 
     # 둥지 자체 세션(JWT) 발급
     user_id = str(user.id)
@@ -512,7 +509,7 @@ async def _register_or_login_social_user(
         f"auth:refresh_token:{user_id}", refresh_token, ex=REFRESH_TOKEN_TTL
     )
 
-    return access_token, refresh_token, redirect_url
+    return access_token, refresh_token, has_nest
 
 
 async def process_google_login(
@@ -527,7 +524,7 @@ async def process_google_login(
         - payload (SocialLoginRequest): 프론트엔드에서 전달받은 소셜 ID 토큰
 
     Output:
-        - tuple[str, str, str]: (access_token, refresh_token, redirect_url)
+        - tuple[str, str, bool]: (access_token, refresh_token, has_nest)
 
     Exception:
         - OAuthSessionExpiredException(401): 토큰이 만료되었거나 유효하지 않은 경우
@@ -565,14 +562,14 @@ async def process_google_login(
 
 async def process_kakao_login(
     db: AsyncSession, redis: Redis, payload: SocialLoginRequest
-) -> tuple[str, str, str]:
+) -> tuple[str, str, bool]:
     """
     Input:
         db (AsyncSession): 데이터베이스 비동기 세션
         redis (Redis): 레디스 클라이언트
         payload (SocialLoginRequest): 프론트엔드에서 전달받은 카카오 ID 토큰(OIDC)
     Output:
-        tuple[str, str, str]: (access_token, refresh_token, redirect_url)
+        tuple[str, str, bool]: (access_token, refresh_token, has_nest)
     Exception:
         OAuthSessionExpiredException: 카카오 JWKS를 통한 서명 검증 실패 시
     Description:
@@ -608,14 +605,14 @@ async def process_kakao_login(
 
 async def process_naver_login(
     db: AsyncSession, redis: Redis, payload: SocialLoginRequest
-) -> tuple[str, str, str]:
+) -> tuple[str, str, bool]:
     """
     Input:
         db (AsyncSession): 데이터베이스 비동기 세션
         redis (Redis): 레디스 클라이언트
         payload (SocialLoginRequest): 프론트엔드에서 전달받은 네이버 access_token
     Output:
-        tuple[str, str, str]: (access_token, refresh_token, redirect_url)
+        tuple[str, str, bool]: (access_token, refresh_token, has_nest)
     Exception:
         OAuthSessionExpiredException: 네이버 API 호출 실패 또는 토큰 무효 시 발생
         ValueError: payload에 access_token이 누락된 경우 발생

@@ -128,7 +128,7 @@ async def test_login_integration_success_without_nest(
     assert isinstance(data["refresh_token"], str) and data["refresh_token"]
     assert data["token_type"] == "Bearer"
     assert isinstance(data["expires_in"], int) and data["expires_in"] > 0
-    assert data["redirect_url"] == "/profile/nests/new"
+    assert not data["has_nest"]
 
     # 리프레시 토큰이 Redis 화이트리스트에 저장되었는지 검증
     stored = await redis.get(f"auth:refresh_token:{user.id}")
@@ -164,7 +164,7 @@ async def test_login_integration_success_with_nest(
     )
 
     assert response.status_code == 200
-    assert response.json()["data"]["redirect_url"] == "/"
+    assert response.json()["data"]["has_nest"]
 
 
 # ---------------------------------------------------------------------------

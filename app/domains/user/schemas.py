@@ -10,7 +10,3 @@ class WithdrawalRequest(BaseModel):
     """
 
     social_access_token: str | None = None
-
-
-class WithdrawalData(BaseModel):
-    is_deleted: bool

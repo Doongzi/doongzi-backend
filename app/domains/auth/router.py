@@ -10,18 +10,14 @@ from app.domains.auth.schemas import (
     EmailSendRequest,
     EmailSendData,
     EmailVerifyRequest,
-    EmailVerifyData,
     RandomNicknameData,
     SignUpRequest,
-    SignUpData,
     SocialLoginRequest,
     LoginRequest,
     LoginData,
     TokenRefreshRequest,
     TokenRefreshData,
-    LogoutData,
     PasswordResetRequest,
-    PasswordResetData,
 )
 from app.domains.auth.service import (
     process_email_sending,
@@ -80,20 +76,20 @@ async def send_email(
 
 @router.post(
     "/email/verify",
-    response_model=BaseResponse[EmailVerifyData],
+    response_model=BaseResponse[None],
     status_code=status.HTTP_200_OK,
 )
 async def verify_email(
     request: EmailVerifyRequest,
     redis: Redis = Depends(get_redis),
-) -> BaseResponse[EmailVerifyData]:
+) -> BaseResponse[None]:
     """
     Input:
         - request (EmailVerifyRequest): 인증 요청 이메일 및 6자리 인증 코드
         - redis (Redis): 레디스 클라이언트
 
     Output:
-        - BaseResponse[EmailVerifyData]: 인증 성공 여부(verified=True) 포함 응답
+        - BaseResponse[None]: 인증 성공 응답 (data 없음)
 
     Exception:
         - AppBaseException(404): 인증 코드가 존재하지 않거나 만료된 경우
@@ -103,8 +99,7 @@ async def verify_email(
         - 사용자가 입력한 6자리 코드를 Redis에 저장된 코드와 비교하여 이메일 인증을 완료하는 API입니다.
     """
     await verify_email_code(redis=redis, email=request.email, code=request.code)
-
-    return BaseResponse(data=EmailVerifyData(verified=True))
+    return BaseResponse()
 
 
 @router.get(
@@ -133,14 +128,14 @@ async def get_random_nickname(
 
 @router.post(
     "/signup",
-    response_model=BaseResponse[SignUpData],
+    response_model=BaseResponse[None],
     status_code=status.HTTP_201_CREATED,
 )
 async def signup(
     request: SignUpRequest,
     db: AsyncSession = Depends(get_db),
     redis: Redis = Depends(get_redis),
-) -> BaseResponse[SignUpData]:
+) -> BaseResponse[None]:
     """
     Input:
         - request (SignUpRequest): 이메일, 비밀번호, 닉네임, 생년월일
@@ -148,19 +143,17 @@ async def signup(
         - redis (Redis): 레디스 클라이언트
 
     Output:
-        - BaseResponse[SignUpData]: 가입 성공 후 리다이렉트할 프론트엔드 URL
+        - BaseResponse[None]: 가입 성공 응답 (data 없음)
 
     Exception:
         - 비즈니스 로직(process_signup) 내 예외 위임
 
     Description:
         - 로컬 회원가입을 처리하는 API입니다.
-        - 성공 시 집 주소 등록 페이지(PR-021) URL을 반환합니다.
     """
     await process_signup(db=db, redis=redis, payload=request)
 
-    # TODO: 프론트엔드의 집 주소 입력 페이지(PR-021) 라우팅 주소로 변경
-    return BaseResponse(data=SignUpData(url="/profile/nests/new"))
+    return BaseResponse()
 
 
 @router.post(
@@ -180,17 +173,17 @@ async def login(
         - redis (Redis): 레디스 클라이언트
 
     Output:
-        - BaseResponse[LoginData]: 액세스 토큰, 리프레시 토큰, 리다이렉트 URL
+        - BaseResponse[LoginData]: 액세스 토큰, 리프레시 토큰, Nest 존재 여부
 
     Exception:
         - 비즈니스 로직(process_login) 내 예외 위임
 
     Description:
         - 로컬 로그인을 처리하는 API입니다.
-        - 성공 시 JWT 토큰 쌍과 리다이렉트 URL을 반환합니다.
+        - 성공 시 JWT 토큰 쌍과 Nest 존재 여부를 반환합니다.
         - 리프레시 토큰은 Redis 화이트리스트에 저장됩니다.
     """
-    access_token, refresh_token, redirect_url = await process_login(
+    access_token, refresh_token, has_nest = await process_login(
         db=db, redis=redis, payload=request
     )
 
@@ -198,7 +191,7 @@ async def login(
         data=LoginData(
             access_token=access_token,
             refresh_token=refresh_token,
-            redirect_url=redirect_url,
+            has_nest=has_nest,
         )
     )
 
@@ -222,7 +215,7 @@ async def social_login(
         - redis (Redis): 레디스 클라이언트
 
     Output:
-        - BaseResponse[LoginData]: 둥지의 액세스 토큰, 리프레시 토큰, 리다이렉트 URL
+        - BaseResponse[LoginData]: 둥지의 액세스 토큰, 리프레시 토큰, Nest 존재 여부
 
     Exception:
         - 422 Unprocessable Entity: 미지원 소셜 제공자(예: FACEBOOK) 요청 시 자동 반환
@@ -233,15 +226,15 @@ async def social_login(
         - 응답 규격은 로컬 로그인(/login)과 동일합니다.
     """
     if provider == ProviderEnum.GOOGLE:
-        access_token, refresh_token, redirect_url = await process_google_login(
+        access_token, refresh_token, has_nest = await process_google_login(
             db=db, redis=redis, payload=request
         )
     elif provider == ProviderEnum.KAKAO:
-        access_token, refresh_token, redirect_url = await process_kakao_login(
+        access_token, refresh_token, has_nest = await process_kakao_login(
             db=db, redis=redis, payload=request
         )
     elif provider == ProviderEnum.NAVER:
-        access_token, refresh_token, redirect_url = await process_naver_login(
+        access_token, refresh_token, has_nest = await process_naver_login(
             db=db, redis=redis, payload=request
         )
     else:
@@ -251,7 +244,7 @@ async def social_login(
         data=LoginData(
             access_token=access_token,
             refresh_token=refresh_token,
-            redirect_url=redirect_url,
+            has_nest=has_nest,
         )
     )
 
@@ -293,20 +286,20 @@ async def refresh_token(
 
 @router.post(
     "/logout",
-    response_model=BaseResponse[LogoutData],
+    response_model=BaseResponse[None],
     status_code=status.HTTP_200_OK,
 )
 async def logout(
     redis: Redis = Depends(get_redis),
     user_id: str = Depends(get_current_user_id),
-) -> BaseResponse[LogoutData]:
+) -> BaseResponse[None]:
     """
     Input:
         - redis (Redis): 레디스 클라이언트
         - user_id (str): Authorization 헤더 액세스 토큰에서 추출한 유저 ID
 
     Output:
-        - BaseResponse[LogoutData]: 로그아웃 성공 여부
+        - BaseResponse[None]: 로그아웃 성공 응답 (data 없음)
 
     Exception:
         - UnauthorizedException(401): 액세스 토큰이 없거나 유효하지 않은 경우
@@ -316,19 +309,19 @@ async def logout(
         - 액세스 토큰은 Stateless JWT로 자연 만료에 맡깁니다.
     """
     await process_logout(redis=redis, user_id=user_id)
-    return BaseResponse(data=LogoutData(logged_out=True))
+    return BaseResponse()
 
 
 @router.post(
     "/password/reset",
-    response_model=BaseResponse[PasswordResetData],
+    response_model=BaseResponse[None],
     status_code=status.HTTP_200_OK,
 )
 async def reset_password(
     request: PasswordResetRequest,
     db: AsyncSession = Depends(get_db),
     redis: Redis = Depends(get_redis),
-) -> BaseResponse[PasswordResetData]:
+) -> BaseResponse[None]:
     """
     Input:
         - request (PasswordResetRequest): 이메일, 재설정 토큰, 새 비밀번호
@@ -336,7 +329,7 @@ async def reset_password(
         - redis (Redis): 레디스 클라이언트
 
     Output:
-        - BaseResponse[PasswordResetData]: 비밀번호 재설정 성공 여부
+        - BaseResponse[None]: 비밀번호 재설정 성공 응답 (data 없음)
 
     Exception:
         - 비즈니스 로직(reset_password_by_token) 내 예외 위임
@@ -352,4 +345,4 @@ async def reset_password(
         token=request.token,
         new_password=request.new_password,
     )
-    return BaseResponse(data=PasswordResetData(password_updated=True))
+    return BaseResponse()

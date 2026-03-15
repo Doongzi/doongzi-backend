@@ -105,7 +105,7 @@ async def test_password_reset_success(client: AsyncClient) -> None:
         AssertionError: 응답 코드가 200이 아니거나 password_updated가 True가 아닐 경우 발생
 
     Description:
-        유효한 토큰과 새 비밀번호로 재설정 요청 시 200 OK와 password_updated=True를 반환하는지 검증합니다.
+        유효한 토큰과 새 비밀번호로 재설정 요청 시 200 OK를 반환하는지 검증합니다.
         Lua 스크립트로 토큰 검증·삭제가 원자적으로 호출되는지,
         기존 refresh token 세션 무효화를 위해 delete가 호출되는지도 확인합니다.
     """
@@ -117,7 +117,6 @@ async def test_password_reset_success(client: AsyncClient) -> None:
     response = await client.post("/api/v1/auth/password/reset", json=VALID_PAYLOAD)
 
     assert response.status_code == status.HTTP_200_OK
-    assert response.json()["data"]["password_updated"] is True
 
     # Lua 스크립트(토큰 검증 + 삭제)가 호출되었는지 검증
     mock_redis.eval.assert_called_once()
