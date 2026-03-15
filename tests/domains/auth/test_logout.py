@@ -72,7 +72,7 @@ async def test_logout_success(client: AsyncClient) -> None:
         AssertionError: 응답 코드가 200이 아니거나 logged_out이 True가 아닐 경우 발생
 
     Description:
-        유효한 액세스 토큰으로 로그아웃 시 200 OK와 logged_out=True를 반환하고,
+        유효한 액세스 토큰으로 로그아웃 시 200 OK를 반환하고,
         Redis에서 리프레시 토큰 삭제(delete) 호출이 이루어지는지 검증합니다.
     """
     user_id = str(uuid.uuid4())
@@ -85,7 +85,6 @@ async def test_logout_success(client: AsyncClient) -> None:
     )
 
     assert response.status_code == status.HTTP_200_OK
-    assert response.json()["data"]["logged_out"] is True
 
     # Redis에서 해당 유저의 리프레시 토큰 삭제 호출 검증
     mock_redis.delete.assert_called_once_with(f"auth:refresh_token:{user_id}")
@@ -163,4 +162,3 @@ async def test_logout_idempotent(client: AsyncClient) -> None:
     )
 
     assert response.status_code == status.HTTP_200_OK
-    assert response.json()["data"]["logged_out"] is True

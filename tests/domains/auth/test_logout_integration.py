@@ -99,7 +99,6 @@ async def test_logout_integration_success(
     )
 
     assert response.status_code == 200
-    assert response.json()["data"]["logged_out"] is True
 
     # Redis에서 실제로 삭제되었는지 검증
     stored = await redis.get(f"auth:refresh_token:{user_id}")
@@ -181,4 +180,3 @@ async def test_logout_integration_idempotent(
     )
 
     assert response.status_code == 200
-    assert response.json()["data"]["logged_out"] is True

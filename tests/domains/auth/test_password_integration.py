@@ -87,7 +87,6 @@ async def test_password_reset_integration_success(
     )
 
     assert response.status_code == 200
-    assert response.json()["data"]["password_updated"] is True
 
     # DB 비밀번호 해시가 변경되었는지 검증
     await db_session.refresh(user)

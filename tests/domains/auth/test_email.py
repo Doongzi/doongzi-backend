@@ -110,7 +110,7 @@ async def test_verify_email_success(client: AsyncClient, redis: Redis) -> None:
 
     Description:
         Redis에 인증 코드를 사전 적재한 뒤 올바른 코드로 검증 요청을 보내면
-        200 OK와 verified=True를 반환하고, 기존 인증 코드 키가 삭제되고
+        200 OK를 반환하고, 기존 인증 코드 키가 삭제되고
         인증 완료 키(auth:email_verified)가 새로 적재되는지 통합 검증합니다.
     """
     email = "verify@example.com"
@@ -126,7 +126,6 @@ async def test_verify_email_success(client: AsyncClient, redis: Redis) -> None:
 
     # HTTP 응답 검증
     assert response.status_code == status.HTTP_200_OK
-    assert response.json()["data"]["verified"] is True
 
     # 기존 인증 코드 키 삭제 확인
     remaining_code = await redis.get(verify_key)

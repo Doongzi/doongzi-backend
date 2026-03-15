@@ -8,7 +8,7 @@ from app.core.redis import get_redis
 from app.core.schemas import BaseResponse
 from app.core.dependencies import get_current_user_uuid
 from app.db.session import get_db
-from app.domains.user.schemas import WithdrawalRequest, WithdrawalData
+from app.domains.user.schemas import WithdrawalRequest
 from app.domains.user.service import process_withdrawal
 
 router = APIRouter()
@@ -16,7 +16,7 @@ router = APIRouter()
 
 @router.delete(
     "/me",
-    response_model=BaseResponse[WithdrawalData],
+    response_model=BaseResponse[None],
     status_code=status.HTTP_200_OK,
 )
 async def withdraw_user(
@@ -24,7 +24,7 @@ async def withdraw_user(
     user_id: uuid.UUID = Depends(get_current_user_uuid),
     db: AsyncSession = Depends(get_db),
     redis: Redis = Depends(get_redis),
-) -> BaseResponse[WithdrawalData]:
+) -> BaseResponse[None]:
     """
     회원 탈퇴 API입니다.
 
@@ -37,7 +37,7 @@ async def withdraw_user(
         - redis (Redis): 레디스 클라이언트
 
     Output:
-        - BaseResponse[WithdrawalData]: 탈퇴 처리 결과 (is_deleted=True)
+        - BaseResponse[None]: 탈퇴 성공 응답 (data 없음)
 
     Exception:
         - MissingTokenException(401): Authorization 헤더가 없는 경우
@@ -48,4 +48,4 @@ async def withdraw_user(
           소셜 OAuth Revoke를 순서대로 수행합니다.
     """
     await process_withdrawal(db=db, redis=redis, user_id=user_id, payload=payload)
-    return BaseResponse(data=WithdrawalData(is_deleted=True))
+    return BaseResponse()

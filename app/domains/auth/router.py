@@ -10,7 +10,6 @@ from app.domains.auth.schemas import (
     EmailSendRequest,
     EmailSendData,
     EmailVerifyRequest,
-    EmailVerifyData,
     RandomNicknameData,
     SignUpRequest,
     SocialLoginRequest,
@@ -18,9 +17,7 @@ from app.domains.auth.schemas import (
     LoginData,
     TokenRefreshRequest,
     TokenRefreshData,
-    LogoutData,
     PasswordResetRequest,
-    PasswordResetData,
 )
 from app.domains.auth.service import (
     process_email_sending,
@@ -79,20 +76,20 @@ async def send_email(
 
 @router.post(
     "/email/verify",
-    response_model=BaseResponse[EmailVerifyData],
+    response_model=BaseResponse[None],
     status_code=status.HTTP_200_OK,
 )
 async def verify_email(
     request: EmailVerifyRequest,
     redis: Redis = Depends(get_redis),
-) -> BaseResponse[EmailVerifyData]:
+) -> BaseResponse[None]:
     """
     Input:
         - request (EmailVerifyRequest): 인증 요청 이메일 및 6자리 인증 코드
         - redis (Redis): 레디스 클라이언트
 
     Output:
-        - BaseResponse[EmailVerifyData]: 인증 성공 여부(verified=True) 포함 응답
+        - BaseResponse[None]: 인증 성공 응답 (data 없음)
 
     Exception:
         - AppBaseException(404): 인증 코드가 존재하지 않거나 만료된 경우
@@ -102,8 +99,7 @@ async def verify_email(
         - 사용자가 입력한 6자리 코드를 Redis에 저장된 코드와 비교하여 이메일 인증을 완료하는 API입니다.
     """
     await verify_email_code(redis=redis, email=request.email, code=request.code)
-
-    return BaseResponse(data=EmailVerifyData(verified=True))
+    return BaseResponse()
 
 
 @router.get(
@@ -290,20 +286,20 @@ async def refresh_token(
 
 @router.post(
     "/logout",
-    response_model=BaseResponse[LogoutData],
+    response_model=BaseResponse[None],
     status_code=status.HTTP_200_OK,
 )
 async def logout(
     redis: Redis = Depends(get_redis),
     user_id: str = Depends(get_current_user_id),
-) -> BaseResponse[LogoutData]:
+) -> BaseResponse[None]:
     """
     Input:
         - redis (Redis): 레디스 클라이언트
         - user_id (str): Authorization 헤더 액세스 토큰에서 추출한 유저 ID
 
     Output:
-        - BaseResponse[LogoutData]: 로그아웃 성공 여부
+        - BaseResponse[None]: 로그아웃 성공 응답 (data 없음)
 
     Exception:
         - UnauthorizedException(401): 액세스 토큰이 없거나 유효하지 않은 경우
@@ -313,19 +309,19 @@ async def logout(
         - 액세스 토큰은 Stateless JWT로 자연 만료에 맡깁니다.
     """
     await process_logout(redis=redis, user_id=user_id)
-    return BaseResponse(data=LogoutData(logged_out=True))
+    return BaseResponse()
 
 
 @router.post(
     "/password/reset",
-    response_model=BaseResponse[PasswordResetData],
+    response_model=BaseResponse[None],
     status_code=status.HTTP_200_OK,
 )
 async def reset_password(
     request: PasswordResetRequest,
     db: AsyncSession = Depends(get_db),
     redis: Redis = Depends(get_redis),
-) -> BaseResponse[PasswordResetData]:
+) -> BaseResponse[None]:
     """
     Input:
         - request (PasswordResetRequest): 이메일, 재설정 토큰, 새 비밀번호
@@ -333,7 +329,7 @@ async def reset_password(
         - redis (Redis): 레디스 클라이언트
 
     Output:
-        - BaseResponse[PasswordResetData]: 비밀번호 재설정 성공 여부
+        - BaseResponse[None]: 비밀번호 재설정 성공 응답 (data 없음)
 
     Exception:
         - 비즈니스 로직(reset_password_by_token) 내 예외 위임
@@ -349,4 +345,4 @@ async def reset_password(
         token=request.token,
         new_password=request.new_password,
     )
-    return BaseResponse(data=PasswordResetData(password_updated=True))
+    return BaseResponse()

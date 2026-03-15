@@ -144,7 +144,6 @@ async def test_withdrawal_integration_local(
     )
 
     assert response.status_code == 200
-    assert response.json()["data"]["is_deleted"] is True
 
     # DB 상태 검증
     await db_session.refresh(user)

@@ -31,10 +31,6 @@ class EmailVerifyRequest(BaseModel):
     )
 
 
-class EmailVerifyData(BaseModel):
-    verified: bool = Field(..., description="인증 성공 여부")
-
-
 # 랜덤 닉네임 생성
 class RandomNicknameData(BaseModel):
     nickname: str = Field(..., description="자동 생성된 고유한 닉네임")
@@ -123,11 +119,6 @@ class TokenRefreshData(BaseModel):
     )
 
 
-# 로그아웃
-class LogoutData(BaseModel):
-    logged_out: bool = Field(..., description="로그아웃 성공 여부")
-
-
 # 비밀번호 재설정(초기화)
 class PasswordResetRequest(BaseModel):
     email: EmailStr = Field(..., description="비밀번호를 재설정할 이메일 주소")
@@ -166,7 +157,3 @@ class PasswordResetRequest(BaseModel):
                 "비밀번호는 영문, 숫자, 특수문자를 모두 포함해야 하며 공백은 허용되지 않습니다."
             )
         return v
-
-
-class PasswordResetData(BaseModel):
-    password_updated: bool = Field(..., description="비밀번호 재설정 성공 여부")
