@@ -81,10 +81,6 @@ class SignUpRequest(BaseModel):
         return v
 
 
-class SignUpData(BaseModel):
-    url: str = Field(..., description="가입 성공 후 리다이렉트할 프론트엔드 URL")
-
-
 # 소셜 로그인 (회원가입 포함)
 class SocialLoginRequest(BaseModel):
     id_token: Optional[str] = Field(
@@ -109,7 +105,7 @@ class LoginData(BaseModel):
         default=_settings.ACCESS_TOKEN_EXPIRE_MINUTES * 60,
         description="액세스 토큰 만료 시간 (초 단위)",
     )
-    redirect_url: str = Field(..., description="로그인 성공 후 리다이렉트할 URL")
+    has_nest: bool = Field(..., description="Nest(집 주소) 등록 여부")
 
 
 # JWT 재발급
@@ -122,7 +118,7 @@ class TokenRefreshData(BaseModel):
     refresh_token: str = Field(..., description="교체된 JWT 리프레시 토큰")
     token_type: str = Field(default="Bearer", description="토큰 타입")
     expires_in: int = Field(
-        default=_settings.ACCESS_TOKEN_EXPIRE_MINUTES * 60,
+        default_factory=lambda: get_settings().ACCESS_TOKEN_EXPIRE_MINUTES * 60,
         description="액세스 토큰 만료 시간 (초 단위)",
     )
 

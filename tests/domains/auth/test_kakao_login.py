@@ -227,7 +227,7 @@ async def test_kakao_login_new_user_without_nest(client: AsyncClient) -> None:
     data = response.json()["data"]
     assert "access_token" in data
     assert "refresh_token" in data
-    assert data["redirect_url"] == "/profile/nests/new"
+    assert not data["has_nest"]
 
 
 @pytest.mark.asyncio
@@ -259,7 +259,7 @@ async def test_kakao_login_existing_user_with_nest(client: AsyncClient) -> None:
 
     assert response.status_code == status.HTTP_200_OK
     data = response.json()["data"]
-    assert data["redirect_url"] == "/"
+    assert data["has_nest"]
 
 
 @pytest.mark.asyncio
@@ -291,7 +291,7 @@ async def test_kakao_login_existing_user_without_nest(client: AsyncClient) -> No
 
     assert response.status_code == status.HTTP_200_OK
     data = response.json()["data"]
-    assert data["redirect_url"] == "/profile/nests/new"
+    assert not data["has_nest"]
 
 
 # ---------------------------------------------------------------------------

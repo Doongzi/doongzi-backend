@@ -13,7 +13,6 @@ from app.domains.auth.schemas import (
     EmailVerifyData,
     RandomNicknameData,
     SignUpRequest,
-    SignUpData,
     SocialLoginRequest,
     LoginRequest,
     LoginData,
@@ -133,14 +132,14 @@ async def get_random_nickname(
 
 @router.post(
     "/signup",
-    response_model=BaseResponse[SignUpData],
+    response_model=BaseResponse[None],
     status_code=status.HTTP_201_CREATED,
 )
 async def signup(
     request: SignUpRequest,
     db: AsyncSession = Depends(get_db),
     redis: Redis = Depends(get_redis),
-) -> BaseResponse[SignUpData]:
+) -> BaseResponse[None]:
     """
     Input:
         - request (SignUpRequest): 이메일, 비밀번호, 닉네임, 생년월일
@@ -148,19 +147,17 @@ async def signup(
         - redis (Redis): 레디스 클라이언트
 
     Output:
-        - BaseResponse[SignUpData]: 가입 성공 후 리다이렉트할 프론트엔드 URL
+        - BaseResponse[None]: 가입 성공 응답 (data 없음)
 
     Exception:
         - 비즈니스 로직(process_signup) 내 예외 위임
 
     Description:
         - 로컬 회원가입을 처리하는 API입니다.
-        - 성공 시 집 주소 등록 페이지(PR-021) URL을 반환합니다.
     """
     await process_signup(db=db, redis=redis, payload=request)
 
-    # TODO: 프론트엔드의 집 주소 입력 페이지(PR-021) 라우팅 주소로 변경
-    return BaseResponse(data=SignUpData(url="/profile/nests/new"))
+    return BaseResponse()
 
 
 @router.post(
@@ -180,17 +177,17 @@ async def login(
         - redis (Redis): 레디스 클라이언트
 
     Output:
-        - BaseResponse[LoginData]: 액세스 토큰, 리프레시 토큰, 리다이렉트 URL
+        - BaseResponse[LoginData]: 액세스 토큰, 리프레시 토큰, Nest 존재 여부
 
     Exception:
         - 비즈니스 로직(process_login) 내 예외 위임
 
     Description:
         - 로컬 로그인을 처리하는 API입니다.
-        - 성공 시 JWT 토큰 쌍과 리다이렉트 URL을 반환합니다.
+        - 성공 시 JWT 토큰 쌍과 Nest 존재 여부를 반환합니다.
         - 리프레시 토큰은 Redis 화이트리스트에 저장됩니다.
     """
-    access_token, refresh_token, redirect_url = await process_login(
+    access_token, refresh_token, has_nest = await process_login(
         db=db, redis=redis, payload=request
     )
 
@@ -198,7 +195,7 @@ async def login(
         data=LoginData(
             access_token=access_token,
             refresh_token=refresh_token,
-            redirect_url=redirect_url,
+            has_nest=has_nest,
         )
     )
 
@@ -222,7 +219,7 @@ async def social_login(
         - redis (Redis): 레디스 클라이언트
 
     Output:
-        - BaseResponse[LoginData]: 둥지의 액세스 토큰, 리프레시 토큰, 리다이렉트 URL
+        - BaseResponse[LoginData]: 둥지의 액세스 토큰, 리프레시 토큰, Nest 존재 여부
 
     Exception:
         - 422 Unprocessable Entity: 미지원 소셜 제공자(예: FACEBOOK) 요청 시 자동 반환
@@ -233,15 +230,15 @@ async def social_login(
         - 응답 규격은 로컬 로그인(/login)과 동일합니다.
     """
     if provider == ProviderEnum.GOOGLE:
-        access_token, refresh_token, redirect_url = await process_google_login(
+        access_token, refresh_token, has_nest = await process_google_login(
             db=db, redis=redis, payload=request
         )
     elif provider == ProviderEnum.KAKAO:
-        access_token, refresh_token, redirect_url = await process_kakao_login(
+        access_token, refresh_token, has_nest = await process_kakao_login(
             db=db, redis=redis, payload=request
         )
     elif provider == ProviderEnum.NAVER:
-        access_token, refresh_token, redirect_url = await process_naver_login(
+        access_token, refresh_token, has_nest = await process_naver_login(
             db=db, redis=redis, payload=request
         )
     else:
@@ -251,7 +248,7 @@ async def social_login(
         data=LoginData(
             access_token=access_token,
             refresh_token=refresh_token,
-            redirect_url=redirect_url,
+            has_nest=has_nest,
         )
     )
 

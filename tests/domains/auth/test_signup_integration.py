@@ -89,9 +89,8 @@ async def test_signup_integration_success(
     # 2. 회원가입 API 호출
     response = await client_with_db.post("/api/v1/auth/signup", json=payload)
 
-    # 3. 응답 상태 및 URL 반환 검증
+    # 3. 응답 상태 검증
     assert response.status_code == 201
-    assert response.json()["data"]["url"] == "/profile/nests/new"
 
     # 4. 실제 DB에 적재되었는지 검증 (가장 중요한 부분)
     stmt = select(User).where(User.email == email)
