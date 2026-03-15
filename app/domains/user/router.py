@@ -8,10 +8,46 @@ from app.core.redis import get_redis
 from app.core.schemas import BaseResponse
 from app.core.dependencies import get_current_user_uuid
 from app.db.session import get_db
-from app.domains.user.schemas import WithdrawalRequest
-from app.domains.user.service import process_withdrawal
+from app.domains.user.schemas import UserProfileData, WithdrawalRequest
+from app.domains.user.service import get_user_profile, process_withdrawal
 
 router = APIRouter()
+
+
+@router.get(
+    "/me",
+    response_model=BaseResponse[UserProfileData],
+    status_code=status.HTTP_200_OK,
+)
+async def get_my_profile(
+    user_id: uuid.UUID = Depends(get_current_user_uuid),
+    db: AsyncSession = Depends(get_db),
+) -> BaseResponse[UserProfileData]:
+    """
+    Input:
+        user_id (uuid.UUID): 인증된 유저의 UUID (토큰 의존성 주입)
+        db (AsyncSession): 데이터베이스 세션
+    Output:
+        BaseResponse[UserProfileData]: 내 정보 조회 결과
+    Exception:
+        MissingTokenException(401): Authorization 헤더가 없는 경우
+        InvalidTokenException(401): 토큰이 유효하지 않은 경우
+        UserNotFoundException(404): DB에서 유저를 찾을 수 없는 경우
+        AlreadyWithdrawnException(400): 탈퇴 처리된 계정인 경우
+    Description:
+        요청 헤더의 JWT 액세스 토큰을 검증하여 현재 로그인한 유저의 프로필 정보를 반환합니다.
+    """
+    user = await get_user_profile(db=db, user_id=user_id)
+
+    return BaseResponse(
+        data=UserProfileData(
+            user_id=user.id,
+            email=user.email,
+            nickname=user.nickname,
+            profile_url=user.profile_url,
+            created_at=user.created_at,
+        )
+    )
 
 
 @router.delete(

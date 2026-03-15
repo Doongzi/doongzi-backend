@@ -7,13 +7,36 @@ from redis.asyncio import Redis
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
-from app.core.exceptions import NotFoundException
-from app.domains.user.exceptions import AlreadyWithdrawnException
+from app.domains.user.exceptions import AlreadyWithdrawnException, UserNotFoundException
 from app.domains.user.schemas import WithdrawalRequest
 from app.models.enums import ProviderEnum
 from app.models.user import User
 
 logger = logging.getLogger("user.service")
+
+
+async def get_user_profile(db: AsyncSession, user_id: uuid.UUID) -> User:
+    """
+    Input:
+        db (AsyncSession): 데이터베이스 비동기 세션
+        user_id (uuid.UUID): 조회할 유저의 UUID
+    Output:
+        User: 조회된 유저 ORM 객체
+    Exception:
+        UserNotFoundException(404): DB에 해당 user_id를 가진 유저가 존재하지 않을 경우 발생
+        AlreadyWithdrawnException(400): 탈퇴 처리된 계정인 경우 발생
+    Description:
+        UUID를 기반으로 DB에서 유저 정보를 단건 조회하여 반환합니다.
+    """
+    user = await db.get(User, user_id)
+
+    if not user:
+        raise UserNotFoundException()
+
+    if user.deleted_at is not None:
+        raise AlreadyWithdrawnException()
+
+    return user
 
 
 async def _revoke_kakao(access_token: str) -> None:
@@ -92,7 +115,7 @@ async def process_withdrawal(
         None
 
     Exception:
-        NotFoundException(404): 토큰은 유효하나 DB에 유저가 존재하지 않는 경우
+        UserNotFoundException(404): 토큰은 유효하나 DB에 유저가 존재하지 않는 경우
         AlreadyWithdrawnException(400): 이미 탈퇴 처리된 계정인 경우
 
     Description:
@@ -113,7 +136,7 @@ async def process_withdrawal(
 
     # 1. 유저 존재 여부 확인 (유효한 토큰이지만 DB에 유저가 없는 경우 — 데이터 불일치 방어)
     if user is None:
-        raise NotFoundException(detail="유저 정보를 찾을 수 없습니다.")
+        raise UserNotFoundException()
 
     # 2. 이미 탈퇴한 계정 → 400
     if user.deleted_at is not None:
