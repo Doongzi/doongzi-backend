@@ -1,0 +1,25 @@
+{
+  "response": {
+    "header": {"resultCode": "000", "resultMsg": "OK"},
+    "body": {
+      "totalCount": 1,
+      "items": {
+        "item": {
+          "jibun": "718-2",
+          "buildingType": "집합",
+          "buildingUse": "업무시설",
+          "buildingAr": 33.05,
+          "dealAmount": "45,000",
+          "dealYear": 2026,
+          "dealMonth": 1,
+          "dealDay": 10,
+          "floor": 5,
+          "buildYear": 2018,
+          "sggCd": 11680,
+          "sggNm": "강남구",
+          "umdNm": "역삼동"
+        }
+      }
+    }
+  }
+}

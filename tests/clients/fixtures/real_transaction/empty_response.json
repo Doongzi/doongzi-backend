@@ -1,0 +1,9 @@
+{
+  "response": {
+    "header": {"resultCode": "000", "resultMsg": "OK"},
+    "body": {
+      "totalCount": 0,
+      "items": ""
+    }
+  }
+}

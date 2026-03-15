@@ -1,0 +1,24 @@
+{
+  "response": {
+    "header": {"resultCode": "000", "resultMsg": "OK"},
+    "body": {
+      "totalCount": 1,
+      "items": {
+        "item": {
+          "jibun": "456-7",
+          "houseType": "단독",
+          "totalFloorAr": 120.2,
+          "plottageAr": 83,
+          "dealAmount": "98,700",
+          "dealYear": 2024,
+          "dealMonth": 7,
+          "dealDay": 13,
+          "buildYear": 1973,
+          "sggCd": 11110,
+          "umdNm": "옥인동",
+          "dealingGbn": "중개거래"
+        }
+      }
+    }
+  }
+}

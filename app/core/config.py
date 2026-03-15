@@ -80,6 +80,12 @@ class Settings(BaseSettings):
     # [시세조회 로직 - HUG 분양이력정보(지역별)]
     KHUG_PRESALE_API_KEY: str = ""
 
+    # [시세조회 로직 - 국토교통부 실거래가 공개 API]
+    APART_MARKET_PRICE_API_KEY: str = ""
+    OFFICETEL_MARKET_PRICE_API_KEY: str = ""
+    ROW_HOUSE_MARKET_PRICE_API_KEY: str = ""
+    DETACHED_HOUSE_MARKET_PRICE_API_KEY: str = ""
+
     # [등본 발급 자동화]
     IROS_PHONE_NUMBER: str
     IROS_TEMPORARY_PASSWORD: str

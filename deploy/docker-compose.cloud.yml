@@ -61,6 +61,22 @@ services:
         target: KHUG_PRESALE_API_KEY
         uid: '1000'
         mode: 0400
+      - source: APART_MARKET_PRICE_API_KEY
+        target: APART_MARKET_PRICE_API_KEY
+        uid: '1000'
+        mode: 0400
+      - source: OFFICETEL_MARKET_PRICE_API_KEY
+        target: OFFICETEL_MARKET_PRICE_API_KEY
+        uid: '1000'
+        mode: 0400
+      - source: ROW_HOUSE_MARKET_PRICE_API_KEY
+        target: ROW_HOUSE_MARKET_PRICE_API_KEY
+        uid: '1000'
+        mode: 0400
+      - source: DETACHED_HOUSE_MARKET_PRICE_API_KEY
+        target: DETACHED_HOUSE_MARKET_PRICE_API_KEY
+        uid: '1000'
+        mode: 0400
       - source: GOOGLE_CLIENT_ID
         target: GOOGLE_CLIENT_ID
         uid: '1000'
@@ -163,8 +179,24 @@ services:
         target: SMTP_PASSWORD
         uid: '1000'
         mode: 0400
-      - source: KHUG_PRESALE_API_KEY`
+      - source: KHUG_PRESALE_API_KEY
         target: KHUG_PRESALE_API_KEY
+        uid: '1000'
+        mode: 0400
+      - source: APART_MARKET_PRICE_API_KEY
+        target: APART_MARKET_PRICE_API_KEY
+        uid: '1000'
+        mode: 0400
+      - source: OFFICETEL_MARKET_PRICE_API_KEY
+        target: OFFICETEL_MARKET_PRICE_API_KEY
+        uid: '1000'
+        mode: 0400
+      - source: ROW_HOUSE_MARKET_PRICE_API_KEY
+        target: ROW_HOUSE_MARKET_PRICE_API_KEY
+        uid: '1000'
+        mode: 0400
+      - source: DETACHED_HOUSE_MARKET_PRICE_API_KEY
+        target: DETACHED_HOUSE_MARKET_PRICE_API_KEY
         uid: '1000'
         mode: 0400
       - source: GOOGLE_CLIENT_ID
@@ -237,6 +269,14 @@ secrets:
     file: ../secrets/SMTP_PASSWORD.txt
   KHUG_PRESALE_API_KEY:
     file: ../secrets/KHUG_PRESALE_API_KEY.txt
+  APART_MARKET_PRICE_API_KEY:
+    file: ../secrets/APART_MARKET_PRICE_API_KEY.txt
+  OFFICETEL_MARKET_PRICE_API_KEY:
+    file: ../secrets/OFFICETEL_MARKET_PRICE_API_KEY.txt
+  ROW_HOUSE_MARKET_PRICE_API_KEY:
+    file: ../secrets/ROW_HOUSE_MARKET_PRICE_API_KEY.txt
+  DETACHED_HOUSE_MARKET_PRICE_API_KEY:
+    file: ../secrets/DETACHED_HOUSE_MARKET_PRICE_API_KEY.txt
   GOOGLE_CLIENT_ID:
     file: ../secrets/GOOGLE_CLIENT_ID.txt
   KAKAO_CLIENT_ID:
