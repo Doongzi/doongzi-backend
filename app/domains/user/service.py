@@ -1,0 +1,141 @@
+import logging
+import uuid
+from datetime import datetime, timezone
+
+import httpx
+from redis.asyncio import Redis
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.config import get_settings
+from app.domains.user.exceptions import AlreadyWithdrawnException
+from app.domains.user.schemas import WithdrawalRequest
+from app.models.enums import ProviderEnum
+from app.models.user import User
+
+logger = logging.getLogger("user.service")
+
+
+async def _revoke_kakao(access_token: str) -> None:
+    """
+    카카오 소셜 연동을 해제합니다.
+
+    Input:
+        access_token (str): 프론트엔드로부터 전달받은 1회용 카카오 access_token
+
+    Output:
+        None
+
+    Exception:
+        httpx.HTTPError: 카카오 API 호출 실패 시 발생 (호출부에서 best-effort 처리)
+
+    Description:
+        사용자 액세스 토큰(Bearer) 방식으로 카카오 연동을 해제합니다.
+        전달받은 access_token은 이 함수 스코프 내에서만 사용되고 즉시 소멸합니다.
+        DB에 저장하지 않습니다.
+    """
+    async with httpx.AsyncClient() as client:
+        await client.post(
+            "https://kapi.kakao.com/v1/user/unlink",
+            headers={"Authorization": f"Bearer {access_token}"},
+        )
+
+
+async def _revoke_naver(access_token: str) -> None:
+    """
+    네이버 소셜 연동을 해제합니다.
+
+    Input:
+        access_token (str): 프론트엔드로부터 전달받은 1회용 네이버 access_token
+
+    Output:
+        None
+
+    Exception:
+        httpx.HTTPError: 네이버 API 호출 실패 시 발생 (호출부에서 best-effort 처리)
+
+    Description:
+        네이버 토큰 삭제 API를 호출하여 연동을 해제합니다.
+        전달받은 access_token은 이 함수 스코프 내에서만 사용되고 즉시 소멸합니다.
+        DB에 저장하지 않습니다.
+    """
+    settings = get_settings()
+    async with httpx.AsyncClient() as client:
+        await client.get(
+            "https://nid.naver.com/oauth2.0/token",
+            params={
+                "grant_type": "delete",
+                "client_id": settings.NAVER_CLIENT_ID,
+                "client_secret": settings.NAVER_CLIENT_SECRET,
+                "access_token": access_token,
+                "service_provider": "NAVER",
+            },
+        )
+
+
+async def process_withdrawal(
+    db: AsyncSession,
+    redis: Redis,
+    user_id: uuid.UUID,
+    payload: WithdrawalRequest,
+) -> None:
+    """
+    회원 탈퇴를 처리합니다.
+
+    Input:
+        db (AsyncSession): 데이터베이스 비동기 세션
+        redis (Redis): 비동기 레디스 클라이언트
+        user_id (uuid.UUID): 탈퇴 요청 유저의 UUID
+        payload (WithdrawalRequest): 탈퇴 요청 데이터 (KAKAO/NAVER의 경우 social_access_token 포함)
+
+    Output:
+        None
+
+    Exception:
+        AlreadyWithdrawnException(400): 이미 탈퇴 처리된 계정인 경우
+
+    Description:
+        회원 탈퇴를 처리합니다. 처리 순서는 아래와 같습니다.
+
+        1. 이미 탈퇴한 계정 여부 확인 (400)
+        2. 미결제 구독 확인 (409) — Payment 모델 도입 후 활성화
+        3. DB Soft Delete 트랜잭션: deleted_at 설정, email/nickname 마스킹
+        4. Redis refresh_token 삭제 (즉시 로그아웃)
+        5. 소셜 OAuth Revoke (best-effort — 실패해도 탈퇴는 성공 처리)
+           - KAKAO: 프론트에서 전달받은 1회용 access_token 사용 (Bearer 방식)
+           - NAVER: 프론트에서 전달받은 1회용 access_token 사용
+           - GOOGLE: 프론트엔드 책임 (google.accounts.id.revoke)
+           - LOCAL: 해당 없음
+    """
+    user = await db.get(User, user_id)
+
+    # 1. 이미 탈퇴한 계정 → 400
+    if user.deleted_at is not None:
+        raise AlreadyWithdrawnException()
+
+    # 2. 미결제 구독 확인 → 409 (Payment 모델 도입 후 활성화)
+    # if await _check_unpaid_subscription(db, user_id):
+    #     raise UnpaidSubscriptionException()
+
+    # 3. DB Soft Delete 트랜잭션 (개인정보 즉시 마스킹)
+    user.deleted_at = datetime.now(timezone.utc)
+    user.email = None
+    user.nickname = f"탈퇴한유저#{str(user.id)[:8]}"
+    await db.commit()
+
+    # 4. Redis refresh_token 삭제 (즉시 로그아웃)
+    await redis.delete(f"auth:refresh_token:{user_id}")
+
+    # 5. 소셜 OAuth Revoke (best-effort: 실패해도 탈퇴 응답에 영향 없음)
+    try:
+        if user.provider == ProviderEnum.KAKAO and payload.social_access_token:
+            await _revoke_kakao(payload.social_access_token)
+        elif user.provider == ProviderEnum.NAVER and payload.social_access_token:
+            await _revoke_naver(payload.social_access_token)
+        # GOOGLE: 프론트엔드가 google.accounts.id.revoke로 처리
+        # LOCAL: 소셜 연동 없음, skip
+    except Exception:
+        logger.warning(
+            "OAuth revoke 실패 (best-effort) — provider=%s, user_id=%s",
+            user.provider,
+            user.id,
+        )

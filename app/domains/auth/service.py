@@ -45,6 +45,7 @@ from app.domains.auth.exceptions import (
     LocalAccountAlreadyExistsException,
     OAuthSessionExpiredException,
 )
+from app.domains.user.exceptions import AlreadyWithdrawnException
 from app.domains.auth.schemas import SignUpRequest, LoginRequest, SocialLoginRequest
 from app.models.enums import EmailPurposeEnum, ProviderEnum
 from app.models.user import User
@@ -392,6 +393,10 @@ async def process_login(
     if not user:
         raise InvalidCredentialsException()
 
+    # 탈퇴한 계정
+    if user.deleted_at is not None:
+        raise AlreadyWithdrawnException()
+
     # 소셜 로그인 계정 로컬 로그인 시도
     if user.provider != ProviderEnum.LOCAL:
         raise SocialLoginAttemptException()
@@ -455,6 +460,10 @@ async def _register_or_login_social_user(
     user = result.scalar_one_or_none()
 
     if user:
+        # 탈퇴한 계정
+        if user.deleted_at is not None:
+            raise AlreadyWithdrawnException()
+
         if user.provider == ProviderEnum.LOCAL:
             raise LocalAccountAlreadyExistsException()
 
