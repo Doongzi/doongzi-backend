@@ -6,6 +6,7 @@ from celery import shared_task, Task
 
 from app.core.config import get_settings
 from app.core.redis import get_redis_sync_client
+from app.models import EmailPurposeEnum
 
 
 class AuthTask(Task):
@@ -63,13 +64,13 @@ class AuthTask(Task):
     retry_backoff=True,
     name="auth.send_email_task",
 )
-def send_email_task(self, email: str, purpose: str, payload: str) -> None:
+def send_email_task(self, email: str, purpose: EmailPurposeEnum, payload: str) -> None:
     """
     이메일을 실제로 발송하는 비동기 태스크입니다.
 
     Input:
         email (str): 수신자 이메일 주소
-        purpose (str): 발송 목적 (EmailPurposeEnum.value)
+        purpose (EmailPurposeEnum): 발송 목적
         payload (str): 인증 코드 또는 재설정 토큰
 
     Output:
@@ -84,10 +85,10 @@ def send_email_task(self, email: str, purpose: str, payload: str) -> None:
     """
     settings = get_settings()
 
-    if purpose == "signup":
+    if purpose == EmailPurposeEnum.SIGNUP:
         subject = "[둥지] 회원가입 이메일 인증 번호"
         content = f"인증 번호는 [{payload}] 입니다. 3분 이내에 입력해주세요."
-    else:
+    elif purpose == EmailPurposeEnum.PASSWORD_RESET:
         subject = "[둥지] 비밀번호 재설정 링크"
         content = f"비밀번호 재설정 토큰: {payload}"  # TODO: 실제로는 프론트엔드 URL과 조합된 링크
 

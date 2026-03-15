@@ -152,7 +152,7 @@ async def process_email_sending(
         await redis.set(storage_key, payload, ex=ttl)
 
         # Celery 태스크 발행
-        send_email_task.delay(email=email, purpose=purpose.value, payload=payload)
+        send_email_task.delay(email=email, purpose=purpose, payload=payload)
 
     except Exception as e:
         # 비즈니스 예외(400)나 Celery 브로커 장애 발생 시,
