@@ -79,7 +79,7 @@ services:
       # [소셜 로그인]
       - GOOGLE_CLIENT_ID=${GOOGLE_CLIENT_ID}
       - KAKAO_CLIENT_ID=${KAKAO_CLIENT_ID}
-      - NAVER_CLINET_ID=${NAVER_CLINET_ID}
+      - NAVER_CLIENT_ID=${NAVER_CLIENT_ID}
       - NAVER_CLIENT_SECRET=${NAVER_CLIENT_SECRET}
     depends_on:
       db:
@@ -127,7 +127,7 @@ services:
       # [소셜 로그인]
       - GOOGLE_CLIENT_ID=${GOOGLE_CLIENT_ID}
       - KAKAO_CLIENT_ID=${KAKAO_CLIENT_ID}
-      - NAVER_CLINET_ID=${NAVER_CLINET_ID}
+      - NAVER_CLIENT_ID=${NAVER_CLIENT_ID}
       - NAVER_CLIENT_SECRET=${NAVER_CLIENT_SECRET}
     depends_on:
       redis:
