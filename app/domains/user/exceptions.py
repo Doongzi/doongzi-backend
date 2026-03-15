@@ -1,6 +1,11 @@
-from app.core.exceptions import BadRequestException, ConflictException
+from app.core.exceptions import (
+    BadRequestException,
+    ConflictException,
+    NotFoundException,
+)
 
 
+# 400
 class AlreadyWithdrawnException(BadRequestException):
     """
     이미 탈퇴 처리된 계정으로 요청이 들어온 경우 발생합니다.
@@ -11,6 +16,17 @@ class AlreadyWithdrawnException(BadRequestException):
         super().__init__(detail=detail)
 
 
+# 404
+class UserNotFoundException(NotFoundException):
+    """
+    토큰은 유효하나 DB에 유저가 존재하지 않는 경우 발생합니다.
+    """
+
+    def __init__(self, detail: str = "유저 정보를 찾을 수 없습니다."):
+        super().__init__(detail=detail)
+
+
+# 409
 class UnpaidSubscriptionException(ConflictException):
     """
     미결제 구독이 존재하여 탈퇴가 불가한 경우 발생합니다.

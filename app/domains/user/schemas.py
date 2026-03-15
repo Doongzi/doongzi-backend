@@ -1,4 +1,15 @@
+import uuid
+from datetime import datetime
 from pydantic import BaseModel
+
+
+# 내정보 조회
+class UserProfileData(BaseModel):
+    user_id: uuid.UUID
+    email: str
+    nickname: str
+    profile_url: str | None
+    created_at: datetime
 
 
 # 회원 탈퇴
