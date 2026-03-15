@@ -43,7 +43,9 @@ async def _create_user(
     """
     user = User(
         email=email,
-        password=get_password_hash("Password123!") if provider == ProviderEnum.LOCAL else None,
+        password=get_password_hash("Password123!")
+        if provider == ProviderEnum.LOCAL
+        else None,
         nickname=nickname,
         provider=provider,
         social_id=social_id,
@@ -391,25 +393,23 @@ async def test_login_blocked_after_local_withdrawal(
         AssertionError: 탈퇴 후 로그인 응답이 400이 아닐 경우 발생
 
     Description:
-        탈퇴 후 email=None 처리로 로그인 자체가 불가능하지만,
-        deleted_at 차단 로직이 먼저 동작하여 400을 반환해야 합니다.
-        email을 직접 지정해 NULL 처리 이전 시나리오를 검증합니다.
+        탈퇴 후 email=None 마스킹으로 인해 이메일 조회 자체가 실패하므로
+        InvalidCredentialsException(401)이 반환됩니다.
+        deleted_at 체크는 이메일 조회 성공을 전제로 하므로 도달하지 않습니다.
     """
     email = "block_after_withdrawal@example.com"
     user = await _create_user(db_session, email=email, nickname="로그인차단유저")
     headers = _auth_headers(user.id)
 
-    # 탈퇴 처리
+    # 탈퇴 처리 (email → None 마스킹)
     await client_with_db.delete("/api/v1/users/me", headers=headers)
 
-    # 탈퇴 후 로그인 시도 — email이 NULL이므로 404(UserNotFoundByEmailException) 또는
-    # deleted_at 체크가 먼저 실행되면 400 반환
-    # 어느 쪽이든 로그인이 차단되어야 함
+    # 탈퇴 후 로그인 시도 — email=None으로 조회 실패 → InvalidCredentialsException(401)
     login_response = await client_with_db.post(
         "/api/v1/auth/login",
         json={"email": email, "password": "Password123!"},
     )
-    assert login_response.status_code in (400, 401)
+    assert login_response.status_code == 401
 
 
 @pytest.mark.asyncio

@@ -393,7 +393,7 @@ async def process_login(
     if not user:
         raise InvalidCredentialsException()
 
-    # 탈퇴한 계정
+    # 탈퇴한 계정 (defense-in-depth: 정상 탈퇴 계정은 email=None으로 위에서 이미 차단됨)
     if user.deleted_at is not None:
         raise AlreadyWithdrawnException()
 
@@ -460,7 +460,7 @@ async def _register_or_login_social_user(
     user = result.scalar_one_or_none()
 
     if user:
-        # 탈퇴한 계정
+        # 탈퇴한 계정 (defense-in-depth: 정상 탈퇴 계정은 email=None으로 위 email 조회에서 이미 차단됨)
         if user.deleted_at is not None:
             raise AlreadyWithdrawnException()
 

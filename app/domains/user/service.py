@@ -7,6 +7,7 @@ from redis.asyncio import Redis
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
+from app.core.exceptions import NotFoundException
 from app.domains.user.exceptions import AlreadyWithdrawnException
 from app.domains.user.schemas import WithdrawalRequest
 from app.models.enums import ProviderEnum
@@ -91,16 +92,18 @@ async def process_withdrawal(
         None
 
     Exception:
+        NotFoundException(404): 토큰은 유효하나 DB에 유저가 존재하지 않는 경우
         AlreadyWithdrawnException(400): 이미 탈퇴 처리된 계정인 경우
 
     Description:
         회원 탈퇴를 처리합니다. 처리 순서는 아래와 같습니다.
 
-        1. 이미 탈퇴한 계정 여부 확인 (400)
-        2. 미결제 구독 확인 (409) — Payment 모델 도입 후 활성화
-        3. DB Soft Delete 트랜잭션: deleted_at 설정, email/nickname 마스킹
-        4. Redis refresh_token 삭제 (즉시 로그아웃)
-        5. 소셜 OAuth Revoke (best-effort — 실패해도 탈퇴는 성공 처리)
+        1. 유저 존재 여부 확인 (404)
+        2. 이미 탈퇴한 계정 여부 확인 (400)
+        3. 미결제 구독 확인 (409) — Payment 모델 도입 후 활성화
+        4. DB Soft Delete 트랜잭션: deleted_at 설정, email/nickname 마스킹
+        5. Redis refresh_token 삭제 (즉시 로그아웃, best-effort)
+        6. 소셜 OAuth Revoke (best-effort — 실패해도 탈퇴는 성공 처리)
            - KAKAO: 프론트에서 전달받은 1회용 access_token 사용 (Bearer 방식)
            - NAVER: 프론트에서 전달받은 1회용 access_token 사용
            - GOOGLE: 프론트엔드 책임 (google.accounts.id.revoke)
@@ -108,24 +111,33 @@ async def process_withdrawal(
     """
     user = await db.get(User, user_id)
 
-    # 1. 이미 탈퇴한 계정 → 400
+    # 1. 유저 존재 여부 확인 (유효한 토큰이지만 DB에 유저가 없는 경우 — 데이터 불일치 방어)
+    if user is None:
+        raise NotFoundException(detail="유저 정보를 찾을 수 없습니다.")
+
+    # 2. 이미 탈퇴한 계정 → 400
     if user.deleted_at is not None:
         raise AlreadyWithdrawnException()
 
-    # 2. 미결제 구독 확인 → 409 (Payment 모델 도입 후 활성화)
+    # 3. 미결제 구독 확인 → 409 (Payment 모델 도입 후 활성화)
     # if await _check_unpaid_subscription(db, user_id):
     #     raise UnpaidSubscriptionException()
 
-    # 3. DB Soft Delete 트랜잭션 (개인정보 즉시 마스킹)
+    # 4. DB Soft Delete 트랜잭션 (개인정보 즉시 마스킹)
     user.deleted_at = datetime.now(timezone.utc)
     user.email = None
     user.nickname = f"탈퇴한유저#{str(user.id)[:8]}"
     await db.commit()
 
-    # 4. Redis refresh_token 삭제 (즉시 로그아웃)
-    await redis.delete(f"auth:refresh_token:{user_id}")
+    # 5. Redis refresh_token 삭제 (즉시 로그아웃, best-effort — DB commit 이후이므로 실패해도 탈퇴 완료)
+    try:
+        await redis.delete(f"auth:refresh_token:{user_id}")
+    except Exception:
+        logger.warning(
+            "Redis refresh_token 삭제 실패 (best-effort) — user_id=%s", user_id
+        )
 
-    # 5. 소셜 OAuth Revoke (best-effort: 실패해도 탈퇴 응답에 영향 없음)
+    # 6. 소셜 OAuth Revoke (best-effort: 실패해도 탈퇴 응답에 영향 없음)
     try:
         if user.provider == ProviderEnum.KAKAO and payload.social_access_token:
             await _revoke_kakao(payload.social_access_token)

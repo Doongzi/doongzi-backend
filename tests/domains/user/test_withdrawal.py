@@ -58,7 +58,11 @@ class _FakeUser:
     ) -> None:
         self.id = uuid.uuid4()
         self.email = "user@example.com"
-        self.password = get_password_hash("Password123!") if provider == ProviderEnum.LOCAL else None
+        self.password = (
+            get_password_hash("Password123!")
+            if provider == ProviderEnum.LOCAL
+            else None
+        )
         self.nickname = "테스트유저"
         self.provider = provider
         self.social_id = "social-id-123" if provider != ProviderEnum.LOCAL else None
@@ -295,7 +299,9 @@ async def test_withdrawal_success_kakao(client: AsyncClient) -> None:
     mock_client.post.assert_called_once()
     call_kwargs = mock_client.post.call_args
     assert call_kwargs.args[0] == "https://kapi.kakao.com/v1/user/unlink"
-    assert call_kwargs.kwargs["headers"]["Authorization"] == f"Bearer {kakao_access_token}"
+    assert (
+        call_kwargs.kwargs["headers"]["Authorization"] == f"Bearer {kakao_access_token}"
+    )
 
 
 @pytest.mark.asyncio
@@ -550,7 +556,10 @@ async def test_login_blocked_for_withdrawn_local_user(client: AsyncClient) -> No
         AssertionError: 응답 코드가 400이 아닐 경우 발생
 
     Description:
-        process_login에서 deleted_at IS NOT NULL 체크 후 AlreadyWithdrawnException(400)이 발생해야 합니다.
+        단위 테스트에서는 Mock DB가 email을 유지한 채 deleted_at이 설정된 유저를 반환합니다.
+        이 경로(email 조회 성공 → deleted_at 체크)는 이메일 마스킹이 누락된 데이터 불일치
+        상황에 대한 defense-in-depth 동작을 검증합니다.
+        실제 탈퇴 후에는 email=None으로 이메일 조회 자체가 실패하여 InvalidCredentialsException(401)이 반환됩니다.
     """
     withdrawn_user = _FakeUser(
         provider=ProviderEnum.LOCAL,
@@ -589,7 +598,9 @@ async def test_login_blocked_for_withdrawn_kakao_user(client: AsyncClient) -> No
         provider=ProviderEnum.KAKAO,
         deleted_at=datetime.now(timezone.utc),
     )
-    app.dependency_overrides[get_db] = _db_override_for_social_login(user=withdrawn_user)
+    app.dependency_overrides[get_db] = _db_override_for_social_login(
+        user=withdrawn_user
+    )
     redis_override, _ = _redis_override()
     app.dependency_overrides[get_redis] = redis_override
 
@@ -638,7 +649,9 @@ async def test_login_blocked_for_withdrawn_naver_user(client: AsyncClient) -> No
         provider=ProviderEnum.NAVER,
         deleted_at=datetime.now(timezone.utc),
     )
-    app.dependency_overrides[get_db] = _db_override_for_social_login(user=withdrawn_user)
+    app.dependency_overrides[get_db] = _db_override_for_social_login(
+        user=withdrawn_user
+    )
     redis_override, _ = _redis_override()
     app.dependency_overrides[get_redis] = redis_override
 
@@ -658,7 +671,9 @@ async def test_login_blocked_for_withdrawn_naver_user(client: AsyncClient) -> No
     mock_naver_client.__aenter__ = AsyncMock(return_value=mock_naver_client)
     mock_naver_client.__aexit__ = AsyncMock(return_value=None)
 
-    with patch("app.domains.auth.service.httpx.AsyncClient", return_value=mock_naver_client):
+    with patch(
+        "app.domains.auth.service.httpx.AsyncClient", return_value=mock_naver_client
+    ):
         response = await client.post(
             "/api/v1/auth/login/NAVER",
             json={"access_token": "naver-access-token"},
