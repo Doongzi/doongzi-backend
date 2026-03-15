@@ -1,6 +1,6 @@
 """Client Factory 및 레지스트리.
 
-Strategy + Factory 패턴: housing_type별로 필요한 client 인스턴스를 Rank 순서대로 제공한다.
+Strategy + Factory 패턴: PriceSource별 client 클래스를 등록하고 인스턴스를 생성한다.
 """
 
 from __future__ import annotations
@@ -18,12 +18,12 @@ class ClientFactory:
     """PriceSource별로 등록된 client 클래스를 관리하고 인스턴스를 생성한다.
 
     사용법:
-        @ClientFactory.register(PriceSource.KB)
-        class KBClient(BaseClient):
+        @ClientFactory.register(PriceSource.RTECH)
+        class RtechClient(BaseClient):
             ...
 
         clients = ClientFactory.create_clients(
-            sources=[PriceSource.KB, PriceSource.RTECH],
+            sources=[PriceSource.RTECH, PriceSource.SAFE_JEONSE],
             http_client=http_client,
         )
     """

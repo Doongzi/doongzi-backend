@@ -122,6 +122,8 @@ def _ensure_stub_modules():
             building_name: str | None = None
             dong: str | None = None
             ho: str | None = None
+            lat: float | None = None  # 위도
+            lng: float | None = None  # 경도
 
         mod.ResolvedAddress = ResolvedAddress
         sys.modules[f"{PRICE_PKG}.address"] = mod
@@ -156,6 +158,7 @@ def _ensure_stub_modules():
         mod.MAX_RETRIES = 3
         mod.RETRY_BACKOFF_BASE = 0.5
         mod.SOURCE_TIMEOUT = {}
+        mod.DEFAULT_TIMEOUT = 5.0
         mod.JUSO_API_TIMEOUT = 5.0
         sys.modules[f"{PRICE_PKG}.constants"] = mod
 
