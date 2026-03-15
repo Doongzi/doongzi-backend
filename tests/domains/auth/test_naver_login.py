@@ -25,6 +25,7 @@ class _FakeNaverUser:
         self.provider = provider
         self.social_id = "naver-id-12345"
         self.profile_url = None
+        self.deleted_at = None
 
 
 def _naver_user_info(

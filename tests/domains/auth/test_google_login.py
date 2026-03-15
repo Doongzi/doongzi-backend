@@ -24,6 +24,7 @@ class _FakeGoogleUser:
         self.password = None
         self.provider = provider
         self.social_id = "google-sub-12345"
+        self.deleted_at = None
 
 
 def _google_idinfo(

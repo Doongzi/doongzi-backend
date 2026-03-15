@@ -27,6 +27,7 @@ class _FakeKakaoUser:
         self.provider = provider
         self.social_id = "kakao-sub-12345"
         self.profile_url = None
+        self.deleted_at = None
 
 
 def _kakao_idinfo(
