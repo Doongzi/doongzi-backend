@@ -15,6 +15,21 @@ class NicknameUpdateRequest(BaseModel):
         return validate_nickname(v)
 
 
+# 비밀번호 변경
+class PasswordUpdateRequest(BaseModel):
+    current_password: str = Field(..., description="현재 비밀번호")
+    new_password: str = Field(
+        ...,
+        min_length=10,
+        description="새 비밀번호 (영문/숫자/특수문자 혼합 10자 이상, 공백 불가)",
+    )
+
+    @field_validator("new_password")
+    @classmethod
+    def _validate_new_password(cls, v: str) -> str:
+        return validate_password(v)
+
+
 # 내정보 조회
 class UserProfileData(BaseModel):
     user_id: uuid.UUID = Field(..., description="유저 UUID")

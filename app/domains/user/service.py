@@ -9,9 +9,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 
 from app.core.config import get_settings
+from app.core.security import get_password_hash, verify_password
 from app.domains.user.exceptions import (
     AlreadyWithdrawnException,
+    InvalidCurrentPasswordException,
     NicknameDuplicateException,
+    SocialUserPasswordChangeException,
     UserNotFoundException,
 )
 from app.domains.user.schemas import WithdrawalRequest
@@ -74,6 +77,46 @@ async def update_nickname(db: AsyncSession, user_id: uuid.UUID, nickname: str) -
         raise NicknameDuplicateException()
 
     user.nickname = nickname
+    await db.commit()
+
+
+async def update_password(
+    db: AsyncSession,
+    user_id: uuid.UUID,
+    current_password: str,
+    new_password: str,
+) -> None:
+    """
+    Input:
+        db (AsyncSession): 데이터베이스 비동기 세션
+        user_id (uuid.UUID): 변경 요청 유저의 UUID
+        current_password (str): 현재 비밀번호 (평문)
+        new_password (str): 새 비밀번호 (Pydantic 검증 완료된 평문)
+
+    Output:
+        None
+
+    Exception:
+        UserNotFoundException(404): DB에 해당 user_id를 가진 유저가 존재하지 않을 경우 발생
+        AlreadyWithdrawnException(400): 탈퇴 처리된 계정인 경우 발생
+        SocialUserPasswordChangeException(400): 소셜 로그인 유저인 경우 발생
+        InvalidCurrentPasswordException(401): 현재 비밀번호가 일치하지 않는 경우 발생
+
+    Description:
+        1. 유저 존재 및 탈퇴 여부 확인
+        2. 소셜 로그인 유저 여부 확인 (password 필드가 None)
+        3. 현재 비밀번호 검증
+        4. 새 비밀번호 해싱 후 DB 업데이트
+    """
+    user = await get_user_profile(db=db, user_id=user_id)
+
+    if user.password is None:
+        raise SocialUserPasswordChangeException()
+
+    if not verify_password(current_password, user.password):
+        raise InvalidCurrentPasswordException()
+
+    user.password = get_password_hash(new_password)
     await db.commit()
 
 
