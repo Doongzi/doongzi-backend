@@ -86,6 +86,9 @@ class Settings(BaseSettings):
     ROW_HOUSE_MARKET_PRICE_API_KEY: str = ""
     DETACHED_HOUSE_MARKET_PRICE_API_KEY: str = ""
 
+    # [시세조회 로직 - 도로명주소 좌표제공 API]
+    COORD_API_KEY: str = ""
+
     # [등본 발급 자동화]
     IROS_PHONE_NUMBER: str
     IROS_TEMPORARY_PASSWORD: str
