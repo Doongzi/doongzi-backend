@@ -34,6 +34,10 @@ celery_app.conf.update(
     task_default_retry_delay=60,
 )
 
+celery_app.conf.task_routes = {
+    "ocr.*": {"queue": "ocr"},
+}
+
 # rediss:// 사용 시 ssl_cert_reqs 명시 필요 (ElastiCache는 VPC 내부 통신이므로 CERT_NONE)
 if settings.REDIS_TLS:
     _ssl = {"ssl_cert_reqs": ssl.CERT_NONE}

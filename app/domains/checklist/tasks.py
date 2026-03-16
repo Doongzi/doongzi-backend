@@ -15,6 +15,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
 
+from app.core.celery_app import celery_app
 from app.core.config import get_settings
 from app.core.s3 import build_s3_key, upload_file
 from app.domains.checklist.utils.automatic_issuance.registry_issuance import (
@@ -149,7 +150,7 @@ async def _save_success(
     nest_id: uuid.UUID,
     doc_type: DocumentTypeEnum,
     s3_key: str,
-) -> None:
+) -> uuid.UUID:
     """
     Input:
         - task_id (uuid.UUID): 성공 처리할 IssuanceTask ID
@@ -185,6 +186,8 @@ async def _save_success(
         issuance_task.file_id = file_record.id
 
         await session.commit()
+
+    return file_record.id
 
 
 async def _save_failure(task_id: uuid.UUID, error_code: IssuanceErrorCodeEnum) -> None:
@@ -392,7 +395,7 @@ async def _issue_registry_task_async(issuance_task_id: uuid.UUID) -> None:
                 return
 
             try:
-                await _save_success(
+                file_id = await _save_success(
                     issuance_task_id,
                     nest_uuid,
                     DocumentTypeEnum.REGISTRY,
@@ -412,6 +415,25 @@ async def _issue_registry_task_async(issuance_task_id: uuid.UUID) -> None:
                 issuance_task_id,
                 s3_key,
             )
+
+            try:
+                celery_app.send_task(
+                    "ocr.process_registry_document",
+                    kwargs={"file_id": str(file_id), "s3_key": s3_key},
+                    queue="ocr",
+                )
+                logger.info(
+                    "OCR task queued: issuance_task_id=%s, file_id=%s, s3_key=%s",
+                    issuance_task_id,
+                    file_id,
+                    s3_key,
+                )
+            except Exception:
+                logger.exception(
+                    "OCR task dispatch failed: issuance_task_id=%s, file_id=%s",
+                    issuance_task_id,
+                    file_id,
+                )
         finally:
             _quit_bot_safely(bot, issuance_task_id)
 
