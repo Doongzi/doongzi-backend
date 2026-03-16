@@ -2,20 +2,17 @@ import uuid
 from datetime import datetime
 from pydantic import BaseModel, Field, field_validator
 
+from app.core.validators import validate_nickname, validate_password
+
 
 # 닉네임 변경
 class NicknameUpdateRequest(BaseModel):
-    nickname: str = Field(..., description="변경할 닉네임")
+    nickname: str = Field(..., description="변경할 닉네임 (2~20자)")
 
     @field_validator("nickname")
     @classmethod
-    def validate_nickname(cls, v: str) -> str:
-        stripped = v.strip()
-        if not stripped:
-            raise ValueError("닉네임은 공백만으로 구성할 수 없습니다.")
-        if not (1 <= len(stripped) <= 20):
-            raise ValueError("닉네임은 1자 이상 20자 이하여야 합니다.")
-        return stripped
+    def _validate_nickname(cls, v: str) -> str:
+        return validate_nickname(v)
 
 
 # 내정보 조회
