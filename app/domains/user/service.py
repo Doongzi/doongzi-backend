@@ -9,6 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 
 from app.core.config import get_settings
+from app.core.exceptions import InternalServerErrorException
 from app.core.s3 import generate_presigned_upload_url
 from app.core.security import get_password_hash, verify_password
 from app.domains.user.exceptions import (
@@ -145,7 +146,13 @@ def generate_profile_image_presigned_url(
     s3_key = f"profile/{user_id}/{uuid.uuid4()}.{ext}"
 
     settings = get_settings()
-    upload_url = generate_presigned_upload_url(s3_key=s3_key, content_type=content_type)
+    try:
+        upload_url = generate_presigned_upload_url(
+            s3_key=s3_key, content_type=content_type
+        )
+    except RuntimeError as e:
+        logger.error("프로필 이미지 presigned URL 생성 실패: %s", e)
+        raise InternalServerErrorException()
     profile_url = f"https://{settings.S3_BUCKET_NAME}.s3.{settings.AWS_REGION}.amazonaws.com/{s3_key}"
 
     return upload_url, profile_url

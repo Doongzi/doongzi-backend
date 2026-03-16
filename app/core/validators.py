@@ -10,7 +10,7 @@ def validate_nickname(v: str) -> str:
         str: 앞뒤 공백이 제거된 유효한 닉네임
 
     Exception:
-        ValueError: 공백만으로 구성되거나 1~20자 범위를 벗어난 경우 발생
+        ValueError: 공백만으로 구성되거나 2~20자 범위를 벗어난 경우 발생
 
     Description:
         - 앞뒤 공백을 제거한 후 길이를 검증합니다.
