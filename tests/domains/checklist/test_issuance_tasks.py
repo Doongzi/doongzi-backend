@@ -146,7 +146,9 @@ def test_issue_registry_task_marks_automation_failed_when_pdf_missing() -> None:
     mock_bot.quit.assert_called_once()
 
 
-def test_issue_registry_task_ocr_dispatch_failure_does_not_affect_issuance_success() -> None:
+def test_issue_registry_task_ocr_dispatch_failure_does_not_affect_issuance_success() -> (
+    None
+):
     """OCR 큐 발행 실패 시 발급 결과(SUCCESS)는 유지되고 _mark_failure는 호출되지 않아야 한다."""
     issuance_task_uuid = uuid.uuid4()
     issuance_task_id = str(issuance_task_uuid)
