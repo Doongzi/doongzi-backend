@@ -23,7 +23,10 @@ from app.core.config import get_settings
 
 logger = logging.getLogger("s3")
 
-PRESIGNED_URL_EXPIRY = 60 * 60  # pre-signed URL 유효 시간: 1시간
+PRESIGNED_URL_EXPIRY = 60 * 60  # pre-signed URL 유효 시간: 1시간 (get_object용)
+PRESIGNED_UPLOAD_EXPIRY = (
+    60 * 10
+)  # pre-signed 업로드 URL 유효 시간: 10분 (put_object용)
 
 
 def _get_client() -> BaseClient:
@@ -144,3 +147,76 @@ def generate_presigned_url(s3_key: str, expiry: int = PRESIGNED_URL_EXPIRY) -> s
     except (BotoCoreError, ClientError) as e:
         logger.error("pre-signed URL 생성 실패: %s → %s", s3_key, e)
         raise RuntimeError(f"pre-signed URL 생성 실패: {e}") from e
+
+
+def delete_object(s3_key: str) -> None:
+    """
+    S3 오브젝트를 삭제합니다.
+
+    Input:
+        s3_key (str): 삭제할 S3 오브젝트 키
+
+    Output:
+        None
+
+    Exception:
+        RuntimeError: 삭제 실패 시 발생.
+
+    Description:
+        - DB 커밋 실패 시 이미 업로드된 S3 오브젝트를 정리하는 용도로 사용합니다. (best-effort)
+    """
+    settings = get_settings()
+    client = _get_client()
+
+    try:
+        client.delete_object(Bucket=settings.S3_BUCKET_NAME, Key=s3_key)
+        logger.info("S3 오브젝트 삭제 완료: %s", s3_key)
+    except (BotoCoreError, ClientError) as e:
+        logger.error("S3 오브젝트 삭제 실패: %s → %s", s3_key, e)
+        raise RuntimeError(f"S3 오브젝트 삭제 실패: {e}") from e
+
+
+def generate_presigned_upload_url(
+    s3_key: str,
+    content_type: str,
+    expiry: int = PRESIGNED_UPLOAD_EXPIRY,
+) -> str:
+    """
+    S3 오브젝트 업로드를 위한 pre-signed PUT URL을 생성합니다.
+
+    Input:
+        s3_key (str): 업로드할 S3 오브젝트 키
+        content_type (str): 업로드할 파일의 MIME 타입 (예: "image/jpeg")
+        expiry (int): URL 유효 시간(초), 기본값 600(10분)
+
+    Output:
+        str: 서명된 임시 업로드 URL
+
+    Exception:
+        RuntimeError: URL 생성 실패 시 발생.
+
+    Description:
+        - 클라이언트가 이 URL로 직접 S3에 PUT 요청하여 파일을 업로드합니다.
+        - ContentType 조건이 서명에 포함되므로, 클라이언트는 동일한 Content-Type 헤더로
+          업로드해야 합니다.
+        - 생성된 URL은 expiry 이후 만료되므로 DB에 저장하지 않습니다.
+    """
+    settings = get_settings()
+    client = _get_client()
+
+    try:
+        url = client.generate_presigned_url(
+            "put_object",
+            Params={
+                "Bucket": settings.S3_BUCKET_NAME,
+                "Key": s3_key,
+                "ContentType": content_type,
+            },
+            ExpiresIn=expiry,
+        )
+        logger.info("pre-signed 업로드 URL 생성: %s (유효 %ds)", s3_key, expiry)
+        return url
+
+    except (BotoCoreError, ClientError) as e:
+        logger.error("pre-signed 업로드 URL 생성 실패: %s → %s", s3_key, e)
+        raise RuntimeError(f"pre-signed 업로드 URL 생성 실패: {e}") from e

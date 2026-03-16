@@ -2,6 +2,7 @@ from app.core.exceptions import (
     BadRequestException,
     ConflictException,
     NotFoundException,
+    UnauthorizedException,
 )
 
 
@@ -13,6 +14,34 @@ class AlreadyWithdrawnException(BadRequestException):
     """
 
     def __init__(self, detail: str = "이미 탈퇴한 계정입니다."):
+        super().__init__(detail=detail)
+
+
+class SocialUserPasswordChangeException(BadRequestException):
+    """
+    소셜 로그인 유저가 비밀번호 변경을 시도할 때 발생합니다.
+    """
+
+    def __init__(self, detail: str = "소셜 로그인 유저는 비밀번호 변경이 불가합니다."):
+        super().__init__(detail=detail)
+
+
+class InvalidImageTypeException(BadRequestException):
+    """
+    프로필 이미지 업로드 시 허용되지 않는 content_type인 경우 발생합니다.
+    """
+
+    def __init__(self, detail: str = "지원하지 않는 이미지 형식입니다."):
+        super().__init__(detail=detail)
+
+
+# 401
+class InvalidCurrentPasswordException(UnauthorizedException):
+    """
+    비밀번호 변경 시 현재 비밀번호가 일치하지 않는 경우 발생합니다.
+    """
+
+    def __init__(self, detail: str = "현재 비밀번호가 일치하지 않습니다."):
         super().__init__(detail=detail)
 
 
@@ -34,4 +63,13 @@ class UnpaidSubscriptionException(ConflictException):
     """
 
     def __init__(self, detail: str = "미결제 구독이 존재하여 탈퇴할 수 없습니다."):
+        super().__init__(detail=detail)
+
+
+class NicknameDuplicateException(ConflictException):
+    """
+    이미 사용 중인 닉네임으로 변경을 시도할 때 발생합니다.
+    """
+
+    def __init__(self, detail: str = "이미 사용 중인 닉네임입니다."):
         super().__init__(detail=detail)

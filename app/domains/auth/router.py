@@ -153,7 +153,7 @@ async def signup(
     """
     await process_signup(db=db, redis=redis, payload=request)
 
-    return BaseResponse()
+    return BaseResponse(status=status.HTTP_201_CREATED, message="Created")
 
 
 @router.post(
