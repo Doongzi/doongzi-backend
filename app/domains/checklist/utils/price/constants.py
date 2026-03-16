@@ -72,3 +72,40 @@ AREA_TOLERANCE: float = 3.0
 
 REAL_TRANSACTION_MONTHS: int = 12
 """실거래가 조회 기간 (개월). HUG 가이드라인 기준 1년."""
+
+# ────────────────────────────────────────────────────────────────
+# R-Tech API 설정
+# ────────────────────────────────────────────────────────────────
+
+RTECH_BASE_URL: str = "https://www.rtech.or.kr"
+"""부동산테크(R-Tech) API 기본 URL."""
+
+RTECH_DEFAULT_HEADERS: dict[str, str] = {
+    "Accept": "application/json, text/javascript, */*; q=0.01",
+    "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8",
+    "X-Requested-With": "XMLHttpRequest",
+    "Referer": "https://www.rtech.or.kr/land/landMap.do",
+}
+"""R-Tech API 호출 시 사용하는 기본 HTTP 헤더."""
+
+# R-Tech 시세 조회 파라미터 상수
+RTECH_TRADE_TYPE_PRICE: str = "1"
+"""시세 조회 타입. 1=시세, 2=실거래, 3=매물, 4=분양, 5=입주."""
+
+RTECH_TRADE_CODE_SALE: str = "1"
+"""매매 거래 코드."""
+
+RTECH_TRADE_CODE_JEONSE: str = "2"
+"""전세 거래 코드."""
+
+RTECH_AREA_CODE_ALL: str = "0"
+"""전체 면적 코드."""
+
+RTECH_AREA_FLAG_DEFAULT: str = "10000000"
+"""면적 플래그 기본값."""
+
+RTECH_CATEGORY_APARTMENT: str = "1"
+"""카테고리 코드: 아파트."""
+
+RTECH_CATEGORY_OFFICETEL: str = "4"
+"""카테고리 코드: 오피스텔."""
