@@ -30,6 +30,36 @@ class PasswordUpdateRequest(BaseModel):
         return validate_password(v)
 
 
+# 프로필 사진 변경
+_ALLOWED_IMAGE_CONTENT_TYPES = {"image/jpeg", "image/png", "image/webp"}
+
+
+class ProfileImagePresignedUrlRequest(BaseModel):
+    content_type: str = Field(
+        ..., description="업로드할 이미지 MIME 타입 (image/jpeg, image/png, image/webp)"
+    )
+
+    @field_validator("content_type")
+    @classmethod
+    def _validate_content_type(cls, v: str) -> str:
+        if v not in _ALLOWED_IMAGE_CONTENT_TYPES:
+            raise ValueError(
+                "허용되지 않는 이미지 형식입니다. (image/jpeg, image/png, image/webp)"
+            )
+        return v
+
+
+class ProfileImagePresignedUrlData(BaseModel):
+    upload_url: str = Field(..., description="S3 presigned PUT URL (10분 유효)")
+    profile_url: str = Field(
+        ..., description="업로드 완료 후 DB에 저장할 S3 오브젝트 URL"
+    )
+
+
+class ProfileImageUpdateRequest(BaseModel):
+    profile_url: str = Field(..., description="S3에 업로드된 이미지의 오브젝트 URL")
+
+
 # 내정보 조회
 class UserProfileData(BaseModel):
     user_id: uuid.UUID = Field(..., description="유저 UUID")

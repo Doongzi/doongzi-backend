@@ -9,6 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 
 from app.core.config import get_settings
+from app.core.s3 import generate_presigned_upload_url
 from app.core.security import get_password_hash, verify_password
 from app.domains.user.exceptions import (
     AlreadyWithdrawnException,
@@ -117,6 +118,60 @@ async def update_password(
         raise InvalidCurrentPasswordException()
 
     user.password = get_password_hash(new_password)
+    await db.commit()
+
+
+def generate_profile_image_presigned_url(
+    user_id: uuid.UUID, content_type: str
+) -> tuple[str, str]:
+    """
+    Input:
+        user_id (uuid.UUID): 요청 유저의 UUID (S3 키 생성에 사용)
+        content_type (str): 업로드할 이미지 MIME 타입 (Pydantic 검증 완료된 값)
+
+    Output:
+        tuple[str, str]: (presigned PUT URL, S3 오브젝트 URL)
+            - presigned PUT URL: 클라이언트가 S3에 직접 업로드할 서명된 URL (10분 유효)
+            - S3 오브젝트 URL: 업로드 완료 후 DB에 저장할 공개 접근 경로
+
+    Exception:
+        InternalServerErrorException(500): S3 presigned URL 생성 실패 시 발생
+
+    Description:
+        - S3 키 규칙: profile/{user_id}/{uuid4}.{ext}
+        - ContentType이 서명에 포함되므로 클라이언트는 동일한 Content-Type 헤더로 업로드해야 합니다.
+    """
+    ext = content_type.split("/")[1]  # "image/jpeg" → "jpeg"
+    s3_key = f"profile/{user_id}/{uuid.uuid4()}.{ext}"
+
+    settings = get_settings()
+    upload_url = generate_presigned_upload_url(s3_key=s3_key, content_type=content_type)
+    profile_url = f"https://{settings.S3_BUCKET_NAME}.s3.{settings.AWS_REGION}.amazonaws.com/{s3_key}"
+
+    return upload_url, profile_url
+
+
+async def update_profile_image(
+    db: AsyncSession, user_id: uuid.UUID, profile_url: str
+) -> None:
+    """
+    Input:
+        db (AsyncSession): 데이터베이스 비동기 세션
+        user_id (uuid.UUID): 변경 요청 유저의 UUID
+        profile_url (str): S3에 업로드된 이미지의 오브젝트 URL
+
+    Output:
+        None
+
+    Exception:
+        UserNotFoundException(404): DB에 해당 user_id를 가진 유저가 존재하지 않을 경우 발생
+        AlreadyWithdrawnException(400): 탈퇴 처리된 계정인 경우 발생
+
+    Description:
+        S3 업로드 완료 후 클라이언트로부터 전달받은 profile_url을 DB에 저장합니다.
+    """
+    user = await get_user_profile(db=db, user_id=user_id)
+    user.profile_url = profile_url
     await db.commit()
 
 

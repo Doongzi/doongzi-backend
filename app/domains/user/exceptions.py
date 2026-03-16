@@ -26,6 +26,15 @@ class SocialUserPasswordChangeException(BadRequestException):
         super().__init__(detail=detail)
 
 
+class InvalidImageTypeException(BadRequestException):
+    """
+    프로필 이미지 업로드 시 허용되지 않는 content_type인 경우 발생합니다.
+    """
+
+    def __init__(self, detail: str = "지원하지 않는 이미지 형식입니다."):
+        super().__init__(detail=detail)
+
+
 # 401
 class InvalidCurrentPasswordException(UnauthorizedException):
     """
