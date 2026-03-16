@@ -8,8 +8,16 @@ from app.core.redis import get_redis
 from app.core.schemas import BaseResponse
 from app.core.dependencies import get_current_user_uuid
 from app.db.session import get_db
-from app.domains.user.schemas import UserProfileData, WithdrawalRequest
-from app.domains.user.service import get_user_profile, process_withdrawal
+from app.domains.user.schemas import (
+    NicknameUpdateRequest,
+    UserProfileData,
+    WithdrawalRequest,
+)
+from app.domains.user.service import (
+    get_user_profile,
+    process_withdrawal,
+    update_nickname,
+)
 
 router = APIRouter()
 
@@ -48,6 +56,36 @@ async def get_my_profile(
             created_at=user.created_at,
         )
     )
+
+
+@router.patch(
+    "/me/nickname",
+    response_model=BaseResponse[None],
+    status_code=status.HTTP_200_OK,
+)
+async def update_my_nickname(
+    payload: NicknameUpdateRequest,
+    user_id: uuid.UUID = Depends(get_current_user_uuid),
+    db: AsyncSession = Depends(get_db),
+) -> BaseResponse[None]:
+    """
+    Input:
+        payload (NicknameUpdateRequest): 변경할 닉네임
+        user_id (uuid.UUID): Authorization 헤더 액세스 토큰에서 추출한 유저 UUID
+        db (AsyncSession): 데이터베이스 세션
+    Output:
+        BaseResponse[None]: 닉네임 변경 성공 응답 (data 없음)
+    Exception:
+        MissingTokenException(401): Authorization 헤더가 없는 경우
+        InvalidTokenException(401): 토큰이 유효하지 않은 경우
+        UserNotFoundException(404): DB에서 유저를 찾을 수 없는 경우
+        AlreadyWithdrawnException(400): 탈퇴 처리된 계정인 경우
+        NicknameDuplicateException(409): 이미 사용 중인 닉네임인 경우
+    Description:
+        인증된 유저의 닉네임을 변경합니다. 닉네임은 1~20자이며 공백만으로 구성할 수 없습니다.
+    """
+    await update_nickname(db=db, user_id=user_id, nickname=payload.nickname)
+    return BaseResponse()
 
 
 @router.delete(

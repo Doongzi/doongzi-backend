@@ -35,3 +35,12 @@ class UnpaidSubscriptionException(ConflictException):
 
     def __init__(self, detail: str = "미결제 구독이 존재하여 탈퇴할 수 없습니다."):
         super().__init__(detail=detail)
+
+
+class NicknameDuplicateException(ConflictException):
+    """
+    이미 사용 중인 닉네임으로 변경을 시도할 때 발생합니다.
+    """
+
+    def __init__(self, detail: str = "이미 사용 중인 닉네임입니다."):
+        super().__init__(detail=detail)

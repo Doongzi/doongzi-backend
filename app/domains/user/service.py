@@ -6,8 +6,14 @@ import httpx
 from redis.asyncio import Redis
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from sqlalchemy import select
+
 from app.core.config import get_settings
-from app.domains.user.exceptions import AlreadyWithdrawnException, UserNotFoundException
+from app.domains.user.exceptions import (
+    AlreadyWithdrawnException,
+    NicknameDuplicateException,
+    UserNotFoundException,
+)
 from app.domains.user.schemas import WithdrawalRequest
 from app.models.enums import ProviderEnum
 from app.models.user import User
@@ -37,6 +43,38 @@ async def get_user_profile(db: AsyncSession, user_id: uuid.UUID) -> User:
         raise AlreadyWithdrawnException()
 
     return user
+
+
+async def update_nickname(db: AsyncSession, user_id: uuid.UUID, nickname: str) -> None:
+    """
+    Input:
+        db (AsyncSession): 데이터베이스 비동기 세션
+        user_id (uuid.UUID): 변경 요청 유저의 UUID
+        nickname (str): 변경할 닉네임 (Pydantic 검증 완료된 값)
+
+    Output:
+        None
+
+    Exception:
+        UserNotFoundException(404): DB에 해당 user_id를 가진 유저가 존재하지 않을 경우 발생
+        AlreadyWithdrawnException(400): 탈퇴 처리된 계정인 경우 발생
+        NicknameDuplicateException(409): 이미 사용 중인 닉네임인 경우 발생
+
+    Description:
+        1. 유저 존재 및 탈퇴 여부 확인
+        2. 닉네임 중복 확인 (본인 제외)
+        3. DB 업데이트
+    """
+    user = await get_user_profile(db=db, user_id=user_id)
+
+    duplicate = await db.scalar(
+        select(User.id).where(User.nickname == nickname, User.id != user_id)
+    )
+    if duplicate:
+        raise NicknameDuplicateException()
+
+    user.nickname = nickname
+    await db.commit()
 
 
 async def _revoke_kakao(access_token: str) -> None:
