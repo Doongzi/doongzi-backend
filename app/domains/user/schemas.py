@@ -54,10 +54,12 @@ class ProfileImagePresignedUrlData(BaseModel):
     profile_url: str = Field(
         ..., description="업로드 완료 후 DB에 저장할 S3 오브젝트 URL"
     )
+    s3_key: str = Field(..., description="S3 오브젝트 키 (DB 저장 요청 시 함께 전송)")
 
 
 class ProfileImageUpdateRequest(BaseModel):
     profile_url: str = Field(..., description="S3에 업로드된 이미지의 오브젝트 URL")
+    s3_key: str = Field(..., description="presigned URL 발급 시 수신한 S3 오브젝트 키")
 
 
 # 내정보 조회

@@ -375,7 +375,7 @@ async def test_update_profile_image_integration_success(
     response = await client_with_db.patch(
         "/api/v1/users/me/profile-image",
         headers=_auth_headers(user.id),
-        json={"profile_url": new_url},
+        json={"profile_url": new_url, "s3_key": "profile/abc.jpg"},
     )
 
     assert response.status_code == 200
@@ -402,7 +402,10 @@ async def test_update_profile_image_integration_user_not_found(
     response = await client_with_db.patch(
         "/api/v1/users/me/profile-image",
         headers=_auth_headers(uuid.uuid4()),
-        json={"profile_url": "https://example.com/image.jpg"},
+        json={
+            "profile_url": "https://example.com/image.jpg",
+            "s3_key": "profile/test.jpg",
+        },
     )
 
     assert response.status_code == 404

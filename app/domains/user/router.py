@@ -157,13 +157,14 @@ async def get_profile_image_presigned_url(
         반환된 profile_url을 PATCH /me/profile-image로 전송하여 DB에 저장합니다.
         허용 타입: image/jpeg, image/png, image/webp
     """
-    upload_url, profile_url = generate_profile_image_presigned_url(
+    upload_url, profile_url, s3_key = generate_profile_image_presigned_url(
         user_id=user_id, content_type=payload.content_type
     )
     return BaseResponse(
         data=ProfileImagePresignedUrlData(
             upload_url=upload_url,
             profile_url=profile_url,
+            s3_key=s3_key,
         )
     )
 
@@ -193,7 +194,9 @@ async def update_my_profile_image(
     Description:
         S3 업로드 완료 후 클라이언트가 전달한 profile_url을 DB에 저장합니다.
     """
-    await update_profile_image(db=db, user_id=user_id, profile_url=payload.profile_url)
+    await update_profile_image(
+        db=db, user_id=user_id, profile_url=payload.profile_url, s3_key=payload.s3_key
+    )
     return BaseResponse()
 
 

@@ -573,7 +573,7 @@ async def test_update_profile_image_success(client: AsyncClient) -> None:
     response = await client.patch(
         "/api/v1/users/me/profile-image",
         headers=_auth_headers(user.id),
-        json={"profile_url": new_url},
+        json={"profile_url": new_url, "s3_key": "profile/abc.jpg"},
     )
 
     assert response.status_code == status.HTTP_200_OK
@@ -596,7 +596,10 @@ async def test_update_profile_image_no_token(client: AsyncClient) -> None:
     """
     response = await client.patch(
         "/api/v1/users/me/profile-image",
-        json={"profile_url": "https://example.com/image.jpg"},
+        json={
+            "profile_url": "https://example.com/image.jpg",
+            "s3_key": "profile/test.jpg",
+        },
     )
     assert response.status_code == status.HTTP_401_UNAUTHORIZED
 
@@ -615,7 +618,10 @@ async def test_update_profile_image_user_not_found(client: AsyncClient) -> None:
     response = await client.patch(
         "/api/v1/users/me/profile-image",
         headers=_auth_headers(uuid.uuid4()),
-        json={"profile_url": "https://example.com/image.jpg"},
+        json={
+            "profile_url": "https://example.com/image.jpg",
+            "s3_key": "profile/test.jpg",
+        },
     )
     assert response.status_code == status.HTTP_404_NOT_FOUND
 
@@ -635,6 +641,9 @@ async def test_update_profile_image_withdrawn_user(client: AsyncClient) -> None:
     response = await client.patch(
         "/api/v1/users/me/profile-image",
         headers=_auth_headers(user.id),
-        json={"profile_url": "https://example.com/image.jpg"},
+        json={
+            "profile_url": "https://example.com/image.jpg",
+            "s3_key": "profile/test.jpg",
+        },
     )
     assert response.status_code == status.HTTP_400_BAD_REQUEST

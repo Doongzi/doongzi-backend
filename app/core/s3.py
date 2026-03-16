@@ -149,6 +149,33 @@ def generate_presigned_url(s3_key: str, expiry: int = PRESIGNED_URL_EXPIRY) -> s
         raise RuntimeError(f"pre-signed URL 생성 실패: {e}") from e
 
 
+def delete_object(s3_key: str) -> None:
+    """
+    S3 오브젝트를 삭제합니다.
+
+    Input:
+        s3_key (str): 삭제할 S3 오브젝트 키
+
+    Output:
+        None
+
+    Exception:
+        RuntimeError: 삭제 실패 시 발생.
+
+    Description:
+        - DB 커밋 실패 시 이미 업로드된 S3 오브젝트를 정리하는 용도로 사용합니다. (best-effort)
+    """
+    settings = get_settings()
+    client = _get_client()
+
+    try:
+        client.delete_object(Bucket=settings.S3_BUCKET_NAME, Key=s3_key)
+        logger.info("S3 오브젝트 삭제 완료: %s", s3_key)
+    except (BotoCoreError, ClientError) as e:
+        logger.error("S3 오브젝트 삭제 실패: %s → %s", s3_key, e)
+        raise RuntimeError(f"S3 오브젝트 삭제 실패: {e}") from e
+
+
 def generate_presigned_upload_url(
     s3_key: str,
     content_type: str,

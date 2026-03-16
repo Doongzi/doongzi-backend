@@ -10,7 +10,7 @@ from sqlalchemy import select
 
 from app.core.config import get_settings
 from app.core.exceptions import InternalServerErrorException
-from app.core.s3 import generate_presigned_upload_url
+from app.core.s3 import delete_object, generate_presigned_upload_url
 from app.core.security import get_password_hash, verify_password
 from app.domains.user.exceptions import (
     AlreadyWithdrawnException,
@@ -124,16 +124,17 @@ async def update_password(
 
 def generate_profile_image_presigned_url(
     user_id: uuid.UUID, content_type: str
-) -> tuple[str, str]:
+) -> tuple[str, str, str]:
     """
     Input:
         user_id (uuid.UUID): 요청 유저의 UUID (S3 키 생성에 사용)
         content_type (str): 업로드할 이미지 MIME 타입 (Pydantic 검증 완료된 값)
 
     Output:
-        tuple[str, str]: (presigned PUT URL, S3 오브젝트 URL)
+        tuple[str, str, str]: (presigned PUT URL, S3 오브젝트 URL, S3 키)
             - presigned PUT URL: 클라이언트가 S3에 직접 업로드할 서명된 URL (10분 유효)
             - S3 오브젝트 URL: 업로드 완료 후 DB에 저장할 공개 접근 경로
+            - S3 키: DB 커밋 실패 시 고아 오브젝트 정리에 사용
 
     Exception:
         InternalServerErrorException(500): S3 presigned URL 생성 실패 시 발생
@@ -155,17 +156,18 @@ def generate_profile_image_presigned_url(
         raise InternalServerErrorException()
     profile_url = f"https://{settings.S3_BUCKET_NAME}.s3.{settings.AWS_REGION}.amazonaws.com/{s3_key}"
 
-    return upload_url, profile_url
+    return upload_url, profile_url, s3_key
 
 
 async def update_profile_image(
-    db: AsyncSession, user_id: uuid.UUID, profile_url: str
+    db: AsyncSession, user_id: uuid.UUID, profile_url: str, s3_key: str
 ) -> None:
     """
     Input:
         db (AsyncSession): 데이터베이스 비동기 세션
         user_id (uuid.UUID): 변경 요청 유저의 UUID
         profile_url (str): S3에 업로드된 이미지의 오브젝트 URL
+        s3_key (str): 업로드된 S3 오브젝트 키 (DB 커밋 실패 시 고아 오브젝트 정리에 사용)
 
     Output:
         None
@@ -176,10 +178,20 @@ async def update_profile_image(
 
     Description:
         S3 업로드 완료 후 클라이언트로부터 전달받은 profile_url을 DB에 저장합니다.
+        DB 커밋 실패 시 이미 업로드된 S3 오브젝트를 best-effort로 삭제하여 고아 오브젝트를 방지합니다.
     """
     user = await get_user_profile(db=db, user_id=user_id)
     user.profile_url = profile_url
-    await db.commit()
+    try:
+        await db.commit()
+    except Exception:
+        try:
+            delete_object(s3_key)
+        except RuntimeError:
+            logger.warning(
+                "S3 고아 오브젝트 삭제 실패 (best-effort) — s3_key=%s", s3_key
+            )
+        raise
 
 
 async def _revoke_kakao(access_token: str) -> None:
