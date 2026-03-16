@@ -12,6 +12,7 @@ def test_issue_registry_task_success_flow() -> None:
     issuance_task_uuid = uuid.uuid4()
     issuance_task_id = str(issuance_task_uuid)
     nest_id = uuid.uuid4()
+    file_id = uuid.uuid4()
     mock_bot = MagicMock()
     mock_bot.run.return_value = "C:\\temp\\registry.pdf"
     mock_bot.timestamp = "20260309_010203"
@@ -23,7 +24,7 @@ def test_issue_registry_task_success_flow() -> None:
         ),
         patch(
             "app.domains.checklist.tasks._save_success",
-            new=AsyncMock(),
+            new=AsyncMock(return_value=file_id),
         ) as mock_save_success,
         patch("app.domains.checklist.tasks.upload_file") as mock_upload,
         patch(
@@ -34,6 +35,9 @@ def test_issue_registry_task_success_flow() -> None:
             "app.domains.checklist.tasks.SimpleIrosBot",
             return_value=mock_bot,
         ) as mock_bot_cls,
+        patch(
+            "app.domains.checklist.tasks.celery_app.send_task",
+        ) as mock_send_task,
     ):
         issue_registry_task.run(issuance_task_id)
 
@@ -54,6 +58,11 @@ def test_issue_registry_task_success_flow() -> None:
         nest_id,
         DocumentTypeEnum.REGISTRY,
         "issuance/test/registry.pdf",
+    )
+    mock_send_task.assert_called_once_with(
+        "ocr.process_registry_document",
+        kwargs={"file_id": str(file_id), "s3_key": "issuance/test/registry.pdf"},
+        queue="ocr",
     )
     mock_bot.quit.assert_called_once()
 
@@ -134,6 +143,53 @@ def test_issue_registry_task_marks_automation_failed_when_pdf_missing() -> None:
         issuance_task_uuid,
         IssuanceErrorCodeEnum.AUTOMATION_FAILED,
     )
+    mock_bot.quit.assert_called_once()
+
+
+def test_issue_registry_task_ocr_dispatch_failure_does_not_affect_issuance_success() -> (
+    None
+):
+    """OCR 큐 발행 실패 시 발급 결과(SUCCESS)는 유지되고 _mark_failure는 호출되지 않아야 한다."""
+    issuance_task_uuid = uuid.uuid4()
+    issuance_task_id = str(issuance_task_uuid)
+    nest_id = uuid.uuid4()
+    file_id = uuid.uuid4()
+    mock_bot = MagicMock()
+    mock_bot.run.return_value = "C:\\temp\\registry.pdf"
+    mock_bot.timestamp = "20260309_010203"
+
+    with (
+        patch(
+            "app.domains.checklist.tasks._set_task_processing",
+            new=AsyncMock(return_value=("서울특별시 금천구 디지털로12길 15", nest_id)),
+        ),
+        patch(
+            "app.domains.checklist.tasks._save_success",
+            new=AsyncMock(return_value=file_id),
+        ) as mock_save_success,
+        patch("app.domains.checklist.tasks.upload_file"),
+        patch(
+            "app.domains.checklist.tasks.build_s3_key",
+            return_value="issuance/test/registry.pdf",
+        ),
+        patch(
+            "app.domains.checklist.tasks.SimpleIrosBot",
+            return_value=mock_bot,
+        ),
+        patch(
+            "app.domains.checklist.tasks.celery_app.send_task",
+            side_effect=Exception("Redis connection error"),
+        ) as mock_send_task,
+        patch(
+            "app.domains.checklist.tasks._mark_failure",
+            new=AsyncMock(),
+        ) as mock_mark_failure,
+    ):
+        issue_registry_task.run(issuance_task_id)
+
+    mock_save_success.assert_awaited_once()
+    mock_send_task.assert_called_once()
+    mock_mark_failure.assert_not_called()
     mock_bot.quit.assert_called_once()
 
 
