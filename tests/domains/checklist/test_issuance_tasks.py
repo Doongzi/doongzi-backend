@@ -20,7 +20,7 @@ def test_issue_registry_task_success_flow() -> None:
     with (
         patch(
             "app.domains.checklist.tasks._set_task_processing",
-            new=AsyncMock(return_value=("서울특별시 금천구 디지털로12길 15", nest_id)),
+            new=AsyncMock(return_value=("서울특별시 금천구 디지털로12길 15", "제11층 제1130호", nest_id)),
         ),
         patch(
             "app.domains.checklist.tasks._save_success",
@@ -96,7 +96,7 @@ def test_issue_registry_task_handles_duplicate_payment() -> None:
     with (
         patch(
             "app.domains.checklist.tasks._set_task_processing",
-            new=AsyncMock(return_value=("서울특별시 금천구 디지털로12길 15", nest_id)),
+            new=AsyncMock(return_value=("서울특별시 금천구 디지털로12길 15", "제11층 제1130호", nest_id)),
         ),
         patch(
             "app.domains.checklist.tasks._mark_failure",
@@ -126,7 +126,7 @@ def test_issue_registry_task_marks_automation_failed_when_pdf_missing() -> None:
     with (
         patch(
             "app.domains.checklist.tasks._set_task_processing",
-            new=AsyncMock(return_value=("서울특별시 금천구 디지털로12길 15", nest_id)),
+            new=AsyncMock(return_value=("서울특별시 금천구 디지털로12길 15", "제11층 제1130호", nest_id)),
         ),
         patch(
             "app.domains.checklist.tasks._mark_failure",
@@ -161,7 +161,7 @@ def test_issue_registry_task_ocr_dispatch_failure_does_not_affect_issuance_succe
     with (
         patch(
             "app.domains.checklist.tasks._set_task_processing",
-            new=AsyncMock(return_value=("서울특별시 금천구 디지털로12길 15", nest_id)),
+            new=AsyncMock(return_value=("서울특별시 금천구 디지털로12길 15", "제11층 제1130호", nest_id)),
         ),
         patch(
             "app.domains.checklist.tasks._save_success",
@@ -204,7 +204,7 @@ def test_issue_ledger_task_success_flow() -> None:
     with (
         patch(
             "app.domains.checklist.tasks._set_task_processing",
-            new=AsyncMock(return_value=("서울특별시 금천구 디지털로12길 15", nest_id)),
+            new=AsyncMock(return_value=("서울특별시 금천구 디지털로12길 15", "제11층 제1130호", nest_id)),
         ),
         patch(
             "app.domains.checklist.tasks._save_success",

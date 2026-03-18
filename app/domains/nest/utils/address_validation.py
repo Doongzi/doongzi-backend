@@ -124,9 +124,9 @@ class NestJusoAddressValidator:
 
         Description:
             1) 선택 주소를 도로명주소 검색 API로 검증 (도로명, 우편번호 일치 확인)
-            2) 건물의 상세주소 데이터 존재 여부를 확인
-            3) 상세주소 데이터가 있는 건물 → 동/층/호 입력 필수, 행안부 교차 검증
-            4) 상세주소 데이터가 없는 건물 (단독주택 등) → 상세주소 없이 통과
+            2) 건물의 동 데이터 존재 여부를 확인
+            3) 동 데이터가 있는 건물 → 동 검증, 층/호는 사용자 입력 신뢰
+            4) 동 데이터가 없는 건물 (단독주택 등) → 상세주소 없이 통과
         """
         popup_road_address = _clean_text(selected_address.road_address)
         search_keyword = popup_road_address or _clean_text(selected_address.address)
@@ -159,19 +159,11 @@ class NestJusoAddressValidator:
             candidate.dong_name for candidate in dong_candidates if candidate.dong_name
         ]
 
-        building_has_detail = bool(available_dongs)
-        if not building_has_detail:
-            floorho_probe = await self.search_detail_addresses(
-                resolved=resolved,
-                search_type="floorho",
-            )
-            building_has_detail = bool(floorho_probe)
-
-        # --- 상세주소 데이터가 없는 건물 (단독주택, 원룸 등) ---
-        if not building_has_detail:
-            if detail_text:
+        # --- 상세주소 파싱 ---
+        if not detail_text:
+            if available_dongs:
                 raise NestAddressDetailValidationException(
-                    "이 건물에는 등록된 상세 주소(동/층/호) 정보가 없습니다."
+                    "이 건물에는 상세 주소(동/층/호) 입력이 필요합니다."
                 )
             return self._build_validated_address(
                 resolved=resolved,
@@ -182,22 +174,16 @@ class NestJusoAddressValidator:
                 ho=None,
             )
 
-        # --- 상세주소 데이터가 있는 건물 → 입력 필수 ---
-        if not detail_text:
-            raise NestAddressDetailValidationException(
-                "이 건물에는 상세 주소(동/층/호) 입력이 필요합니다."
-            )
-
         parsed_detail = _parse_detail_address(detail_text)
         if not parsed_detail.has_any_component:
             raise NestAddressDetailValidationException(
                 "상세 주소에서 동, 층, 호를 인식할 수 없습니다. 예: A동 2층 201호"
             )
 
-        # --- 동 검증 ---
+        # --- 동 검증 (JUSO 동 데이터가 있는 경우만) ---
         selected_dong: str | None = None
-        if parsed_detail.dong:
-            if available_dongs:
+        if available_dongs:
+            if parsed_detail.dong:
                 selected_dong = _find_matching_dong(
                     expected_dong=parsed_detail.dong,
                     available_dongs=available_dongs,
@@ -206,66 +192,27 @@ class NestJusoAddressValidator:
                     raise NestAddressDetailValidationException(
                         "입력한 동 정보가 행정안전부 상세 주소 결과에 존재하지 않습니다."
                     )
-            else:
+            elif len(available_dongs) > 1:
                 raise NestAddressDetailValidationException(
-                    "이 건물에는 등록된 동 정보가 없습니다."
+                    "해당 건물에 여러 동이 존재합니다. 상세 주소에 동 정보를 포함해 주세요."
                 )
-        elif len(available_dongs) > 1:
-            raise NestAddressDetailValidationException(
-                "해당 건물에 여러 동이 존재합니다. 상세 주소에 동 정보를 포함해 주세요."
-            )
-        elif len(available_dongs) == 1:
-            selected_dong = available_dongs[0]
+            elif len(available_dongs) == 1:
+                selected_dong = available_dongs[0]
 
-        # --- 층/호 검증 ---
-        verified_dong = selected_dong
-        verified_floor = None
-        verified_ho = None
-
-        if parsed_detail.floor or parsed_detail.ho:
-            floor_ho_candidates = await self._search_floor_ho_candidates(
-                resolved=resolved,
-                selected_dong=selected_dong,
-            )
-            if not floor_ho_candidates:
-                raise NestAddressDetailValidationException(
-                    "입력한 층/호 정보를 행정안전부에서 확인할 수 없습니다."
-                )
-            matched_candidates = [
-                candidate
-                for candidate in floor_ho_candidates
-                if _candidate_matches(parsed_detail, candidate)
-            ]
-            if not matched_candidates:
-                raise NestAddressDetailValidationException(
-                    "입력한 층/호 정보가 행정안전부 상세 주소 결과에 존재하지 않습니다."
-                )
-
-            chosen = matched_candidates[0]
-            verified_dong = chosen.dong_name or selected_dong
-            verified_floor = chosen.floor_name
-            verified_ho = chosen.ho_name
-
-        # --- 정규화된 상세주소 조합 ---
+        # --- 층/호는 사용자 입력을 신뢰 (JUSO 상세 API에 데이터 없는 건물이 대다수) ---
         normalized_detail = _build_detail_text(
-            dong=verified_dong,
-            floor=verified_floor,
-            ho=verified_ho,
-        )
-        if not normalized_detail:
-            normalized_detail = _build_detail_text(
-                dong=selected_dong,
-                floor=None,
-                ho=None,
-            )
+            dong=selected_dong,
+            floor=parsed_detail.floor,
+            ho=parsed_detail.ho,
+        ) or detail_text
 
         return self._build_validated_address(
             resolved=resolved,
-            address_detail=normalized_detail or detail_text,
+            address_detail=normalized_detail,
             detail_validated=True,
-            dong=verified_dong,
-            floor=verified_floor,
-            ho=verified_ho,
+            dong=selected_dong,
+            floor=parsed_detail.floor,
+            ho=parsed_detail.ho,
         )
 
     async def search_road_address(self, keyword: str) -> ResolvedRoadAddress:
@@ -352,6 +299,8 @@ class NestJusoAddressValidator:
             "buldSlno": resolved.buld_slno,
             "searchType": search_type,
             "resultType": "json",
+            "countPerPage": "100",
+            "currentPage": "1",
         }
         if dong:
             params["dong"] = dong
@@ -370,49 +319,6 @@ class NestJusoAddressValidator:
             )
             for item in map(_as_dict, detail_items)
         ]
-
-    async def _search_floor_ho_candidates(
-        self,
-        resolved: ResolvedRoadAddress,
-        selected_dong: str | None,
-    ) -> list[DetailAddressCandidate]:
-        """
-        선택된 동을 기준으로 층/호 후보를 조회합니다.
-
-        Input:
-            resolved (ResolvedRoadAddress): 도로명주소 검색으로 확인된 주소 정보
-            selected_dong (str | None): 선택된 동 이름 (없으면 전체 조회)
-
-        Output:
-            list[DetailAddressCandidate]: 층/호 후보 목록
-
-        Exception:
-            NestAddressProviderException(500): API 호출 실패 시
-
-        Description:
-            동이 지정된 경우 원본 동 이름과 정규화된 동 이름으로 순차 조회합니다.
-        """
-        if not selected_dong:
-            return await self.search_detail_addresses(
-                resolved=resolved,
-                search_type="floorho",
-            )
-
-        dong_candidates = [selected_dong]
-        normalized_dong = _normalize_dong_name(selected_dong)
-        if normalized_dong and normalized_dong != selected_dong:
-            dong_candidates.append(normalized_dong)
-
-        for dong in dong_candidates:
-            results = await self.search_detail_addresses(
-                resolved=resolved,
-                search_type="floorho",
-                dong=dong,
-            )
-            if results:
-                return results
-
-        return []
 
     async def _request(self, url: str, params: dict[str, str]) -> dict[str, Any]:
         """
@@ -562,40 +468,6 @@ def _find_matching_dong(expected_dong: str, available_dongs: list[str]) -> str |
     return None
 
 
-def _candidate_matches(
-    parsed_detail: ParsedDetailAddress,
-    candidate: DetailAddressCandidate,
-) -> bool:
-    """
-    파싱된 상세 주소와 API 후보가 동/층/호 기준으로 일치하는지 확인합니다.
-
-    Input:
-        parsed_detail (ParsedDetailAddress): 사용자 입력에서 파싱한 동/층/호
-        candidate (DetailAddressCandidate): 행정안전부 API 상세주소 후보
-
-    Output:
-        bool: 모든 입력 항목이 후보와 일치하면 True
-    """
-    if parsed_detail.dong:
-        if _normalize_dong_name(candidate.dong_name) != _normalize_dong_name(
-            parsed_detail.dong
-        ):
-            return False
-
-    if parsed_detail.floor:
-        if _normalize_floor_name(candidate.floor_name) != _normalize_floor_name(
-            parsed_detail.floor
-        ):
-            return False
-
-    if parsed_detail.ho:
-        if _normalize_ho_name(candidate.ho_name) != _normalize_ho_name(
-            parsed_detail.ho
-        ):
-            return False
-
-    return True
-
 
 def _build_detail_text(
     dong: str | None,
@@ -664,46 +536,6 @@ def _normalize_dong_name(value: str | None) -> str | None:
         return None
     return cleaned.removesuffix("동").replace(" ", "").upper()
 
-
-def _normalize_floor_name(value: str | None) -> str | None:
-    """
-    층 이름을 정규화합니다. '지하N' → 'BN', 'N층' → 'N' 형태로 변환합니다.
-
-    Input:
-        value (str | None): 정규화할 층 이름
-
-    Output:
-        str | None: 정규화된 층 이름 (빈 값이면 None)
-    """
-    cleaned = _clean_text(value)
-    if not cleaned:
-        return None
-
-    compact = cleaned.replace(" ", "").upper().removesuffix("층")
-    basement_match = re.match(r"^지하(?P<digit>\d+)$", compact)
-    if basement_match:
-        return f"B{basement_match.group('digit')}"
-
-    if re.match(r"^B\d+$", compact):
-        return compact
-
-    return compact
-
-
-def _normalize_ho_name(value: str | None) -> str | None:
-    """
-    호 이름에서 '호' 접미사를 제거하고 대문자로 정규화합니다.
-
-    Input:
-        value (str | None): 정규화할 호 이름
-
-    Output:
-        str | None: 정규화된 호 이름 (빈 값이면 None)
-    """
-    cleaned = _clean_text(value)
-    if not cleaned:
-        return None
-    return cleaned.removesuffix("호").replace(" ", "").upper()
 
 
 def _as_dict(value: Any) -> dict[str, Any]:
