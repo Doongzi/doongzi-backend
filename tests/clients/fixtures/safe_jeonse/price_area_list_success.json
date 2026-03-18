@@ -1,0 +1,23 @@
+[
+  {
+    "PRIV_AREA": "59.94",
+    "householdCnt": 1,
+    "lowerPrice": 23300,
+    "upperPrice": 27100,
+    "avgPrice": 25200
+  },
+  {
+    "PRIV_AREA": "73.59",
+    "householdCnt": 1,
+    "lowerPrice": 29200,
+    "upperPrice": 34100,
+    "avgPrice": 31650
+  },
+  {
+    "PRIV_AREA": "77.79",
+    "householdCnt": 2,
+    "lowerPrice": 31200,
+    "upperPrice": 36400,
+    "avgPrice": 33800
+  }
+]
