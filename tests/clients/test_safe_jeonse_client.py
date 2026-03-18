@@ -127,7 +127,7 @@ class TestSearchSmallHouse:
 
         assert len(result) == 2
         assert result[0]["APT_NAME"] == "정현빌라"
-        assert result[0]["APT_SEQ"] == "12296838"
+        assert result[0]["SEQ"] == "12296838"
 
     @pytest.mark.asyncio
     async def test_search_empty_keyword(self):
@@ -213,30 +213,30 @@ class TestFindHouseByName:
     def test_exact_match(self, client):
         """정확히 일치하는 건물명."""
         house_list = [
-            {"APT_SEQ": "1", "APT_NAME": "행복빌라"},
-            {"APT_SEQ": "2", "APT_NAME": "정현빌라"},
+            {"SEQ": "1", "APT_NAME": "행복빌라"},
+            {"SEQ": "2", "APT_NAME": "정현빌라"},
         ]
 
         result = client._find_house_by_name(house_list, "정현빌라")
 
         assert result is not None
-        assert result["APT_SEQ"] == "2"
+        assert result["SEQ"] == "2"
 
     def test_partial_match(self, client):
         """부분 일치하는 건물명."""
         house_list = [
-            {"APT_SEQ": "1", "APT_NAME": "정현빌라 101동"},
+            {"SEQ": "1", "APT_NAME": "정현빌라 101동"},
         ]
 
         result = client._find_house_by_name(house_list, "정현빌라")
 
         assert result is not None
-        assert result["APT_SEQ"] == "1"
+        assert result["SEQ"] == "1"
 
     def test_no_match(self, client):
         """일치하는 건물명 없음."""
         house_list = [
-            {"APT_SEQ": "1", "APT_NAME": "행복빌라"},
+            {"SEQ": "1", "APT_NAME": "행복빌라"},
         ]
 
         result = client._find_house_by_name(house_list, "정현빌라")
@@ -246,25 +246,25 @@ class TestFindHouseByName:
     def test_empty_building_name(self, client):
         """건물명 없으면 첫 번째 반환."""
         house_list = [
-            {"APT_SEQ": "1", "APT_NAME": "행복빌라"},
-            {"APT_SEQ": "2", "APT_NAME": "정현빌라"},
+            {"SEQ": "1", "APT_NAME": "행복빌라"},
+            {"SEQ": "2", "APT_NAME": "정현빌라"},
         ]
 
         result = client._find_house_by_name(house_list, "")
 
         assert result is not None
-        assert result["APT_SEQ"] == "1"
+        assert result["SEQ"] == "1"
 
     def test_space_normalized_match(self, client):
         """공백 제거 후 매칭."""
         house_list = [
-            {"APT_SEQ": "1", "APT_NAME": "정 현 빌라"},
+            {"SEQ": "1", "APT_NAME": "정 현 빌라"},
         ]
 
         result = client._find_house_by_name(house_list, "정현빌라")
 
         assert result is not None
-        assert result["APT_SEQ"] == "1"
+        assert result["SEQ"] == "1"
 
 
 # ────────────────────────────────────────────
@@ -408,7 +408,7 @@ class TestDoFetch:
     @pytest.mark.asyncio
     async def test_do_fetch_no_building_name_match(self, villa_query):
         """건물명 매칭 실패 → None."""
-        house_list = [{"APT_SEQ": "1", "APT_NAME": "다른빌라"}]
+        house_list = [{"SEQ": "1", "APT_NAME": "다른빌라"}]
         http = make_mock_client(_safe_jeonse_handler(house_list_data=house_list))
         client = SafeJeonseClient(http)
 
