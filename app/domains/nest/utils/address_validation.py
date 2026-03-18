@@ -200,11 +200,14 @@ class NestJusoAddressValidator:
                 selected_dong = available_dongs[0]
 
         # --- 층/호는 사용자 입력을 신뢰 (JUSO 상세 API에 데이터 없는 건물이 대다수) ---
-        normalized_detail = _build_detail_text(
-            dong=selected_dong,
-            floor=parsed_detail.floor,
-            ho=parsed_detail.ho,
-        ) or detail_text
+        normalized_detail = (
+            _build_detail_text(
+                dong=selected_dong,
+                floor=parsed_detail.floor,
+                ho=parsed_detail.ho,
+            )
+            or detail_text
+        )
 
         return self._build_validated_address(
             resolved=resolved,
@@ -468,7 +471,6 @@ def _find_matching_dong(expected_dong: str, available_dongs: list[str]) -> str |
     return None
 
 
-
 def _build_detail_text(
     dong: str | None,
     floor: str | None,
@@ -535,7 +537,6 @@ def _normalize_dong_name(value: str | None) -> str | None:
     if not cleaned:
         return None
     return cleaned.removesuffix("동").replace(" ", "").upper()
-
 
 
 def _as_dict(value: Any) -> dict[str, Any]:
