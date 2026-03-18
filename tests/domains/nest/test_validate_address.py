@@ -1,11 +1,13 @@
 from __future__ import annotations
 
+import uuid
 from unittest.mock import AsyncMock, patch
 
 import pytest
 from fastapi import status
 from httpx import AsyncClient
 
+from app.core.security import create_access_token
 from app.domains.nest.exceptions import NestAddressDetailValidationException
 from app.domains.nest.schemas import NestAddressValidationData
 
@@ -41,6 +43,11 @@ def _validated_data() -> NestAddressValidationData:
     )
 
 
+def _auth_headers() -> dict[str, str]:
+    access_token = create_access_token({"sub": str(uuid.uuid4())})
+    return {"Authorization": f"Bearer {access_token}"}
+
+
 @pytest.mark.asyncio
 async def test_validate_nest_address_returns_200(client: AsyncClient) -> None:
     expected = _validated_data()
@@ -54,6 +61,7 @@ async def test_validate_nest_address_returns_200(client: AsyncClient) -> None:
         response = await client.post(
             "/api/v1/nests/validate-address",
             json=VALID_REQUEST,
+            headers=_auth_headers(),
         )
 
     assert response.status_code == status.HTTP_200_OK
@@ -80,6 +88,7 @@ async def test_validate_nest_address_returns_400_for_detail_error(
         response = await client.post(
             "/api/v1/nests/validate-address",
             json=VALID_REQUEST,
+            headers=_auth_headers(),
         )
 
     assert response.status_code == status.HTTP_400_BAD_REQUEST
@@ -91,12 +100,27 @@ async def test_validate_nest_address_returns_400_for_detail_error(
 
 
 @pytest.mark.asyncio
+async def test_validate_nest_address_returns_401_without_auth_header(
+    client: AsyncClient,
+) -> None:
+    response = await client.post(
+        "/api/v1/nests/validate-address",
+        json=VALID_REQUEST,
+    )
+
+    assert response.status_code == status.HTTP_401_UNAUTHORIZED
+    assert response.json()["status"] == status.HTTP_401_UNAUTHORIZED
+    assert response.json()["data"] is None
+
+
+@pytest.mark.asyncio
 async def test_validate_nest_address_returns_422_for_invalid_payload(
     client: AsyncClient,
 ) -> None:
     response = await client.post(
         "/api/v1/nests/validate-address",
         json={"addressDetail": "201호"},
+        headers=_auth_headers(),
     )
 
     assert response.status_code == status.HTTP_422_UNPROCESSABLE_CONTENT
