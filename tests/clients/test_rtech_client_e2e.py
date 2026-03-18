@@ -428,11 +428,14 @@ if __name__ == "__main__":
                     best_match = item
 
             if best_match:
-                print(f"\n  [DEBUG] 매칭된 면적: PRIV_AREA={best_match.get('PRIV_AREA')}, PYONG={best_match.get('PYONG')}")
+                print(
+                    f"\n  [DEBUG] 매칭된 면적: PRIV_AREA={best_match.get('PRIV_AREA')}, PYONG={best_match.get('PYONG')}"
+                )
                 print(f"  [DEBUG] PYONG_SEQ: {best_match.get('PYONG_SEQ')}")
 
                 # 하한가/상한가 조회
                 from datetime import datetime
+
                 today = datetime.now().strftime("%Y-%m-%d")
                 resp2 = await http.post(
                     "https://www.rtech.or.kr/maktPrc/getMarketPriceAptAreaChangeList.do",
@@ -446,10 +449,14 @@ if __name__ == "__main__":
                     },
                 )
                 price_range = resp2.json()
-                print(f"\n  [DEBUG] getMarketPriceAptAreaChangeList 응답 (fnDateToOpenDt={today}):")
+                print(
+                    f"\n  [DEBUG] getMarketPriceAptAreaChangeList 응답 (fnDateToOpenDt={today}):"
+                )
                 print(f"    총 {len(price_range)}개 항목 (최신순)")
                 for i, item in enumerate(reversed(price_range[-10:])):
-                    print(f"    [{i}] AMT_DT={item.get('AMT_DT')}, S_LOWER={item.get('S_LOWER_PRICE')}, S_UPPER={item.get('S_UPPER_PRICE')}")
+                    print(
+                        f"    [{i}] AMT_DT={item.get('AMT_DT')}, S_LOWER={item.get('S_LOWER_PRICE')}, S_UPPER={item.get('S_UPPER_PRICE')}"
+                    )
 
                 # 과거 날짜로도 조회해보기
                 past_date = "2026-03-13"
@@ -465,10 +472,14 @@ if __name__ == "__main__":
                     },
                 )
                 price_range2 = resp3.json()
-                print(f"\n  [DEBUG] getMarketPriceAptAreaChangeList 응답 (fnDateToOpenDt={past_date}):")
+                print(
+                    f"\n  [DEBUG] getMarketPriceAptAreaChangeList 응답 (fnDateToOpenDt={past_date}):"
+                )
                 print(f"    총 {len(price_range2)}개 항목 (최신순)")
                 for i, item in enumerate(reversed(price_range2[-10:])):
-                    print(f"    [{i}] AMT_DT={item.get('AMT_DT')}, S_LOWER={item.get('S_LOWER_PRICE')}, S_UPPER={item.get('S_UPPER_PRICE')}")
+                    print(
+                        f"    [{i}] AMT_DT={item.get('AMT_DT')}, S_LOWER={item.get('S_LOWER_PRICE')}, S_UPPER={item.get('S_UPPER_PRICE')}"
+                    )
 
             price_info = await rtech._get_price(seq, my_area)
             if price_info:

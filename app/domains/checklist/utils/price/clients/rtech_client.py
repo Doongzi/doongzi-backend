@@ -236,6 +236,7 @@ class RtechClient(BaseClient):
         # Step 2: 하한가/상한가 조회 (maktPrc API)
         lower_price = None
         upper_price = None
+        amt_dt = None
         if pyong_seq:
             price_range = await self._get_price_range(
                 apt_seq=apt_seq,
@@ -246,6 +247,7 @@ class RtechClient(BaseClient):
             if price_range:
                 lower_price = price_range.get("lower_price")
                 upper_price = price_range.get("upper_price")
+                amt_dt = price_range.get("amt_dt")
 
         # 하한가 기준으로 price 설정 (없으면 OUT_PRICE 사용)
         try:
@@ -262,11 +264,12 @@ class RtechClient(BaseClient):
             "raw": {
                 "apt_seq": apt_seq,
                 "pyong_seq": pyong_seq,
-                "pyong": best_match.get("PYONG"),
-                "priv_area": best_match.get("PRIV_AREA"),
+                "exclusive_area": best_match.get("PYONG"),  # 전용면적 (㎡)
+                "pyong": best_match.get("PRIV_AREA"),  # 평수
                 "lower_price": lower_price,
                 "upper_price": upper_price,
                 "out_price": best_match.get("OUT_PRICE"),
+                "amt_dt": amt_dt,  # 시세기준일
             },
         }
 
@@ -277,8 +280,24 @@ class RtechClient(BaseClient):
         category: str = RTECH_CATEGORY_APARTMENT,
         trade_code: str = RTECH_TRADE_CODE_SALE,
     ) -> dict | None:
-        """하한가/상한가를 조회한다 (maktPrc API)."""
-        today = datetime.now().strftime("%Y-%m-%d")
+        """하한가/상한가를 조회한다 (maktPrc API).
+
+        시세는 매주 월요일 기준으로 해당 주 금요일에 공표된다.
+        따라서 가장 최근 금요일(공표일)을 기준으로 조회한다.
+        """
+        from datetime import timedelta
+
+        today = datetime.now()
+        weekday = today.weekday()  # 월=0, 화=1, 수=2, 목=3, 금=4, 토=5, 일=6
+
+        # 가장 최근 금요일 계산
+        if weekday >= 4:  # 금, 토, 일
+            days_since_friday = weekday - 4
+        else:  # 월, 화, 수, 목
+            days_since_friday = weekday + 3
+
+        last_friday = today - timedelta(days=days_since_friday)
+        fn_date = last_friday.strftime("%Y-%m-%d")
         try:
             resp = await self.http_client.post(
                 f"{self.BASE_URL}/maktPrc/getMarketPriceAptAreaChangeList.do",
@@ -286,7 +305,7 @@ class RtechClient(BaseClient):
                     "aptSeq": str(apt_seq),
                     "pyongSeq": str(pyong_seq),
                     "categoryCd": category,
-                    "fnDateToOpenDt": today,
+                    "fnDateToOpenDt": fn_date,
                     "periodYear": "1",
                     "viewAreaType": "PRIV",
                 },
@@ -302,8 +321,9 @@ class RtechClient(BaseClient):
         if not result or not isinstance(result, list):
             return None
 
-        # 가장 최근 데이터 사용 (첫 번째 항목)
-        latest = result[0]
+        # AMT_DT 기준으로 정렬해서 가장 최신 데이터 사용
+        sorted_result = sorted(result, key=lambda x: x.get("AMT_DT", ""), reverse=True)
+        latest = sorted_result[0]
 
         # S = Sale(매매), R = Rent(전세)
         if trade_code == RTECH_TRADE_CODE_SALE:
@@ -326,7 +346,7 @@ class RtechClient(BaseClient):
         min_diff = float("inf")
 
         for item in price_list:
-            # PYONG 필드가 전용면적 (㎡)
+            # PYONG이 전용면적 (㎡), PRIV_AREA는 평수
             area = item.get("PYONG")
             if area is None:
                 continue
