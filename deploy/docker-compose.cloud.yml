@@ -77,6 +77,10 @@ services:
         target: DETACHED_HOUSE_MARKET_PRICE_API_KEY
         uid: '1000'
         mode: 0400
+      - source: COORD_API_KEY
+        target: COORD_API_KEY
+        uid: '1000'
+        mode: 0400
       - source: GOOGLE_CLIENT_ID
         target: GOOGLE_CLIENT_ID
         uid: '1000'
@@ -199,6 +203,10 @@ services:
         target: DETACHED_HOUSE_MARKET_PRICE_API_KEY
         uid: '1000'
         mode: 0400
+      - source: COORD_API_KEY
+        target: COORD_API_KEY
+        uid: '1000'
+        mode: 0400
       - source: GOOGLE_CLIENT_ID
         target: GOOGLE_CLIENT_ID
         uid: '1000'
@@ -277,6 +285,8 @@ secrets:
     file: ../secrets/ROW_HOUSE_MARKET_PRICE_API_KEY.txt
   DETACHED_HOUSE_MARKET_PRICE_API_KEY:
     file: ../secrets/DETACHED_HOUSE_MARKET_PRICE_API_KEY.txt
+  COORD_API_KEY:
+    file: ../secrets/COORD_API_KEY.txt
   GOOGLE_CLIENT_ID:
     file: ../secrets/GOOGLE_CLIENT_ID.txt
   KAKAO_CLIENT_ID:

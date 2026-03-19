@@ -18,6 +18,7 @@ dependencies = [
     "lxml>=6.0.2",
     "pydantic-settings>=2.13.1",
     "pyjwt>=2.11.0",
+    "pyproj>=3.7.2",
     "python-dotenv>=1.2.1",
     "redis==7.1.0",
     "selenium>=4.40.0",
