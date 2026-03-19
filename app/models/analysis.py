@@ -31,7 +31,7 @@ class File(Base, TimestampMixin):
     document_type: Mapped[DocumentTypeEnum] = mapped_column(
         Enum(DocumentTypeEnum, native_enum=False)
     )
-    s3_url: Mapped[str] = mapped_column(String(255))
+    s3_url: Mapped[str | None] = mapped_column(String(255))
     ocr_text: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
 
     # 특정 파일에 속한 둥지 정보와 AI 보고서 정보 (양방향)
