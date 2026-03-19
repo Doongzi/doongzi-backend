@@ -160,6 +160,21 @@ def _ensure_stub_modules():
         mod.SOURCE_TIMEOUT = {}
         mod.DEFAULT_TIMEOUT = 5.0
         mod.JUSO_API_TIMEOUT = 5.0
+        # R-Tech 상수
+        mod.RTECH_BASE_URL = "https://www.rtech.or.kr"
+        mod.RTECH_DEFAULT_HEADERS = {
+            "Accept": "application/json, text/javascript, */*; q=0.01",
+            "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8",
+            "X-Requested-With": "XMLHttpRequest",
+            "Referer": "https://www.rtech.or.kr/land/landMap.do",
+        }
+        mod.RTECH_TRADE_TYPE_PRICE = "1"
+        mod.RTECH_TRADE_CODE_SALE = "1"
+        mod.RTECH_TRADE_CODE_JEONSE = "2"
+        mod.RTECH_AREA_CODE_ALL = "0"
+        mod.RTECH_AREA_FLAG_DEFAULT = "10000000"
+        mod.RTECH_CATEGORY_APARTMENT = "1"
+        mod.RTECH_CATEGORY_OFFICETEL = "4"
         sys.modules[f"{PRICE_PKG}.constants"] = mod
 
     # ── exceptions ──
