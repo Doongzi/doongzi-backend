@@ -125,7 +125,7 @@ class NestJusoAddressValidator:
         Description:
             1) 선택 주소를 도로명주소 검색 API로 검증 (도로명, 우편번호 일치 확인)
             2) 건물의 동 데이터 존재 여부를 확인
-            3) 동 데이터가 있는 건물 → 동 검증, 층/호는 사용자 입력 신뢰
+            3) 동 데이터가 있는 건물 → 동은 사용자 입력을 필수로 받아 검증
             4) 동 데이터가 없는 건물 (단독주택 등) → 상세주소 없이 통과
         """
         popup_road_address = _clean_text(selected_address.road_address)
@@ -177,43 +177,39 @@ class NestJusoAddressValidator:
         parsed_detail = _parse_detail_address(detail_text)
         if not parsed_detail.has_any_component:
             raise NestAddressDetailValidationException(
-                "상세 주소에서 동, 층, 호를 인식할 수 없습니다. 예: A동 2층 201호"
+                "상세 주소에서 동, 층, 호를 인식할 수 없습니다. 예: A동 20000000000000000000000000000000000000000000000000000000000000000층 201호"
             )
 
         # --- 동 검증 (JUSO 동 데이터가 있는 경우만) ---
-        selected_dong: str | None = None
+        validated_dong: str | None = None
         if available_dongs:
-            if parsed_detail.dong:
-                selected_dong = _find_matching_dong(
-                    expected_dong=parsed_detail.dong,
-                    available_dongs=available_dongs,
-                )
-                if not selected_dong:
-                    raise NestAddressDetailValidationException(
-                        "입력한 동 정보가 행정안전부 상세 주소 결과에 존재하지 않습니다."
-                    )
-            elif len(available_dongs) > 1:
+            if not parsed_detail.dong:
                 raise NestAddressDetailValidationException(
-                    "해당 건물에 여러 동이 존재합니다. 상세 주소에 동 정보를 포함해 주세요."
+                    "해당 건물에는 상세 주소에 동 정보를 포함해 주세요."
                 )
-            elif len(available_dongs) == 1:
-                selected_dong = available_dongs[0]
+            validated_dong = _find_matching_dong(
+                expected_dong=parsed_detail.dong,
+                available_dongs=available_dongs,
+            )
+            if not validated_dong:
+                raise NestAddressDetailValidationException(
+                    "입력한 동 정보가 행정안전부 상세 주소 결과에 존재하지 않습니다."
+                )
 
         # --- 층/호는 사용자 입력을 신뢰 (JUSO 상세 API에 데이터 없는 건물이 대다수) ---
-        normalized_detail = (
-            _build_detail_text(
-                dong=selected_dong,
-                floor=parsed_detail.floor,
-                ho=parsed_detail.ho,
-            )
-            or detail_text
+        normalized_detail = _build_detail_text(
+            dong=validated_dong,
+            floor=parsed_detail.floor,
+            ho=parsed_detail.ho,
         )
+        if not normalized_detail:
+            normalized_detail = detail_text
 
         return self._build_validated_address(
             resolved=resolved,
             address_detail=normalized_detail,
             detail_validated=True,
-            dong=selected_dong,
+            dong=validated_dong,
             floor=parsed_detail.floor,
             ho=parsed_detail.ho,
         )

@@ -209,8 +209,8 @@ class TestNestJusoAddressValidator:
         assert result.ho is None
 
     @pytest.mark.asyncio
-    async def test_single_dong_auto_selected(self) -> None:
-        """동이 하나뿐인 건물에서 동 미입력 시 자동 선택된다."""
+    async def test_single_dong_building_rejects_missing_dong(self) -> None:
+        """동이 하나뿐인 건물도 동 미입력 시 명시 입력을 요구한다."""
         http_client = _make_http_client(
             search_payload=_dobong_search(),
             dong_payload=_detail_response(
@@ -219,16 +219,16 @@ class TestNestJusoAddressValidator:
         )
 
         try:
-            result = await _make_validator(http_client).validate(
-                selected_address=_dobong_address(),
-                address_detail="301호",
-            )
+            with pytest.raises(
+                NestAddressDetailValidationException,
+                match="상세 주소에 동 정보를 포함해 주세요",
+            ):
+                await _make_validator(http_client).validate(
+                    selected_address=_dobong_address(),
+                    address_detail="301호",
+                )
         finally:
             await http_client.aclose()
-
-        assert result.detail_validated is True
-        assert result.dong == "A동"
-        assert result.ho == "301"
 
     # ── 실패 케이스: 도로명 검증 ──
 
@@ -395,7 +395,7 @@ class TestNestJusoAddressValidator:
         try:
             with pytest.raises(
                 NestAddressDetailValidationException,
-                match="여러 동이 존재합니다",
+                match="상세 주소에 동 정보를 포함해 주세요",
             ):
                 await _make_validator(http_client).validate(
                     selected_address=_dobong_address(),
