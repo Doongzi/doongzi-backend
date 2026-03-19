@@ -1,6 +1,10 @@
+import uuid
+from datetime import datetime
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
+
+from app.models.enums import PropertyTypeEnum
 
 
 class DaumPostcodeAddressPayload(BaseModel):
@@ -72,3 +76,66 @@ class NestAddressValidationData(BaseModel):
     buld_mnnm: str = Field(..., description="건물 본번")
     buld_slno: str = Field(..., description="건물 부번")
     bd_mgt_sn: str | None = Field(default=None, description="건물관리번호")
+
+
+class NestCreateRequest(BaseModel):
+    """둥지 생성 요청. property_type은 백엔드가 건축물대장 API로 자동 결정."""
+
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    name: str = Field(..., min_length=1, max_length=100, description="둥지 이름")
+    address_road: str = Field(
+        ..., min_length=1, max_length=255, description="도로명 주소"
+    )
+    address_detail: str | None = Field(
+        default=None, max_length=255, description="상세 주소"
+    )
+    deposit: int | None = Field(default=None, ge=0, description="보증금")
+    rent: int | None = Field(default=None, ge=0, description="월세")
+    memo: str | None = Field(default=None, description="메모")
+    image_url: str | None = Field(
+        default=None, max_length=100, description="이미지 URL"
+    )
+
+
+class NestUpdateRequest(BaseModel):
+    """둥지 수정 요청. None 필드는 변경 없음."""
+
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    name: str | None = Field(
+        default=None, min_length=1, max_length=100, description="둥지 이름"
+    )
+    property_type: PropertyTypeEnum | None = Field(
+        default=None, description="주택 유형 (수동 교정용)"
+    )
+    address_road: str | None = Field(
+        default=None, min_length=1, max_length=255, description="도로명 주소"
+    )
+    address_detail: str | None = Field(
+        default=None, max_length=255, description="상세 주소"
+    )
+    deposit: int | None = Field(default=None, ge=0, description="보증금")
+    rent: int | None = Field(default=None, ge=0, description="월세")
+    memo: str | None = Field(default=None, description="메모")
+    image_url: str | None = Field(
+        default=None, max_length=100, description="이미지 URL"
+    )
+
+
+class NestData(BaseModel):
+    """둥지 CRUD 응답 스키마."""
+
+    id: uuid.UUID
+    user_id: uuid.UUID
+    type_id: int
+    property_type: PropertyTypeEnum | None = None
+    address_road: str
+    address_detail: str | None
+    name: str
+    deposit: int | None
+    rent: int | None
+    memo: str | None
+    image_url: str | None
+    created_at: datetime
+    updated_at: datetime | None
