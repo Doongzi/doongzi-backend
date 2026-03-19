@@ -34,7 +34,7 @@ async def validate_nest_address(
     settings = get_settings()
 
     owns_client = http_client is None
-    if http_client is None:
+    if owns_client:
         http_client = httpx.AsyncClient()
 
     try:
