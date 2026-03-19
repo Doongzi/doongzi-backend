@@ -177,7 +177,7 @@ class NestJusoAddressValidator:
         parsed_detail = _parse_detail_address(detail_text)
         if not parsed_detail.has_any_component:
             raise NestAddressDetailValidationException(
-                "상세 주소에서 동, 층, 호를 인식할 수 없습니다. 예: A동 20000000000000000000000000000000000000000000000000000000000000000층 201호"
+                "상세 주소에서 동, 층, 호를 인식할 수 없습니다. 예: A동 2층 201호"
             )
 
         # --- 동 검증 (JUSO 동 데이터가 있는 경우만) ---
