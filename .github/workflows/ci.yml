@@ -36,6 +36,7 @@ jobs:
       - name: Start services
         env:
           JUSO_API_KEY: ${{ secrets.JUSO_API_KEY }}
+          JUSO_DETAIL_API_KEY: ${{ secrets.JUSO_DETAIL_API_KEY }}
           KHUG_PRESALE_API_KEY: ${{ secrets.KHUG_PRESALE_API_KEY }}
           APART_MARKET_PRICE_API_KEY: ${{ secrets.APART_MARKET_PRICE_API_KEY }}
           OFFICETEL_MARKET_PRICE_API_KEY: ${{ secrets.OFFICETEL_MARKET_PRICE_API_KEY }}

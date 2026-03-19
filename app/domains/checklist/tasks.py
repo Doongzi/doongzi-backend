@@ -109,7 +109,7 @@ async def _set_task_processing(task_id: uuid.UUID) -> tuple[str, uuid.UUID] | No
         - task_id (uuid.UUID): 상태를 전이할 IssuanceTask ID
 
     Output:
-        - tuple[str, uuid.UUID] | None: 처리 대상 주소와 nest ID, 이미 처리 중이면 None
+        - tuple[str, str | None, uuid.UUID] | None: (도로명주소, 상세주소, nest ID), 이미 처리 중이면 None
 
     Exception:
         - RuntimeError: 대상 IssuanceTask 또는 Nest가 존재하지 않을 때 발생합니다.
@@ -142,7 +142,7 @@ async def _set_task_processing(task_id: uuid.UUID) -> tuple[str, uuid.UUID] | No
         issuance_task.status = TaskStatusEnum.PROCESSING
         await session.commit()
 
-        return nest.address_road, issuance_task.nest_id
+        return nest.address_road, nest.address_detail, issuance_task.nest_id
 
 
 async def _save_success(
@@ -333,7 +333,9 @@ async def _issue_registry_task_async(issuance_task_id: uuid.UUID) -> None:
     if processing_context is None:
         return
 
-    address, nest_uuid = processing_context
+    address_road, address_detail, nest_uuid = processing_context
+    # 등기부등본은 호실 단위 → 상세주소 포함하여 IROS 검색
+    address = f"{address_road}, {address_detail}" if address_detail else address_road
 
     with tempfile.TemporaryDirectory() as tmp_dir:
         try:
@@ -459,7 +461,9 @@ async def _issue_ledger_task_async(issuance_task_id: uuid.UUID) -> None:
     if processing_context is None:
         return
 
-    address, nest_uuid = processing_context
+    address_road, _address_detail, nest_uuid = processing_context
+    # 건축물대장은 건물 단위 → 도로명 주소만 사용
+    address = address_road
 
     with tempfile.TemporaryDirectory() as tmp_dir:
         try:
