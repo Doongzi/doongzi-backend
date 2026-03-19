@@ -7,7 +7,8 @@
 API 흐름:
 1. 세션 획득: GET /land/landMap.do
 2. 아파트 리스트: POST /Addr/getAptList.do (reg_code, eub_code)
-3. 시세 조회: POST /land/getAreaPriceList.do (aptSeq, ...)
+3. 시세 조회: POST /land/getAreaPriceList.do (aptSeq, ...) → pyongSeq 획득
+4. 하한/상한가 조회: POST /maktPrc/getMarketPriceAptAreaChangeList.do (aptSeq, pyongSeq)
 
 필요 주소키: 법정동코드 (bjdong_code) + 건물명 (building_name)
 """
@@ -22,28 +23,22 @@ import httpx
 from app.domains.checklist.utils.price.address import ResolvedAddress
 from app.domains.checklist.utils.price.clients import ClientFactory
 from app.domains.checklist.utils.price.clients.base_client import BaseClient
+from app.domains.checklist.utils.price.constants import (
+    RTECH_AREA_CODE_ALL,
+    RTECH_AREA_FLAG_DEFAULT,
+    RTECH_BASE_URL,
+    RTECH_CATEGORY_APARTMENT,
+    RTECH_CATEGORY_OFFICETEL,
+    RTECH_DEFAULT_HEADERS,
+    RTECH_TRADE_CODE_JEONSE,
+    RTECH_TRADE_CODE_SALE,
+    RTECH_TRADE_TYPE_PRICE,
+)
 from app.domains.checklist.utils.price.enums import HousingType, PriceSource
 from app.domains.checklist.utils.price.exceptions import DataParsingError
 from app.domains.checklist.utils.price.schemas import EnrichedPriceQuery, PriceResult
 
 logger = logging.getLogger("price.client.rtech")
-
-# ────────────────────────────────────────────
-# R-Tech API 상수
-# ────────────────────────────────────────────
-
-RTECH_BASE_URL = "https://www.rtech.or.kr"
-
-# 시세 조회 파라미터 상수
-TRADE_TYPE_PRICE = "1"  # 시세(1), 실거래(2), 매물(3), 분양(4), 입주(5)
-TRADE_CODE_SALE = "1"  # 매매(1), 전세(2)
-TRADE_CODE_JEONSE = "2"
-AREA_CODE_ALL = "0"  # 전체 면적
-AREA_FLAG_DEFAULT = "10000000"
-
-# 카테고리 코드 (artPart)
-CATEGORY_APARTMENT = "1"  # 아파트
-CATEGORY_OFFICETEL = "4"  # 오피스텔
 
 
 @ClientFactory.register(PriceSource.RTECH)
@@ -203,20 +198,21 @@ class RtechClient(BaseClient):
         self,
         apt_seq: int | str,
         exclusive_area: float,
-        category: str = CATEGORY_APARTMENT,
-        trade_code: str = TRADE_CODE_SALE,
+        category: str = RTECH_CATEGORY_APARTMENT,
+        trade_code: str = RTECH_TRADE_CODE_SALE,
     ) -> dict | None:
-        """아파트 시세를 조회한다."""
+        """아파트 시세를 조회한다 (하한가/상한가 포함)."""
+        # Step 1: 면적별 시세 리스트 조회 → pyongSeq 획득
         try:
             resp = await self.http_client.post(
                 f"{self.BASE_URL}/land/getAreaPriceList.do",
                 data={
                     "aptSeq": str(apt_seq),
-                    "tradeType": TRADE_TYPE_PRICE,
+                    "tradeType": RTECH_TRADE_TYPE_PRICE,
                     "artPart": category,
                     "tradeCode": trade_code,
-                    "areaCode": AREA_CODE_ALL,
-                    "areaFlag": AREA_FLAG_DEFAULT,
+                    "areaCode": RTECH_AREA_CODE_ALL,
+                    "areaFlag": RTECH_AREA_FLAG_DEFAULT,
                 },
                 timeout=self.timeout,
             )
@@ -235,22 +231,112 @@ class RtechClient(BaseClient):
         if not best_match:
             return None
 
-        # OUT_PRICE는 만원 단위
+        pyong_seq = best_match.get("PYONG_SEQ")
+
+        # Step 2: 하한가/상한가 조회 (maktPrc API)
+        lower_price = None
+        upper_price = None
+        amt_dt = None
+        if pyong_seq:
+            price_range = await self._get_price_range(
+                apt_seq=apt_seq,
+                pyong_seq=pyong_seq,
+                category=category,
+                trade_code=trade_code,
+            )
+            if price_range:
+                lower_price = price_range.get("lower_price")
+                upper_price = price_range.get("upper_price")
+                amt_dt = price_range.get("amt_dt")
+
+        # 하한가 기준으로 price 설정 (없으면 OUT_PRICE 사용)
         try:
-            raw_price = best_match.get("OUT_PRICE", 0)
-            price = int(raw_price) * 10_000
+            if lower_price is not None:
+                price = int(lower_price) * 10_000
+            else:
+                raw_price = best_match.get("OUT_PRICE", 0)
+                price = int(raw_price) * 10_000
         except (ValueError, TypeError) as e:
-            raise DataParsingError("rtech", f"가격 파싱 실패: {raw_price}") from e
+            raise DataParsingError("rtech", "가격 파싱 실패") from e
 
         return {
             "price": price,
             "raw": {
                 "apt_seq": apt_seq,
-                "pyong": best_match.get("PYONG"),
-                "priv_area": best_match.get("PRIV_AREA"),
-                "out_price": raw_price,
-                "upper_price": best_match.get("UPPER_PRICE"),
+                "pyong_seq": pyong_seq,
+                "exclusive_area": best_match.get("PYONG"),  # 전용면적 (㎡)
+                "pyong": best_match.get("PRIV_AREA"),  # 평수
+                "lower_price": lower_price,
+                "upper_price": upper_price,
+                "out_price": best_match.get("OUT_PRICE"),
+                "amt_dt": amt_dt,  # 시세기준일
             },
+        }
+
+    async def _get_price_range(
+        self,
+        apt_seq: int | str,
+        pyong_seq: int | str,
+        category: str = RTECH_CATEGORY_APARTMENT,
+        trade_code: str = RTECH_TRADE_CODE_SALE,
+    ) -> dict | None:
+        """하한가/상한가를 조회한다 (maktPrc API).
+
+        시세는 매주 월요일 기준으로 해당 주 금요일에 공표된다.
+        따라서 가장 최근 금요일(공표일)을 기준으로 조회한다.
+        """
+        from datetime import timedelta
+
+        today = datetime.now()
+        weekday = today.weekday()  # 월=0, 화=1, 수=2, 목=3, 금=4, 토=5, 일=6
+
+        # 가장 최근 금요일 계산
+        if weekday >= 4:  # 금, 토, 일
+            days_since_friday = weekday - 4
+        else:  # 월, 화, 수, 목
+            days_since_friday = weekday + 3
+
+        last_friday = today - timedelta(days=days_since_friday)
+        fn_date = last_friday.strftime("%Y-%m-%d")
+        try:
+            resp = await self.http_client.post(
+                f"{self.BASE_URL}/maktPrc/getMarketPriceAptAreaChangeList.do",
+                data={
+                    "aptSeq": str(apt_seq),
+                    "pyongSeq": str(pyong_seq),
+                    "categoryCd": category,
+                    "fnDateToOpenDt": fn_date,
+                    "periodYear": "1",
+                    "viewAreaType": "PRIV",
+                },
+                headers=RTECH_DEFAULT_HEADERS,
+                timeout=self.timeout,
+            )
+            resp.raise_for_status()
+            result = resp.json()
+        except httpx.HTTPError as e:
+            logger.warning("[RTECH] 하한/상한가 조회 실패: %s", e)
+            return None
+
+        if not result or not isinstance(result, list):
+            return None
+
+        # AMT_DT 기준으로 정렬해서 가장 최신 데이터 사용
+        sorted_result = sorted(result, key=lambda x: x.get("AMT_DT", ""), reverse=True)
+        latest = sorted_result[0]
+
+        # S = Sale(매매), R = Rent(전세)
+        if trade_code == RTECH_TRADE_CODE_SALE:
+            lower_price = latest.get("S_LOWER_PRICE")
+            upper_price = latest.get("S_UPPER_PRICE")
+        else:
+            lower_price = latest.get("R_LOWER_PRICE")
+            upper_price = latest.get("R_UPPER_PRICE")
+
+        return {
+            "lower_price": lower_price,
+            "upper_price": upper_price,
+            "amt_dt": latest.get("AMT_DT"),
         }
 
     @staticmethod
@@ -260,7 +346,7 @@ class RtechClient(BaseClient):
         min_diff = float("inf")
 
         for item in price_list:
-            # PYONG 필드가 전용면적 (㎡)
+            # PYONG이 전용면적 (㎡), PRIV_AREA는 평수
             area = item.get("PYONG")
             if area is None:
                 continue
@@ -278,8 +364,8 @@ class RtechClient(BaseClient):
     def _get_category_code(housing_type: HousingType | None) -> str:
         """주택유형에 따른 카테고리 코드를 반환한다."""
         if housing_type == HousingType.OFFICETEL:
-            return CATEGORY_OFFICETEL
-        return CATEGORY_APARTMENT
+            return RTECH_CATEGORY_OFFICETEL
+        return RTECH_CATEGORY_APARTMENT
 
     async def health_check(self) -> bool:
         """부동산테크 API 가용성 확인."""
@@ -317,7 +403,7 @@ class RtechClient(BaseClient):
             apt_seq=apt_info["SEQ"],
             exclusive_area=query.exclusive_area,
             category=category,
-            trade_code=TRADE_CODE_JEONSE,
+            trade_code=RTECH_TRADE_CODE_JEONSE,
         )
         if not price_info:
             return None
