@@ -29,8 +29,8 @@ PROJECT_ROOT = (
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-PRICE_PKG = "app.domains.checklist.utils.price"
-PRICE_PKG_FS = PROJECT_ROOT / "app" / "domains" / "checklist" / "utils" / "price"
+PRICE_PKG = "app.domains.price"
+PRICE_PKG_FS = PROJECT_ROOT / "app" / "domains" / "price"
 
 
 # ────────────────────────────────────────────
@@ -63,13 +63,6 @@ def _ensure_stub_modules():
     # ── 부모 패키지 경로 보장 (반드시 스텁 등록 전에) ──
     _ensure_package("app", PROJECT_ROOT / "app")
     _ensure_package("app.domains", PROJECT_ROOT / "app" / "domains")
-    _ensure_package(
-        "app.domains.checklist", PROJECT_ROOT / "app" / "domains" / "checklist"
-    )
-    _ensure_package(
-        "app.domains.checklist.utils",
-        PROJECT_ROOT / "app" / "domains" / "checklist" / "utils",
-    )
     _ensure_package(PRICE_PKG, PRICE_PKG_FS)
 
     # ── enums ──

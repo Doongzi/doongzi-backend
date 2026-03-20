@@ -20,10 +20,10 @@ from datetime import UTC, datetime
 
 import httpx
 
-from app.domains.checklist.utils.price.address import ResolvedAddress
-from app.domains.checklist.utils.price.clients import ClientFactory
-from app.domains.checklist.utils.price.clients.base_client import BaseClient
-from app.domains.checklist.utils.price.constants import (
+from app.domains.price.address import ResolvedAddress
+from app.domains.price.clients import ClientFactory
+from app.domains.price.clients.base_client import BaseClient
+from app.domains.price.constants import (
     RTECH_AREA_CODE_ALL,
     RTECH_AREA_FLAG_DEFAULT,
     RTECH_BASE_URL,
@@ -34,9 +34,9 @@ from app.domains.checklist.utils.price.constants import (
     RTECH_TRADE_CODE_SALE,
     RTECH_TRADE_TYPE_PRICE,
 )
-from app.domains.checklist.utils.price.enums import HousingType, PriceSource
-from app.domains.checklist.utils.price.exceptions import DataParsingError
-from app.domains.checklist.utils.price.schemas import EnrichedPriceQuery, PriceResult
+from app.domains.price.enums import HousingType, PriceSource
+from app.domains.price.exceptions import DataParsingError
+from app.domains.price.schemas import EnrichedPriceQuery, PriceResult
 
 logger = logging.getLogger("price.client.rtech")
 

@@ -31,8 +31,8 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-from app.domains.checklist.utils.price.clients.juso_client import JusoClient  # noqa: E402
-from app.domains.checklist.utils.price.clients.rtech_client import RtechClient  # noqa: E402
+from app.domains.price.clients.juso_client import JusoClient  # noqa: E402
+from app.domains.price.clients.rtech_client import RtechClient  # noqa: E402
 
 # ────────────────────────────────────────────
 # API 키 로드
@@ -248,7 +248,7 @@ class TestE2EAddressToRtechPrice:
 
         # 건물명이 Juso API에서 안 나오면 직접 지정
         if not address.building_name:
-            from app.domains.checklist.utils.price.address import ResolvedAddress
+            from app.domains.price.address import ResolvedAddress
 
             address = ResolvedAddress(
                 road_address=address.road_address,
@@ -273,8 +273,8 @@ class TestE2EAddressToRtechPrice:
         print(f"  법정동코드: {address.bjdong_code}")
 
         # Step 2: EnrichedPriceQuery 생성
-        from app.domains.checklist.utils.price.schemas import EnrichedPriceQuery
-        from app.domains.checklist.utils.price.enums import HousingType
+        from app.domains.price.schemas import EnrichedPriceQuery
+        from app.domains.price.enums import HousingType
 
         query = EnrichedPriceQuery(
             address=address,
@@ -391,7 +391,7 @@ if __name__ == "__main__":
             print(f"\n[Step 5] 시세 조회 (전용면적: {my_area}㎡)")
 
             # 디버깅: 원본 API 응답 확인
-            from app.domains.checklist.utils.price.constants import (
+            from app.domains.price.constants import (
                 RTECH_AREA_CODE_ALL,
                 RTECH_AREA_FLAG_DEFAULT,
                 RTECH_CATEGORY_APARTMENT,

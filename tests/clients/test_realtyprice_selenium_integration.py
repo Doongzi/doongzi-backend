@@ -27,10 +27,10 @@ from tests.clients.conftest import (
 
 # Selenium import를 조건부로 처리
 try:
-    from app.domains.checklist.utils.price.clients.selenium_bot.realtyprice_bot import (
+    from app.domains.price.clients.selenium_bot.realtyprice_bot import (
         RealtyPriceSeleniumBot,
     )
-    from app.domains.checklist.utils.price.clients.realtyprice_client_selenium import (
+    from app.domains.price.clients.realtyprice_client_selenium import (
         RealtyPriceSeleniumClient,
     )
 

@@ -7,8 +7,8 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from app.domains.checklist.utils.price.clients.base_client import BaseClient
-from app.domains.checklist.utils.price.enums import PriceSource
+from app.domains.price.clients.base_client import BaseClient
+from app.domains.price.enums import PriceSource
 
 if TYPE_CHECKING:
     import httpx

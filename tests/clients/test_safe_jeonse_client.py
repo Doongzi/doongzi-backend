@@ -19,7 +19,7 @@ from tests.clients.conftest import (
     load_json_fixture,
     make_mock_client,
 )
-from app.domains.checklist.utils.price.clients.safe_jeonse_client import (
+from app.domains.price.clients.safe_jeonse_client import (
     SafeJeonseClient,
     RTECH_BASE_URL,
 )

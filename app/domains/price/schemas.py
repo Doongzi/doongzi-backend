@@ -11,8 +11,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 
-from app.domains.checklist.utils.price.address import ResolvedAddress
-from app.domains.checklist.utils.price.enums import HousingType
+from app.domains.price.address import ResolvedAddress
+from app.domains.price.enums import HousingType
 
 
 @dataclass

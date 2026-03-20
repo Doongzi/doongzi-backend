@@ -19,7 +19,7 @@ from tests.clients.conftest import (
     load_json_fixture,
     make_mock_client,
 )
-from app.domains.checklist.utils.price.clients.realtyprice_client_api import (
+from app.domains.price.clients.realtyprice_client_api import (
     RealtyPriceClient,
 )
 

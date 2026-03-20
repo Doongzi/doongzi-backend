@@ -9,7 +9,7 @@ import httpx
 import pytest
 
 from tests.clients.conftest import load_json_fixture, make_mock_client, PriceSource
-from app.domains.checklist.utils.price.clients.rtech_client import RtechClient
+from app.domains.price.clients.rtech_client import RtechClient
 
 
 # ────────────────────────────────────────────

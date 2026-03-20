@@ -30,7 +30,7 @@ from tests.clients.conftest import (  # noqa: E402
     HousingType,
     ResolvedAddress,
 )
-from app.domains.checklist.utils.price.clients.safe_jeonse_client import (  # noqa: E402
+from app.domains.price.clients.safe_jeonse_client import (  # noqa: E402
     SafeJeonseClient,
     RTECH_BASE_URL,
     DEFAULT_HEADERS,

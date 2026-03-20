@@ -19,7 +19,7 @@ from tests.clients.conftest import (
     load_json_fixture,
     make_mock_client,
 )
-from app.domains.checklist.utils.price.clients.real_transaction_client import (
+from app.domains.price.clients.real_transaction_client import (
     RealTransactionClient,
     _API_ENDPOINTS,
     _HOUSING_TYPE_ENDPOINT,

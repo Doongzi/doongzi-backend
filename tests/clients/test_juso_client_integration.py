@@ -61,7 +61,7 @@ class AddressResolutionError(Exception):
 
 
 # 실제 모듈 또는 스텁 등록
-PRICE_PKG = "app.domains.checklist.utils.price"
+PRICE_PKG = "app.domains.price"
 
 if f"{PRICE_PKG}.address" not in sys.modules:
     from types import ModuleType

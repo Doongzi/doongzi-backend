@@ -28,9 +28,9 @@ import asyncio  # 동기 작업은 별도 스레드로 보내기 위함.
 import logging
 from datetime import UTC, datetime
 
-from app.domains.checklist.utils.price.enums import PriceSource
-from app.domains.checklist.utils.price.schemas import EnrichedPriceQuery, PriceResult
-from app.domains.checklist.utils.price.clients.selenium_bot.realtyprice_bot import (
+from app.domains.price.enums import PriceSource
+from app.domains.price.schemas import EnrichedPriceQuery, PriceResult
+from app.domains.price.clients.selenium_bot.realtyprice_bot import (
     ApartmentPriceResult,
     RealtyPriceSeleniumBot,
 )

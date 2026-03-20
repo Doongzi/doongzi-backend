@@ -19,7 +19,7 @@ from tests.clients.conftest import (
     PriceSource,
     ResolvedAddress,
 )
-from app.domains.checklist.utils.price.clients.presale_client import (
+from app.domains.price.clients.presale_client import (
     PresaleClient,
     get_hug_area_code,
     SIDO_TO_HUG_AREA,
