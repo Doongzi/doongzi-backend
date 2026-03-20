@@ -89,8 +89,13 @@ async def test_signup_integration_success(
     # 2. 회원가입 API 호출
     response = await client_with_db.post("/api/v1/auth/signup", json=payload)
 
-    # 3. 응답 상태 검증
+    # 3. 응답 상태 및 토큰 발급 검증
     assert response.status_code == 201
+    data = response.json()["data"]
+    assert "access_token" in data
+    assert "refresh_token" in data
+    assert data["token_type"] == "Bearer"
+    assert data["has_nest"] is False
 
     # 4. 실제 DB에 적재되었는지 검증 (가장 중요한 부분)
     stmt = select(User).where(User.email == email)
@@ -107,6 +112,15 @@ async def test_signup_integration_success(
 
     # 6. Redis 인증 키가 사용 후 파기되었는지 검증
     assert await redis.get(f"auth:email_verified:{email}") is None
+
+    # 7. Redis 리프레시 토큰 화이트리스트 저장 검증
+    saved_user_result = await db_session.execute(
+        select(User).where(User.email == email)
+    )
+    saved_user = saved_user_result.scalar_one_or_none()
+    stored_refresh_token = await redis.get(f"auth:refresh_token:{saved_user.id}")
+    assert stored_refresh_token is not None
+    assert stored_refresh_token == data["refresh_token"]
 
 
 @pytest.mark.asyncio
