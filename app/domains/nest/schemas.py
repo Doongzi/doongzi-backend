@@ -81,7 +81,7 @@ class NestAddressValidationData(BaseModel):
 class NestCreateRequest(BaseModel):
     """둥지 생성 요청. property_type은 백엔드가 건축물대장 API로 자동 결정."""
 
-    model_config = ConfigDict(str_strip_whitespace=True)
+    model_config = ConfigDict(str_strip_whitespace=True, extra="ignore")
 
     name: str = Field(..., min_length=1, max_length=100, description="둥지 이름")
     address_road: str = Field(
@@ -89,6 +89,9 @@ class NestCreateRequest(BaseModel):
     )
     address_detail: str | None = Field(
         default=None, max_length=255, description="상세 주소"
+    )
+    floor_no: int | None = Field(
+        default=None, description="층 번호 (양수=지상, 음수=지하). 주소 검증에서 추출."
     )
     deposit: int | None = Field(default=None, ge=0, description="보증금")
     rent: int | None = Field(default=None, ge=0, description="월세")

@@ -1,14 +1,26 @@
 import uuid
 
 from fastapi import APIRouter, Depends, status
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.dependencies import get_current_user_uuid
 from app.core.schemas import BaseResponse
+from app.db.session import get_db
 from app.domains.nest.schemas import (
     NestAddressValidationData,
     NestAddressValidationRequest,
+    NestCreateRequest,
+    NestData,
+    NestUpdateRequest,
 )
-from app.domains.nest.service import validate_nest_address
+from app.domains.nest.service import (
+    create_nest,
+    delete_nest,
+    get_nest,
+    get_nests,
+    update_nest,
+    validate_nest_address,
+)
 
 router = APIRouter()
 
@@ -45,3 +57,78 @@ async def validate_nest_address_endpoint(
     """
     validated_address = await validate_nest_address(payload)
     return BaseResponse(data=validated_address)
+
+
+@router.get(
+    "",
+    response_model=BaseResponse[list[NestData]],
+    status_code=status.HTTP_200_OK,
+)
+async def list_nests(
+    user_id: uuid.UUID = Depends(get_current_user_uuid),
+    db: AsyncSession = Depends(get_db),
+) -> BaseResponse[list[NestData]]:
+    """사용자의 둥지 목록을 조회합니다."""
+    data = await get_nests(db, user_id)
+    return BaseResponse(data=data)
+
+
+@router.get(
+    "/{nest_id}",
+    response_model=BaseResponse[NestData],
+    status_code=status.HTTP_200_OK,
+)
+async def get_nest_detail(
+    nest_id: uuid.UUID,
+    user_id: uuid.UUID = Depends(get_current_user_uuid),
+    db: AsyncSession = Depends(get_db),
+) -> BaseResponse[NestData]:
+    """둥지 상세 정보를 조회합니다."""
+    data = await get_nest(db, nest_id, user_id)
+    return BaseResponse(data=data)
+
+
+@router.post(
+    "",
+    response_model=BaseResponse[NestData],
+    status_code=status.HTTP_201_CREATED,
+)
+async def create_nest_endpoint(
+    payload: NestCreateRequest,
+    user_id: uuid.UUID = Depends(get_current_user_uuid),
+    db: AsyncSession = Depends(get_db),
+) -> BaseResponse[NestData]:
+    """둥지를 생성합니다. 건축물대장 API로 주택유형을 자동 결정합니다."""
+    data = await create_nest(db, user_id, payload)
+    return BaseResponse(data=data)
+
+
+@router.patch(
+    "/{nest_id}",
+    response_model=BaseResponse[NestData],
+    status_code=status.HTTP_200_OK,
+)
+async def update_nest_endpoint(
+    nest_id: uuid.UUID,
+    payload: NestUpdateRequest,
+    user_id: uuid.UUID = Depends(get_current_user_uuid),
+    db: AsyncSession = Depends(get_db),
+) -> BaseResponse[NestData]:
+    """둥지 정보를 수정합니다."""
+    data = await update_nest(db, nest_id, user_id, payload)
+    return BaseResponse(data=data)
+
+
+@router.delete(
+    "/{nest_id}",
+    response_model=BaseResponse[None],
+    status_code=status.HTTP_200_OK,
+)
+async def delete_nest_endpoint(
+    nest_id: uuid.UUID,
+    user_id: uuid.UUID = Depends(get_current_user_uuid),
+    db: AsyncSession = Depends(get_db),
+) -> BaseResponse[None]:
+    """둥지를 삭제합니다."""
+    await delete_nest(db, nest_id, user_id)
+    return BaseResponse(data=None)
