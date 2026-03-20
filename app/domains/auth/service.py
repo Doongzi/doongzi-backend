@@ -290,7 +290,7 @@ def _calculate_age(birth: date) -> int:
 
 async def process_signup(
     db: AsyncSession, redis: Redis, payload: SignUpRequest
-) -> None:
+) -> tuple[str, str, bool]:
     """
     Input:
         - db (AsyncSession): 데이터베이스 비동기 세션
@@ -298,7 +298,7 @@ async def process_signup(
         - payload (SignUpRequest): 회원가입 요청 데이터 (이메일, 비밀번호, 닉네임, 생년월일)
 
     Output:
-        - None: 회원가입 성공 시 반환값 없음
+        - tuple[str, str, bool]: (액세스 토큰, 리프레시 토큰, Nest 존재 여부)
 
     Exception:
         - UnderAgeSignupException(400): 만 14세 미만인 경우
@@ -309,6 +309,7 @@ async def process_signup(
     Description:
         - 나이·이메일 인증 완료 여부·이메일·닉네임 중복을 순서대로 검증한 뒤 유저를 DB에 저장합니다.
         - 가입 성공 후 Redis의 이메일 인증 완료 키를 즉시 파기하여 재사용을 방지합니다.
+        - 소셜 로그인과 동일하게 가입 즉시 토큰을 발급하여 자동 로그인을 처리합니다.
     """
     # 만 14세 미만인 경우
     if _calculate_age(payload.birth) < 14:
@@ -346,6 +347,7 @@ async def process_signup(
 
     db.add(new_user)
     await db.commit()
+    await db.refresh(new_user)
 
     # 가입 성공 시 재사용 방지를 위해 인증 완료 키 즉시 파기
     # Redis 장애 시에도 계정 생성은 성공으로 처리 (인증 완료 마커는 TTL 만료 시 자동 파기)
@@ -358,6 +360,17 @@ async def process_signup(
             verified_key,
             e,
         )
+
+    # 소셜 로그인과 동일하게 가입 즉시 토큰 발급 (자동 로그인)
+    user_id = str(new_user.id)
+    access_token = create_access_token({"sub": user_id})
+    refresh_token = create_refresh_token({"sub": user_id})
+
+    await redis.set(
+        f"auth:refresh_token:{user_id}", refresh_token, ex=REFRESH_TOKEN_TTL
+    )
+
+    return access_token, refresh_token, False
 
 
 async def process_login(
