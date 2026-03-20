@@ -104,6 +104,13 @@ async def test_signup_success(client: AsyncClient, redis: Redis) -> None:
 
     assert response.status_code == status.HTTP_201_CREATED
 
+    # 토큰 발급 확인
+    data = response.json()["data"]
+    assert "access_token" in data
+    assert "refresh_token" in data
+    assert data["token_type"] == "Bearer"
+    assert data["has_nest"] is False
+
     # 가입 성공 후 인증 완료 키 파기 확인
     remaining = await redis.get(verified_key)
     assert remaining is None

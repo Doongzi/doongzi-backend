@@ -128,14 +128,14 @@ async def get_random_nickname(
 
 @router.post(
     "/signup",
-    response_model=BaseResponse[None],
+    response_model=BaseResponse[LoginData],
     status_code=status.HTTP_201_CREATED,
 )
 async def signup(
     request: SignUpRequest,
     db: AsyncSession = Depends(get_db),
     redis: Redis = Depends(get_redis),
-) -> BaseResponse[None]:
+) -> BaseResponse[LoginData]:
     """
     Input:
         - request (SignUpRequest): 이메일, 비밀번호, 닉네임, 생년월일
@@ -143,17 +143,28 @@ async def signup(
         - redis (Redis): 레디스 클라이언트
 
     Output:
-        - BaseResponse[None]: 가입 성공 응답 (data 없음)
+        - BaseResponse[LoginData]: 액세스 토큰, 리프레시 토큰, Nest 존재 여부
 
     Exception:
         - 비즈니스 로직(process_signup) 내 예외 위임
 
     Description:
         - 로컬 회원가입을 처리하는 API입니다.
+        - 소셜 로그인과 동일하게 가입 즉시 토큰을 발급하여 자동 로그인을 처리합니다.
     """
-    await process_signup(db=db, redis=redis, payload=request)
+    access_token, refresh_token, has_nest = await process_signup(
+        db=db, redis=redis, payload=request
+    )
 
-    return BaseResponse(status=status.HTTP_201_CREATED, message="Created")
+    return BaseResponse(
+        status=status.HTTP_201_CREATED,
+        message="Created",
+        data=LoginData(
+            access_token=access_token,
+            refresh_token=refresh_token,
+            has_nest=has_nest,
+        ),
+    )
 
 
 @router.post(
