@@ -19,22 +19,27 @@ SEED_NEST_MEMO = "발급 통합 테스트용 더미 데이터"
 
 async def main() -> None:
     async with async_session_factory() as session:
+        # PropertyType lookup 테이블을 enum 정의와 맞춘다.
+        for pt_enum in PropertyTypeEnum:
+            result = await session.execute(
+                select(PropertyType).where(PropertyType.code == pt_enum)
+            )
+            property_type_seed = result.scalar_one_or_none()
+            if property_type_seed is None:
+                session.add(PropertyType(code=pt_enum, name=pt_enum.name_ko))
+                continue
+
+            if property_type_seed.name != pt_enum.name_ko:
+                property_type_seed.name = pt_enum.name_ko
+
+        await session.flush()
+
         property_type_result = await session.execute(
             select(PropertyType).where(PropertyType.code == PropertyTypeEnum.APARTMENT)
         )
         property_type = property_type_result.scalar_one_or_none()
-
         if property_type is None:
-            property_type = PropertyType(
-                code=PropertyTypeEnum.APARTMENT,
-                name="아파트",
-            )
-            session.add(property_type)
-            await session.flush()
-            property_type_action = "생성"
-        else:
-            property_type.name = "아파트"
-            property_type_action = "갱신"
+            raise RuntimeError("APARTMENT 주택유형 시드 생성에 실패했습니다.")
 
         user_result = await session.execute(
             select(User).where(User.email == SEED_USER_EMAIL)
@@ -93,8 +98,8 @@ async def main() -> None:
 
         await session.commit()
 
-        print("발급 테스트용 더미 사용자와 둥지를 준비했습니다")
-        print(f"주택유형={property_type_action}")
+        print("발급 테스트용 더미 사용자와 둥지를 준비했습니다.")
+        print(f"주택유형 시드={len(PropertyTypeEnum)}종 동기화")
         print(f"사용자={user_action}")
         print(f"둥지={nest_action}")
         print(f"사용자_이메일={SEED_USER_EMAIL}")
