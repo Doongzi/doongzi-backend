@@ -103,7 +103,6 @@ def _to_nest_data(nest: Nest) -> NestData:
         deposit=nest.deposit,
         rent=nest.rent,
         memo=nest.memo,
-        image_url=nest.image_url,
         created_at=nest.created_at,
         updated_at=nest.updated_at,
     )
@@ -208,7 +207,6 @@ async def create_nest(
         deposit=payload.deposit,
         rent=payload.rent,
         memo=payload.memo,
-        image_url=payload.image_url,
     )
     db.add(nest)
     await db.flush()  # nest.id 확보 (File FK용)

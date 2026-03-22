@@ -53,7 +53,6 @@ async def _create_nest(db_session: AsyncSession) -> tuple[User, Nest]:
         deposit=1000,
         rent=50,
         memo=None,
-        image_url=None,
     )
     db_session.add(nest)
     await db_session.commit()

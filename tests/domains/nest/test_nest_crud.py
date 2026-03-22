@@ -66,7 +66,6 @@ class _FakeNest:
         self.deposit = 50000000
         self.rent = 500000
         self.memo = "테스트"
-        self.image_url = None
         self.created_at = NOW
         self.updated_at = None
 

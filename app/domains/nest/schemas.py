@@ -96,9 +96,6 @@ class NestCreateRequest(BaseModel):
     deposit: int | None = Field(default=None, ge=0, description="보증금")
     rent: int | None = Field(default=None, ge=0, description="월세")
     memo: str | None = Field(default=None, description="메모")
-    image_url: str | None = Field(
-        default=None, max_length=100, description="이미지 URL"
-    )
 
 
 class NestUpdateRequest(BaseModel):
@@ -121,9 +118,6 @@ class NestUpdateRequest(BaseModel):
     deposit: int | None = Field(default=None, ge=0, description="보증금")
     rent: int | None = Field(default=None, ge=0, description="월세")
     memo: str | None = Field(default=None, description="메모")
-    image_url: str | None = Field(
-        default=None, max_length=100, description="이미지 URL"
-    )
 
 
 class NestData(BaseModel):
@@ -139,6 +133,5 @@ class NestData(BaseModel):
     deposit: int | None
     rent: int | None
     memo: str | None
-    image_url: str | None
     created_at: datetime
     updated_at: datetime | None
