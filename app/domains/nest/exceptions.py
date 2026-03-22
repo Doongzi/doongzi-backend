@@ -63,13 +63,3 @@ class PropertyTypeNotFoundException(NotFoundException):
 
     def __init__(self, detail: str = "존재하지 않는 주택 유형입니다."):
         super().__init__(detail=detail)
-
-
-class NestNonResidentialException(BadRequestException):
-    """비주거용 건축물로 판정된 경우 발생합니다."""
-
-    def __init__(
-        self,
-        detail: str = "주거용 건축물이 아니므로 주거용 임대차계약 대상이 아닙니다.",
-    ):
-        super().__init__(detail=detail)
