@@ -455,9 +455,7 @@ async def _check_exclusive_use_area(
     matched = items
     if ho_nm:
         norm_ho = _strip_suffix(ho_nm)
-        matched = [
-            i for i in items if _strip_suffix(i.get("hoNm") or "") == norm_ho
-        ]
+        matched = [i for i in items if _strip_suffix(i.get("hoNm") or "") == norm_ho]
     if dong_nm and matched:
         norm_dong = _strip_suffix(dong_nm)
         dong_filtered = [

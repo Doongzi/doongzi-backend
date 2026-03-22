@@ -77,9 +77,7 @@ def _auth_headers(user_id: uuid.UUID | None = None) -> tuple[dict, uuid.UUID]:
     return {"Authorization": f"Bearer {token}"}, uid
 
 
-def _mock_db_with_scalars(
-    nests: list | None = None, scalar_one: object = _UNSET
-):
+def _mock_db_with_scalars(nests: list | None = None, scalar_one: object = _UNSET):
     """DB mock 생성. scalars().all() → nests, scalar_one_or_none() → scalar_one."""
     mock_db = AsyncMock()
 
