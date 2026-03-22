@@ -109,12 +109,6 @@ class NestUpdateRequest(BaseModel):
     property_type: PropertyTypeEnum | None = Field(
         default=None, description="주택 유형 (수동 교정용)"
     )
-    address_road: str | None = Field(
-        default=None, min_length=1, max_length=255, description="도로명 주소"
-    )
-    address_detail: str | None = Field(
-        default=None, max_length=255, description="상세 주소"
-    )
     deposit: int | None = Field(default=None, ge=0, description="보증금")
     rent: int | None = Field(default=None, ge=0, description="월세")
     memo: str | None = Field(default=None, description="메모")
