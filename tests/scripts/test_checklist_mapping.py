@@ -25,6 +25,7 @@ def items_for_type(pt: PropertyTypeEnum):
 # 기본 구조 검증
 # ---------------------------------------------------------------------------
 
+
 def test_item_seeds_not_empty():
     assert len(ITEM_SEEDS) > 0
 
@@ -43,14 +44,18 @@ def test_no_duplicate_title_stage():
 
 def test_all_items_have_valid_stage():
     for seed in ITEM_SEEDS:
-        assert seed.stage in (StageEnum.PRE, StageEnum.CONTRACT, StageEnum.POST), \
+        assert seed.stage in (StageEnum.PRE, StageEnum.CONTRACT, StageEnum.POST), (
             f"[{seed.key}] 잘못된 stage: {seed.stage}"
+        )
 
 
 def test_all_items_have_valid_priority():
     for seed in ITEM_SEEDS:
-        assert seed.priority in (PriorityEnum.REQUIRED, PriorityEnum.RECOMMENDED, PriorityEnum.OPTIONAL), \
-            f"[{seed.key}] 잘못된 priority: {seed.priority}"
+        assert seed.priority in (
+            PriorityEnum.REQUIRED,
+            PriorityEnum.RECOMMENDED,
+            PriorityEnum.OPTIONAL,
+        ), f"[{seed.key}] 잘못된 priority: {seed.priority}"
 
 
 def test_grouping_fields_in_content():
@@ -65,15 +70,17 @@ def test_applies_to_contains_valid_types():
     for seed in ITEM_SEEDS:
         if seed.applies_to is not None:
             for pt in seed.applies_to:
-                assert pt in ALL_TYPES, \
+                assert pt in ALL_TYPES, (
                     f"[{seed.key}] applies_to에 알 수 없는 유형: {pt}"
+                )
 
 
 def test_no_title_with_in_gyeong_u():
     """'인 경우' 문구가 title에 없어야 한다."""
     violations = [s for s in ITEM_SEEDS if "인 경우" in s.title]
-    assert violations == [], \
+    assert violations == [], (
         f"title에 '인 경우' 문구가 남아 있는 항목: {[s.key for s in violations]}"
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -83,31 +90,34 @@ def test_no_title_with_in_gyeong_u():
 EXPECTED_GROUPS = {
     "registry_analyze": {"registry_analyze_trust", "registry_analyze_landlord"},
     "illegal_building": {"building_issue", "building_analyze"},
-    "landlord_verify":  {"proxy_authorization", "proxy_seal_verify"},
-    "contract_draft":   {"contract_toxic"},
-    "lease_report":     {"lease_report_eligible", "lease_report_submit", "fixed_date"},
+    "landlord_verify": {"proxy_authorization", "proxy_seal_verify"},
+    "contract_draft": {"contract_toxic"},
+    "lease_report": {"lease_report_eligible", "lease_report_submit", "fixed_date"},
 }
 
 
 def test_group_count():
     groups = [s for s in ITEM_SEEDS if s.is_group]
-    assert len(groups) == len(EXPECTED_GROUPS), \
+    assert len(groups) == len(EXPECTED_GROUPS), (
         f"그룹 수 불일치. 예상 {len(EXPECTED_GROUPS)}, 실제 {len(groups)}"
+    )
 
 
 def test_group_parent_keys_exist():
     group_keys = {s.key for s in ITEM_SEEDS if s.is_group}
     for child in ITEM_SEEDS:
         if child.parent_key:
-            assert child.parent_key in group_keys, \
+            assert child.parent_key in group_keys, (
                 f"[{child.key}] parent_key={child.parent_key} 가 그룹에 없음"
+            )
 
 
 @pytest.mark.parametrize("parent_key,expected_children", EXPECTED_GROUPS.items())
 def test_group_children(parent_key, expected_children):
     actual = {s.key for s in ITEM_SEEDS if s.parent_key == parent_key}
-    assert actual == expected_children, \
+    assert actual == expected_children, (
         f"[{parent_key}] 자식 불일치. 예상={expected_children}, 실제={actual}"
+    )
 
 
 def test_insurance_check_parent_removed():
@@ -138,6 +148,7 @@ def test_fixed_date_under_lease_report():
 # 주택 유형별 매핑 검증
 # ---------------------------------------------------------------------------
 
+
 @pytest.mark.parametrize("pt", ALL_TYPES, ids=[pt.value for pt in ALL_TYPES])
 def test_each_type_has_items(pt):
     items = items_for_type(pt)
@@ -164,18 +175,26 @@ def test_each_type_has_required_items(pt):
 # 유형 한정(applies_to) 항목 검증
 # ---------------------------------------------------------------------------
 
+
 def test_resident_check_only_for_detached_and_multi_family():
     seed = next(s for s in ITEM_SEEDS if s.key == "resident_check")
     assert seed.applies_to is not None
-    assert set(seed.applies_to) == {PropertyTypeEnum.DETACHED, PropertyTypeEnum.MULTI_FAMILY}, \
-        "resident_check는 단독·다가구에만 적용되어야 함"
+    assert set(seed.applies_to) == {
+        PropertyTypeEnum.DETACHED,
+        PropertyTypeEnum.MULTI_FAMILY,
+    }, "resident_check는 단독·다가구에만 적용되어야 함"
 
 
 def test_resident_check_not_in_apartment_officetel_villa():
     seed = next(s for s in ITEM_SEEDS if s.key == "resident_check")
-    for pt in (PropertyTypeEnum.APARTMENT, PropertyTypeEnum.OFFICETEL, PropertyTypeEnum.VILLA):
-        assert pt not in seed.applies_to, \
+    for pt in (
+        PropertyTypeEnum.APARTMENT,
+        PropertyTypeEnum.OFFICETEL,
+        PropertyTypeEnum.VILLA,
+    ):
+        assert pt not in seed.applies_to, (
             f"resident_check가 {pt.value}에 포함되어서는 안 됨"
+        )
 
 
 def test_insurance_check_dagagu_only_for_multi_family():
@@ -198,14 +217,18 @@ def test_insurance_check_others_has_buttons():
 
 def test_empty_jeonse_apt_office_applies_to():
     seed = next(s for s in ITEM_SEEDS if s.key == "empty_jeonse_apt_office")
-    assert set(seed.applies_to) == {PropertyTypeEnum.APARTMENT, PropertyTypeEnum.OFFICETEL}
+    assert set(seed.applies_to) == {
+        PropertyTypeEnum.APARTMENT,
+        PropertyTypeEnum.OFFICETEL,
+    }
 
 
 def test_empty_jeonse_yeonlip_includes_detached():
     """연립다세대 깡통전세 항목이 단독주택도 커버해야 한다."""
     seed = next(s for s in ITEM_SEEDS if s.key == "empty_jeonse_yeonlip")
-    assert PropertyTypeEnum.DETACHED in seed.applies_to, \
+    assert PropertyTypeEnum.DETACHED in seed.applies_to, (
         "empty_jeonse_yeonlip에 DETACHED가 포함되어야 함"
+    )
     assert PropertyTypeEnum.VILLA in seed.applies_to
 
 
@@ -216,7 +239,11 @@ def test_empty_jeonse_dagagu_applies_to():
 
 def test_all_types_have_empty_jeonse_coverage():
     """모든 주택 유형에 깡통전세 분석 항목이 하나 이상 있어야 한다."""
-    jeonse_keys = {"empty_jeonse_dagagu", "empty_jeonse_yeonlip", "empty_jeonse_apt_office"}
+    jeonse_keys = {
+        "empty_jeonse_dagagu",
+        "empty_jeonse_yeonlip",
+        "empty_jeonse_apt_office",
+    }
     jeonse_seeds = [s for s in ITEM_SEEDS if s.key in jeonse_keys]
     for pt in ALL_TYPES:
         covered = any(s.applies_to is None or pt in s.applies_to for s in jeonse_seeds)
@@ -227,24 +254,25 @@ def test_all_types_have_empty_jeonse_coverage():
 # unpaid_tax 우선순위·제목 검증
 # ---------------------------------------------------------------------------
 
+
 def test_unpaid_tax_priority_is_recommended():
     seed = next(s for s in ITEM_SEEDS if s.key == "unpaid_tax")
-    assert seed.priority == PriorityEnum.RECOMMENDED, \
-        "unpaid_tax는 RECOMMENDED여야 함"
+    assert seed.priority == PriorityEnum.RECOMMENDED, "unpaid_tax는 RECOMMENDED여야 함"
 
 
 def test_unpaid_tax_title_has_no_optional_suffix():
     seed = next(s for s in ITEM_SEEDS if s.key == "unpaid_tax")
-    assert "(선택)" not in seed.title, \
-        "unpaid_tax 제목에 '(선택)' 문구가 남아 있음"
+    assert "(선택)" not in seed.title, "unpaid_tax 제목에 '(선택)' 문구가 남아 있음"
 
 
 # ---------------------------------------------------------------------------
 # 다가구가 가장 많은 항목을 가지는지 검증
 # ---------------------------------------------------------------------------
 
+
 def test_multi_family_has_most_items():
     counts = {pt: len(items_for_type(pt)) for pt in ALL_TYPES}
     max_count = max(counts.values())
-    assert counts[PropertyTypeEnum.MULTI_FAMILY] == max_count, \
+    assert counts[PropertyTypeEnum.MULTI_FAMILY] == max_count, (
         f"다가구가 최다 항목이어야 함. 실제: {counts}"
+    )

@@ -29,10 +29,10 @@ from app.models.nest import PropertyType, TypeItemMapping
 # ---------------------------------------------------------------------------
 
 PROPERTY_TYPE_SEEDS: list[tuple[PropertyTypeEnum, str]] = [
-    (PropertyTypeEnum.APARTMENT,    "아파트"),
-    (PropertyTypeEnum.OFFICETEL,    "오피스텔"),
-    (PropertyTypeEnum.VILLA,        "연립다세대"),
-    (PropertyTypeEnum.DETACHED,     "단독"),
+    (PropertyTypeEnum.APARTMENT, "아파트"),
+    (PropertyTypeEnum.OFFICETEL, "오피스텔"),
+    (PropertyTypeEnum.VILLA, "연립다세대"),
+    (PropertyTypeEnum.DETACHED, "단독"),
     (PropertyTypeEnum.MULTI_FAMILY, "다가구"),
 ]
 
@@ -43,7 +43,7 @@ PROPERTY_TYPE_SEEDS: list[tuple[PropertyTypeEnum, str]] = [
 
 @dataclass
 class ItemSeed:
-    key: str                                          # 논리 키 — applies_to 등 참조용, DB 미저장
+    key: str  # 논리 키 — applies_to 등 참조용, DB 미저장
     stage: StageEnum
     title: str
     priority: PriorityEnum
@@ -97,20 +97,40 @@ ITEM_SEEDS: list[ItemSeed] = [
         ),
         related_documents=["건축물대장", "등기부등본", "선순위임차목록", "실거래가"],
         buttons=[
-            {"label": "HUG 전세보증금반환보증", "url": "https://www.khug.or.kr/hug/web/ig/dr/igdr000001.jsp", "type": "secondary"},
-            {"label": "SGI 전세금보장신용보험", "url": "https://www.sgic.co.kr/biz/ccp/index.html?p=CCPPRD040301F01", "type": "secondary"},
-            {"label": "HF 전세보증금반환보험", "url": "https://www.hf.go.kr/ko/sub02/sub02_05_06.do", "type": "secondary"},
-            {"label": "보증보험 가입 가능 여부 확인", "type": "primary", "action_id": "insurance"},
+            {
+                "label": "HUG 전세보증금반환보증",
+                "url": "https://www.khug.or.kr/hug/web/ig/dr/igdr000001.jsp",
+                "type": "secondary",
+            },
+            {
+                "label": "SGI 전세금보장신용보험",
+                "url": "https://www.sgic.co.kr/biz/ccp/index.html?p=CCPPRD040301F01",
+                "type": "secondary",
+            },
+            {
+                "label": "HF 전세보증금반환보험",
+                "url": "https://www.hf.go.kr/ko/sub02/sub02_05_06.do",
+                "type": "secondary",
+            },
+            {
+                "label": "보증보험 가입 가능 여부 확인",
+                "type": "primary",
+                "action_id": "insurance",
+            },
         ],
     ),
-
     ItemSeed(
         key="insurance_check_others",
         stage=StageEnum.PRE,
         title="아파트·오피스텔·연립다세대·단독주택 보증보험 확인하기",
         priority=PriorityEnum.RECOMMENDED,
         is_mvp=True,
-        applies_to=[PropertyTypeEnum.APARTMENT, PropertyTypeEnum.OFFICETEL, PropertyTypeEnum.VILLA, PropertyTypeEnum.DETACHED], # 아파트·오피스텔·연립다세대·단독주택 
+        applies_to=[
+            PropertyTypeEnum.APARTMENT,
+            PropertyTypeEnum.OFFICETEL,
+            PropertyTypeEnum.VILLA,
+            PropertyTypeEnum.DETACHED,
+        ],  # 아파트·오피스텔·연립다세대·단독주택
         what_is_it=(
             "아파트·오피스텔·연립다세대·단독 주택은 각 세대별로 등기부가 나뉘어 있어서, 다가구에 비해 "
             "선순위 보증금 파악이 비교적 단순해요. 내 보증금, 집주인이 이 집을 담보로 은행에서 빌린 돈"
@@ -123,13 +143,28 @@ ITEM_SEEDS: list[ItemSeed] = [
         ),
         related_documents=["건축물대장", "등기부등본", "실거래가"],
         buttons=[
-            {"label": "HUG 전세보증금반환보증", "url": "https://www.khug.or.kr/hug/web/ig/dr/igdr000001.jsp", "type": "secondary"},
-            {"label": "SGI 전세금보장신용보험", "url": "https://www.sgic.co.kr/biz/ccp/index.html?p=CCPPRD040301F01", "type": "secondary"},
-            {"label": "HF 전세보증금반환보험", "url": "https://www.hf.go.kr/ko/sub02/sub02_05_06.do", "type": "secondary"},
-            {"label": "보증보험 가입 가능 여부 확인", "type": "primary", "action_id": "insurance"},
+            {
+                "label": "HUG 전세보증금반환보증",
+                "url": "https://www.khug.or.kr/hug/web/ig/dr/igdr000001.jsp",
+                "type": "secondary",
+            },
+            {
+                "label": "SGI 전세금보장신용보험",
+                "url": "https://www.sgic.co.kr/biz/ccp/index.html?p=CCPPRD040301F01",
+                "type": "secondary",
+            },
+            {
+                "label": "HF 전세보증금반환보험",
+                "url": "https://www.hf.go.kr/ko/sub02/sub02_05_06.do",
+                "type": "secondary",
+            },
+            {
+                "label": "보증보험 가입 가능 여부 확인",
+                "type": "primary",
+                "action_id": "insurance",
+            },
         ],
     ),
-
     ItemSeed(
         key="registry_issue",
         stage=StageEnum.PRE,
@@ -149,10 +184,13 @@ ITEM_SEEDS: list[ItemSeed] = [
             "발급 비용은 한 건당 1,000원이며, 계약 직전과 잔금 지급 전 두 번 발급하는 걸 권장해요."
         ),
         buttons=[
-            {"label": "등기부등본 발급하러가기", "url": "https://www.iros.go.kr/index.jsp", "type": "secondary"},
+            {
+                "label": "등기부등본 발급하러가기",
+                "url": "https://www.iros.go.kr/index.jsp",
+                "type": "secondary",
+            },
         ],
     ),
-
     ItemSeed(
         key="registry_analyze",
         stage=StageEnum.PRE,
@@ -169,11 +207,18 @@ ITEM_SEEDS: list[ItemSeed] = [
             "넘어가면 전세금을 한 푼도 못 돌려받을 수 있어요."
         ),
         buttons=[
-            {"label": "등기부등본 발급하러가기", "url": "https://www.iros.go.kr/index.jsp", "type": "secondary"},
-            {"label": "등기부등본 분석하러가기", "type": "primary", "action_id": "registry"},
+            {
+                "label": "등기부등본 발급하러가기",
+                "url": "https://www.iros.go.kr/index.jsp",
+                "type": "secondary",
+            },
+            {
+                "label": "등기부등본 분석하러가기",
+                "type": "primary",
+                "action_id": "registry",
+            },
         ],
     ),
-
     ItemSeed(
         key="registry_analyze_trust",
         stage=StageEnum.PRE,
@@ -196,7 +241,6 @@ ITEM_SEEDS: list[ItemSeed] = [
         ),
         related_documents=["등기부등본", "신탁원부"],
     ),
-
     ItemSeed(
         key="registry_analyze_landlord",
         stage=StageEnum.PRE,
@@ -213,10 +257,13 @@ ITEM_SEEDS: list[ItemSeed] = [
             "공유 주택은 모든 소유자의 동의 없이 계약하면 법적 효력이 없을 수 있어요."
         ),
         buttons=[
-            {"label": "등기부등본 분석하러가기", "type": "primary", "action_id": "registry"},
+            {
+                "label": "등기부등본 분석하러가기",
+                "type": "primary",
+                "action_id": "registry",
+            },
         ],
     ),
-
     ItemSeed(
         key="empty_jeonse_dagagu",
         stage=StageEnum.PRE,
@@ -235,12 +282,15 @@ ITEM_SEEDS: list[ItemSeed] = [
         ),
         related_documents=["등기부등본", "선순위임차목록", "실거래가"],
         buttons=[
-            {"label": "국토교통부 전월세 실거래가 조회", "url": "https://rt.molit.go.kr/pt/gis/gis.do?srhThingSecd=A&mobileAt=", "type": "secondary"},
+            {
+                "label": "국토교통부 전월세 실거래가 조회",
+                "url": "https://rt.molit.go.kr/pt/gis/gis.do?srhThingSecd=A&mobileAt=",
+                "type": "secondary",
+            },
             {"label": "선순위임차목록 확인 (주민센터)", "type": "secondary"},
             {"label": "깡통전세 위험도 분석", "type": "primary", "action_id": "risk"},
         ],
     ),
-
     ItemSeed(
         key="empty_jeonse_yeonlip",
         stage=StageEnum.PRE,
@@ -259,11 +309,14 @@ ITEM_SEEDS: list[ItemSeed] = [
         ),
         related_documents=["등기부등본", "실거래가"],
         buttons=[
-            {"label": "국토교통부 전월세 실거래가 조회", "url": "https://rt.molit.go.kr/pt/gis/gis.do?srhThingSecd=A&mobileAt=", "type": "secondary"},
+            {
+                "label": "국토교통부 전월세 실거래가 조회",
+                "url": "https://rt.molit.go.kr/pt/gis/gis.do?srhThingSecd=A&mobileAt=",
+                "type": "secondary",
+            },
             {"label": "깡통전세 위험도 분석", "type": "primary", "action_id": "risk"},
         ],
     ),
-
     ItemSeed(
         key="empty_jeonse_apt_office",
         stage=StageEnum.PRE,
@@ -282,11 +335,14 @@ ITEM_SEEDS: list[ItemSeed] = [
         ),
         related_documents=["등기부등본", "실거래가"],
         buttons=[
-            {"label": "국토교통부 실거래가 조회", "url": "https://rt.molit.go.kr/pt/gis/gis.do?srhThingSecd=A&mobileAt=", "type": "secondary"},
+            {
+                "label": "국토교통부 실거래가 조회",
+                "url": "https://rt.molit.go.kr/pt/gis/gis.do?srhThingSecd=A&mobileAt=",
+                "type": "secondary",
+            },
             {"label": "깡통전세 위험도 분석", "type": "primary", "action_id": "risk"},
         ],
     ),
-
     ItemSeed(
         key="illegal_building",
         stage=StageEnum.PRE,
@@ -303,10 +359,13 @@ ITEM_SEEDS: list[ItemSeed] = [
             "주택임대차보호법의 보호를 받지 못해 보증금 보호가 안 될 수 있어요."
         ),
         buttons=[
-            {"label": "건축물대장 분석하러가기", "type": "primary", "action_id": "building"},
+            {
+                "label": "건축물대장 분석하러가기",
+                "type": "primary",
+                "action_id": "building",
+            },
         ],
     ),
-
     ItemSeed(
         key="building_issue",
         stage=StageEnum.PRE,
@@ -323,11 +382,18 @@ ITEM_SEEDS: list[ItemSeed] = [
             "불법 건물인지, 주거용으로 허가된 건물인지 파악하려면 반드시 필요해요."
         ),
         buttons=[
-            {"label": "정부24 건축물대장 발급", "url": "https://www.gov.kr/mw/AA020InfoCappView.do?CappBizCD=15000000098&HighCtgCD=A02004002&tp_seq=01&Mcode=10205", "type": "secondary"},
-            {"label": "건축물대장 발급하기", "type": "primary", "action_id": "building"},
+            {
+                "label": "정부24 건축물대장 발급",
+                "url": "https://www.gov.kr/mw/AA020InfoCappView.do?CappBizCD=15000000098&HighCtgCD=A02004002&tp_seq=01&Mcode=10205",
+                "type": "secondary",
+            },
+            {
+                "label": "건축물대장 발급하기",
+                "type": "primary",
+                "action_id": "building",
+            },
         ],
     ),
-
     ItemSeed(
         key="building_analyze",
         stage=StageEnum.PRE,
@@ -344,14 +410,16 @@ ITEM_SEEDS: list[ItemSeed] = [
             "못할 수 있어요. 또 대장상 호수가 다르면 전입신고 자체가 거부될 수 있어요."
         ),
         buttons=[
-            {"label": "건축물대장 분석하러가기", "type": "primary", "action_id": "building"},
+            {
+                "label": "건축물대장 분석하러가기",
+                "type": "primary",
+                "action_id": "building",
+            },
         ],
     ),
-
     # ═══════════════════════════════════════════════════════════════════════
     # 계약 중
     # ═══════════════════════════════════════════════════════════════════════
-
     ItemSeed(
         key="registry_recheck",
         stage=StageEnum.CONTRACT,
@@ -368,11 +436,18 @@ ITEM_SEEDS: list[ItemSeed] = [
             "사람에게 팔리는 일이 실제로 발생해요. 계약서에 서명하기 직전 반드시 한 번 더 확인하세요."
         ),
         buttons=[
-            {"label": "등기부등본 발급하러가기", "url": "https://www.iros.go.kr/index.jsp", "type": "secondary"},
-            {"label": "등기부등본 분석하러가기", "type": "primary", "action_id": "registry"},
+            {
+                "label": "등기부등본 발급하러가기",
+                "url": "https://www.iros.go.kr/index.jsp",
+                "type": "secondary",
+            },
+            {
+                "label": "등기부등본 분석하러가기",
+                "type": "primary",
+                "action_id": "registry",
+            },
         ],
     ),
-
     ItemSeed(
         key="brokerage_fee",
         stage=StageEnum.CONTRACT,
@@ -388,10 +463,13 @@ ITEM_SEEDS: list[ItemSeed] = [
             "만약 중개사의 고의/과실로 계약이 파기된다면 수수료를 내지 않아도 됩니다."
         ),
         buttons=[
-            {"label": "한국공인중개사협회 중개보수 요율표", "url": "https://www.kar.or.kr/pinfo/brokerfee.asp", "type": "secondary"},
+            {
+                "label": "한국공인중개사협회 중개보수 요율표",
+                "url": "https://www.kar.or.kr/pinfo/brokerfee.asp",
+                "type": "secondary",
+            },
         ],
     ),
-
     ItemSeed(
         key="broker_verify",
         stage=StageEnum.CONTRACT,
@@ -407,10 +485,13 @@ ITEM_SEEDS: list[ItemSeed] = [
             "없어요. 중개사 확인은 거래 안전장치를 확보하는 가장 기본적인 방법이에요."
         ),
         buttons=[
-            {"label": "공인중개사 자격 확인", "url": "https://www.vworld.kr/dtld/broker/dtld_list_s001.do", "type": "secondary"},
+            {
+                "label": "공인중개사 자격 확인",
+                "url": "https://www.vworld.kr/dtld/broker/dtld_list_s001.do",
+                "type": "secondary",
+            },
         ],
     ),
-
     ItemSeed(
         key="landlord_verify",
         stage=StageEnum.CONTRACT,
@@ -427,7 +508,6 @@ ITEM_SEEDS: list[ItemSeed] = [
             "등기부등본 소유자 이름과 신분증을 반드시 대조하세요."
         ),
     ),
-
     ItemSeed(
         key="proxy_authorization",
         stage=StageEnum.CONTRACT,
@@ -445,7 +525,6 @@ ITEM_SEEDS: list[ItemSeed] = [
             "생깁니다. 하지만 가족이라도 공식 위임장 확인을 소홀히 하면 보증금을 전부 잃을 수 있어요."
         ),
     ),
-
     ItemSeed(
         key="proxy_seal_verify",
         stage=StageEnum.CONTRACT,
@@ -462,10 +541,13 @@ ITEM_SEEDS: list[ItemSeed] = [
             "대리인이 누구든 계약금과 잔금은 반드시 등기부등본상 소유주 본인의 명의로 된 계좌로만 송금하세요."
         ),
         buttons=[
-            {"label": "인감증명 발급 사실 확인", "url": "https://www.gov.kr/mw/EgovPageLink.do?link=ingam/ingam", "type": "secondary"},
+            {
+                "label": "인감증명 발급 사실 확인",
+                "url": "https://www.gov.kr/mw/EgovPageLink.do?link=ingam/ingam",
+                "type": "secondary",
+            },
         ],
     ),
-
     ItemSeed(
         key="unpaid_tax",
         stage=StageEnum.CONTRACT,
@@ -485,7 +567,6 @@ ITEM_SEEDS: list[ItemSeed] = [
             "공인중개사에게 시스템을 통한 체납 정보 확인을 당당하게 요구하세요."
         ),
     ),
-
     ItemSeed(
         key="resident_check",
         stage=StageEnum.CONTRACT,
@@ -502,7 +583,6 @@ ITEM_SEEDS: list[ItemSeed] = [
             "계약 전 공인중개사가 설명한 내용과 주민센터 발급 서류에 오차가 있다면 즉시 계약을 무효로 해야 합니다."
         ),
     ),
-
     ItemSeed(
         key="contract_draft",
         stage=StageEnum.CONTRACT,
@@ -519,7 +599,6 @@ ITEM_SEEDS: list[ItemSeed] = [
             "나중에 불리한 조항 때문에 피해를 볼 수 있어요."
         ),
     ),
-
     ItemSeed(
         key="contract_toxic",
         stage=StageEnum.CONTRACT,
@@ -536,10 +615,13 @@ ITEM_SEEDS: list[ItemSeed] = [
             "이 하루의 시간차를 노린 악의적 대출 사기를 막으려면 특약 설정이 생존의 마지노선입니다."
         ),
         buttons=[
-            {"label": "계약서 분석하러가기", "type": "primary", "action_id": "contract"},
+            {
+                "label": "계약서 분석하러가기",
+                "type": "primary",
+                "action_id": "contract",
+            },
         ],
     ),
-
     ItemSeed(
         key="management_fee_check",
         stage=StageEnum.CONTRACT,
@@ -555,11 +637,9 @@ ITEM_SEEDS: list[ItemSeed] = [
             "실제 비용보다 부풀려진 부당한 관리비는 반환 청구 소송의 대상이 될 수 있는 강력한 무기가 됩니다."
         ),
     ),
-
     # ═══════════════════════════════════════════════════════════════════════
     # 계약 후
     # ═══════════════════════════════════════════════════════════════════════
-
     ItemSeed(
         key="balance_check",
         stage=StageEnum.POST,
@@ -576,11 +656,18 @@ ITEM_SEEDS: list[ItemSeed] = [
             "그 직전에 반드시 확인해야 해요."
         ),
         buttons=[
-            {"label": "등기부등본 발급하러가기", "url": "https://www.iros.go.kr/index.jsp", "type": "secondary"},
-            {"label": "등기부등본 분석하러가기", "type": "primary", "action_id": "registry"},
+            {
+                "label": "등기부등본 발급하러가기",
+                "url": "https://www.iros.go.kr/index.jsp",
+                "type": "secondary",
+            },
+            {
+                "label": "등기부등본 분석하러가기",
+                "type": "primary",
+                "action_id": "registry",
+            },
         ],
     ),
-
     ItemSeed(
         key="move_in",
         stage=StageEnum.POST,
@@ -596,10 +683,13 @@ ITEM_SEEDS: list[ItemSeed] = [
             "여기 살 거예요'라고 당당히 말할 수 있어요. 0시부터 효력이 발생하니 이사 당일 즉시 신고하세요."
         ),
         buttons=[
-            {"label": "정부24 전입신고+", "url": "https://www.gov.kr/portal/onestopSvc/transferReport", "type": "secondary"},
+            {
+                "label": "정부24 전입신고+",
+                "url": "https://www.gov.kr/portal/onestopSvc/transferReport",
+                "type": "secondary",
+            },
         ],
     ),
-
     ItemSeed(
         key="photo",
         stage=StageEnum.POST,
@@ -615,7 +705,6 @@ ITEM_SEEDS: list[ItemSeed] = [
             "과도한 원상복구 비용을 요구할 때 반박하기 어려워지므로 꼭 찍어두세요."
         ),
     ),
-
     ItemSeed(
         key="lease_report",
         stage=StageEnum.POST,
@@ -632,7 +721,6 @@ ITEM_SEEDS: list[ItemSeed] = [
             "허위 신고 시 100만 원의 과태료가 부과되니 이사 직후 바로 확인하세요."
         ),
     ),
-
     ItemSeed(
         key="lease_report_eligible",
         stage=StageEnum.POST,
@@ -649,10 +737,13 @@ ITEM_SEEDS: list[ItemSeed] = [
             "또한 신고만 완료하면 확정일자가 자동으로 부여되어 주민센터 방문 없이 보증금 보호 순위를 확보할 수 있어요."
         ),
         buttons=[
-            {"label": "임대차신고 대상 여부 확인", "url": "https://rtms.molit.go.kr/", "type": "secondary"},
+            {
+                "label": "임대차신고 대상 여부 확인",
+                "url": "https://rtms.molit.go.kr/",
+                "type": "secondary",
+            },
         ],
     ),
-
     ItemSeed(
         key="lease_report_submit",
         stage=StageEnum.POST,
@@ -669,10 +760,13 @@ ITEM_SEEDS: list[ItemSeed] = [
             "주민센터를 별도로 방문하지 않아도 신고 한 번으로 과태료 회피와 보증금 보호를 동시에 해결할 수 있어요."
         ),
         buttons=[
-            {"label": "임대차신고제 신고하기", "url": "https://rtms.molit.go.kr/", "type": "secondary"},
+            {
+                "label": "임대차신고제 신고하기",
+                "url": "https://rtms.molit.go.kr/",
+                "type": "secondary",
+            },
         ],
     ),
-
     ItemSeed(
         key="fixed_date",
         stage=StageEnum.POST,
@@ -691,10 +785,13 @@ ITEM_SEEDS: list[ItemSeed] = [
         ),
         additional_note="주민센터에서 전입신고와 함께 확정일자 신청을 한 번에 처리하는 게 가장 안전해요.",
         buttons=[
-            {"label": "온라인등기소 전자확정일자 신청", "url": "https://www.iros.go.kr/index.jsp#", "type": "secondary"},
+            {
+                "label": "온라인등기소 전자확정일자 신청",
+                "url": "https://www.iros.go.kr/index.jsp#",
+                "type": "secondary",
+            },
         ],
     ),
-
     ItemSeed(
         key="deposit_insurance",
         stage=StageEnum.POST,
@@ -710,9 +807,21 @@ ITEM_SEEDS: list[ItemSeed] = [
             "최악의 상황을 대비한 마지막이자 가장 확실한 안전망이므로 가입 조건이 된다면 무조건 가입하세요."
         ),
         buttons=[
-            {"label": "HUG 전세보증금반환보증", "url": "https://www.khug.or.kr/hug/web/ig/dr/igdr000001.jsp", "type": "secondary"},
-            {"label": "SGI 전세금보장신용보험", "url": "https://www.sgic.co.kr/biz/ccp/index.html?p=CCPPRD040301F01", "type": "secondary"},
-            {"label": "HF 전세보증금반환보험", "url": "https://www.hf.go.kr/ko/sub02/sub02_05_06.do", "type": "secondary"},
+            {
+                "label": "HUG 전세보증금반환보증",
+                "url": "https://www.khug.or.kr/hug/web/ig/dr/igdr000001.jsp",
+                "type": "secondary",
+            },
+            {
+                "label": "SGI 전세금보장신용보험",
+                "url": "https://www.sgic.co.kr/biz/ccp/index.html?p=CCPPRD040301F01",
+                "type": "secondary",
+            },
+            {
+                "label": "HF 전세보증금반환보험",
+                "url": "https://www.hf.go.kr/ko/sub02/sub02_05_06.do",
+                "type": "secondary",
+            },
         ],
     ),
 ]
@@ -725,7 +834,6 @@ ITEM_SEEDS: list[ItemSeed] = [
 
 async def main() -> None:
     async with async_session_factory() as session:
-
         # 1. PropertyType upsert
         type_id_by_code: dict[PropertyTypeEnum, int] = {}
 
@@ -766,7 +874,9 @@ async def main() -> None:
                 await session.flush()
                 print(f"  [ChecklistItem] 생성: [{seed.stage.value}] {seed.title[:40]}")
             else:
-                print(f"  [ChecklistItem] 건너뜀: [{seed.stage.value}] {seed.title[:40]}")
+                print(
+                    f"  [ChecklistItem] 건너뜀: [{seed.stage.value}] {seed.title[:40]}"
+                )
 
             item_id_by_key[seed.key] = item.id
 
@@ -775,7 +885,11 @@ async def main() -> None:
         mapping_pairs: list[tuple[int, int]] = []
 
         for seed in ITEM_SEEDS:
-            targets = seed.applies_to if seed.applies_to is not None else list(PropertyTypeEnum)
+            targets = (
+                seed.applies_to
+                if seed.applies_to is not None
+                else list(PropertyTypeEnum)
+            )
             item_id = item_id_by_key[seed.key]
             for code in targets:
                 mapping_pairs.append((type_id_by_code[code], item_id))
@@ -783,10 +897,14 @@ async def main() -> None:
         # 이미 존재하는 매핑 조회
         existing_result = await session.execute(
             select(TypeItemMapping.type_id, TypeItemMapping.item_id).where(
-                tuple_(TypeItemMapping.type_id, TypeItemMapping.item_id).in_(mapping_pairs)
+                tuple_(TypeItemMapping.type_id, TypeItemMapping.item_id).in_(
+                    mapping_pairs
+                )
             )
         )
-        existing_pairs: set[tuple[int, int]] = {(r.type_id, r.item_id) for r in existing_result}
+        existing_pairs: set[tuple[int, int]] = {
+            (r.type_id, r.item_id) for r in existing_result
+        }
 
         new_count = 0
         for type_id, item_id in mapping_pairs:
