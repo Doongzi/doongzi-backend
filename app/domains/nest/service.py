@@ -1,13 +1,22 @@
 from dataclasses import asdict
+import uuid
 
 import httpx
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
+from app.domains.nest.exceptions import (
+    NestChecklistAlreadyInitializedException,
+    NestTypeItemNotFoundException,
+)
 from app.domains.nest.schemas import (
     NestAddressValidationData,
     NestAddressValidationRequest,
 )
 from app.domains.nest.utils import NestJusoAddressValidator
+from app.models.checklist import ChecklistStatus
+from app.models.nest import TypeItemMapping
 
 
 async def validate_nest_address(
@@ -51,3 +60,48 @@ async def validate_nest_address(
     finally:
         if owns_client:
             await http_client.aclose()
+
+
+async def initialize_checklist_for_nest(
+    db: AsyncSession,
+    nest_id: uuid.UUID,
+    type_id: int,
+) -> list[ChecklistStatus]:
+    """
+    Input:
+        db (AsyncSession): 비동기 DB 세션
+        nest_id (uuid.UUID): 체크리스트를 초기화할 둥지 ID
+        type_id (int): 주택 유형 ID
+
+    Output:
+        list[ChecklistStatus]: 생성된 ChecklistStatus 목록
+
+    Exception:
+        NestChecklistAlreadyInitializedException(409): 해당 둥지에 체크리스트가 이미 존재할 경우
+        NestTypeItemNotFoundException(404): 해당 주택 유형에 매핑된 항목이 없을 경우
+
+    Description:
+        type_id에 매핑된 ChecklistItem들을 TypeItemMapping에서 조회하여
+        ChecklistStatus 레코드로 복제·초기화합니다. commit은 호출부 책임입니다.
+    """
+    existing = await db.scalar(
+        select(ChecklistStatus).where(ChecklistStatus.nest_id == nest_id).limit(1)
+    )
+    if existing is not None:
+        raise NestChecklistAlreadyInitializedException()
+
+    mappings = (
+        await db.scalars(
+            select(TypeItemMapping).where(TypeItemMapping.type_id == type_id)
+        )
+    ).all()
+    if not mappings:
+        raise NestTypeItemNotFoundException()
+
+    statuses = [
+        ChecklistStatus(nest_id=nest_id, item_id=mapping.item_id, is_checked=False)
+        for mapping in mappings
+    ]
+    db.add_all(statuses)
+    await db.flush()
+    return statuses

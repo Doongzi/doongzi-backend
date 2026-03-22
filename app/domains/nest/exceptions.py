@@ -1,6 +1,12 @@
-from app.core.exceptions import BadRequestException, InternalServerErrorException
+from app.core.exceptions import (
+    BadRequestException,
+    ConflictException,
+    InternalServerErrorException,
+    NotFoundException,
+)
 
 
+# 400 Bad Request
 class NestAddressValidationException(BadRequestException):
     """
     주소 검증 시 선택한 주소가 행정안전부 검색 결과와 일치하지 않을 때 발생합니다.
@@ -19,6 +25,27 @@ class NestAddressDetailValidationException(BadRequestException):
         super().__init__(detail=detail)
 
 
+# 404 Not Found
+class NestTypeItemNotFoundException(NotFoundException):
+    """
+    주택 유형에 매핑된 체크리스트 항목이 존재하지 않을 때 발생합니다.
+    """
+
+    def __init__(self):
+        super().__init__("해당 주택 유형에 매핑된 체크리스트 항목이 없습니다.")
+
+
+# 409 Conflict
+class NestChecklistAlreadyInitializedException(ConflictException):
+    """
+    체크리스트 초기화 시 해당 둥지에 이미 초기화된 체크리스트가 존재할 때 발생합니다.
+    """
+
+    def __init__(self):
+        super().__init__("해당 둥지의 체크리스트가 이미 초기화되어 있습니다.")
+
+
+# 500 Internal Server Error
 class NestAddressProviderException(InternalServerErrorException):
     """
     행정안전부 주소 API 호출 중 네트워크 오류 또는 비정상 응답이 발생했을 때 발생합니다.
