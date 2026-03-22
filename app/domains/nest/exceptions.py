@@ -2,7 +2,6 @@ from app.core.exceptions import (
     BadRequestException,
     ConflictException,
     ForbiddenException,
-    InternalServerErrorException,
     NotFoundException,
 )
 
@@ -22,15 +21,6 @@ class NestAddressDetailValidationException(BadRequestException):
     """
 
     def __init__(self, detail: str = "상세 주소 검증에 실패했습니다."):
-        super().__init__(detail=detail)
-
-
-class NestAddressProviderException(InternalServerErrorException):
-    """
-    행정안전부 주소 API 호출 중 네트워크 오류 또는 비정상 응답이 발생했을 때 발생합니다.
-    """
-
-    def __init__(self, detail: str = "주소 제공 서비스 요청에 실패했습니다."):
         super().__init__(detail=detail)
 
 
@@ -72,13 +62,6 @@ class PropertyTypeNotFoundException(NotFoundException):
     """유효하지 않은 주택 유형 코드인 경우 발생합니다."""
 
     def __init__(self, detail: str = "존재하지 않는 주택 유형입니다."):
-        super().__init__(detail=detail)
-
-
-class NestBuildingLedgerException(InternalServerErrorException):
-    """건축물대장 API 호출 또는 응답 처리에 실패한 경우 발생합니다."""
-
-    def __init__(self, detail: str = "건축물대장 조회에 실패했습니다."):
         super().__init__(detail=detail)
 
 

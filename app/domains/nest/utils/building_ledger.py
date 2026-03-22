@@ -12,7 +12,7 @@ from dataclasses import dataclass
 
 import httpx
 
-from app.domains.nest.exceptions import NestBuildingLedgerException
+from app.core.exceptions import InternalServerErrorException
 from app.models.enums import PropertyTypeEnum
 
 logger = logging.getLogger("nest.building_ledger")
@@ -66,7 +66,7 @@ async def resolve_address_for_ledger(
         LedgerAddressParams: 건축물대장 API 호출에 필요한 주소 파라미터
 
     Exception:
-        NestBuildingLedgerException(500): JUSO API 호출 실패 또는 결과 없음
+        InternalServerErrorException(500): JUSO API 호출 실패 또는 결과 없음
     """
     params = {
         "confmKey": juso_api_key,
@@ -83,16 +83,16 @@ async def resolve_address_for_ledger(
         resp.raise_for_status()
         data = resp.json()
     except (httpx.HTTPError, ValueError) as exc:
-        raise NestBuildingLedgerException("주소 조회에 실패했습니다.") from exc
+        raise InternalServerErrorException("주소 조회에 실패했습니다.") from exc
 
     results = data.get("results", {})
     common = results.get("common", {})
     if str(common.get("errorCode", "0")) != "0":
-        raise NestBuildingLedgerException("주소 API 응답 오류입니다.")
+        raise InternalServerErrorException("주소 API 응답 오류입니다.")
 
     juso_list = results.get("juso", [])
     if not juso_list:
-        raise NestBuildingLedgerException("주소 검색 결과가 없습니다.")
+        raise InternalServerErrorException("주소 검색 결과가 없습니다.")
 
     first = juso_list[0]
     return LedgerAddressParams(
@@ -120,7 +120,7 @@ async def call_building_ledger(
         dict: 건축물대장 API 원본 응답
 
     Exception:
-        NestBuildingLedgerException(500): API 호출 실패 또는 응답 파싱 실패
+        InternalServerErrorException(500): API 호출 실패 또는 응답 파싱 실패
 
     Description:
         b_code 앞 5자리 → sigunguCd, 뒤 5자리 → bjdongCd.
@@ -162,14 +162,14 @@ async def call_building_ledger(
         )
         resp.raise_for_status()
     except httpx.HTTPError as exc:
-        raise NestBuildingLedgerException(
+        raise InternalServerErrorException(
             "건축물대장 API 호출에 실패했습니다."
         ) from exc
 
     try:
         return resp.json()
     except Exception as exc:
-        raise NestBuildingLedgerException(
+        raise InternalServerErrorException(
             "건축물대장 응답 파싱에 실패했습니다."
         ) from exc
 
@@ -192,7 +192,7 @@ def _extract_title_item(raw_response: dict) -> dict:
         dict: 주동으로 판단되는 표제부 item
 
     Exception:
-        NestBuildingLedgerException: 응답에 항목이 없는 경우
+        InternalServerErrorException: 응답에 항목이 없는 경우
 
     Description:
         대단지 아파트 등은 표제부에 부속건물(어린이집, 경비실 등)이
@@ -204,12 +204,14 @@ def _extract_title_item(raw_response: dict) -> dict:
     try:
         items = raw_response["response"]["body"]["items"]["item"]
     except (KeyError, TypeError) as exc:
-        raise NestBuildingLedgerException("건축물대장 응답에 항목이 없습니다.") from exc
+        raise InternalServerErrorException(
+            "건축물대장 응답에 항목이 없습니다."
+        ) from exc
 
     if isinstance(items, dict):
         items = [items]
     if not items:
-        raise NestBuildingLedgerException("건축물대장 응답에 항목이 없습니다.")
+        raise InternalServerErrorException("건축물대장 응답에 항목이 없습니다.")
 
     if len(items) == 1:
         return items[0]
@@ -354,7 +356,7 @@ async def _check_officetel_by_floor_outline(
         resp.raise_for_status()
         data = resp.json()
     except (httpx.HTTPError, ValueError) as exc:
-        raise NestBuildingLedgerException("층별개요 API 호출에 실패했습니다.") from exc
+        raise InternalServerErrorException("층별개요 API 호출에 실패했습니다.") from exc
 
     try:
         items = data["response"]["body"]["items"]["item"]
@@ -526,7 +528,7 @@ async def fetch_and_resolve_property_type(
         tuple[PropertyTypeEnum, dict]: (매핑된 주택유형, 건축물대장 표제부 원본 응답)
 
     Exception:
-        NestBuildingLedgerException(500): API 호출 실패
+        InternalServerErrorException(500): API 호출 실패
 
     Description:
         1. 표제부 조회 → _resolve_from_title로 1차 유형 판별

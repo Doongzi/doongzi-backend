@@ -48,7 +48,7 @@ async def validate_nest_address_endpoint(
         InvalidTokenException(401): access token이 유효하지 않거나 UUID 형식이 아닌 경우
         NestAddressValidationException(400): 선택한 주소가 행정안전부 검색 결과와 불일치할 경우
         NestAddressDetailValidationException(400): 상세 주소(동/층/호)가 검증 결과에 없을 경우
-        NestAddressProviderException(500): 행정안전부 API 호출 실패 시
+        InternalServerErrorException(500): 행정안전부 API 호출 실패 시
 
     Description:
         인증된 사용자만 주소 검증을 요청할 수 있습니다.
@@ -141,7 +141,7 @@ async def create_nest_endpoint(
     Exception:
         MissingTokenException(401): Authorization 헤더가 없는 경우
         InvalidTokenException(401): 토큰이 유효하지 않은 경우
-        NestBuildingLedgerException(500): 건축물대장 API 호출 실패
+        InternalServerErrorException(500): 건축물대장 API 호출 실패
         PropertyTypeNotFoundException(404): 주택유형 시드 데이터 없음
 
     Description:

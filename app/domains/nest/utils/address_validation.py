@@ -6,9 +6,9 @@ from typing import Any, Literal
 
 import httpx
 
+from app.core.exceptions import InternalServerErrorException
 from app.domains.nest.exceptions import (
     NestAddressDetailValidationException,
-    NestAddressProviderException,
     NestAddressValidationException,
 )
 from app.domains.nest.schemas import DaumPostcodeAddressPayload
@@ -120,7 +120,7 @@ class NestJusoAddressValidator:
         Exception:
             NestAddressValidationException(400): 선택 주소가 행정안전부 검색 결과와 불일치할 경우
             NestAddressDetailValidationException(400): 상세 주소가 행정안전부 결과에 없을 경우
-            NestAddressProviderException(500): 행정안전부 API 호출 실패 시
+            InternalServerErrorException(500): 행정안전부 API 호출 실패 시
 
         Description:
             1) 선택 주소를 도로명주소 검색 API로 검증 (도로명, 우편번호 일치 확인)
@@ -226,7 +226,7 @@ class NestJusoAddressValidator:
 
         Exception:
             NestAddressValidationException(400): 검색 결과가 없거나 도로명 주소가 비어 있을 경우
-            NestAddressProviderException(500): API 호출 실패 또는 응답 오류 시
+            InternalServerErrorException(500): API 호출 실패 또는 응답 오류 시
         """
         data = await self._request(
             JUSO_SEARCH_URL,
@@ -287,7 +287,7 @@ class NestJusoAddressValidator:
             list[DetailAddressCandidate]: 상세 주소 후보 목록
 
         Exception:
-            NestAddressProviderException(500): API 호출 실패 또는 응답 오류 시
+            InternalServerErrorException(500): API 호출 실패 또는 응답 오류 시
         """
         params = {
             "confmKey": self.detail_api_key,
@@ -331,7 +331,7 @@ class NestJusoAddressValidator:
             dict[str, Any]: JSON 응답 데이터
 
         Exception:
-            NestAddressProviderException(500): HTTP 오류 또는 응답 파싱 실패 시
+            InternalServerErrorException(500): HTTP 오류 또는 응답 파싱 실패 시
         """
         try:
             response = await self.http_client.get(
@@ -342,7 +342,9 @@ class NestJusoAddressValidator:
             response.raise_for_status()
             return response.json()
         except (httpx.HTTPError, ValueError) as exc:
-            raise NestAddressProviderException() from exc
+            raise InternalServerErrorException(
+                "주소 제공 서비스 요청에 실패했습니다."
+            ) from exc
 
     @staticmethod
     def _raise_on_error(common: dict[str, Any], context: str) -> None:
@@ -354,14 +356,14 @@ class NestJusoAddressValidator:
             context (str): 에러 로그에 포함할 요청 컨텍스트 정보
 
         Exception:
-            NestAddressProviderException(500): errorCode가 "0"이 아닌 경우
+            InternalServerErrorException(500): errorCode가 "0"이 아닌 경우
         """
         error_code = str(common.get("errorCode", "0"))
         if error_code == "0":
             return
 
         error_message = common.get("errorMessage") or "알 수 없는 오류"
-        raise NestAddressProviderException(
+        raise InternalServerErrorException(
             detail=f"행정안전부 API 요청 실패: [{error_code}] {error_message} ({context})"
         )
 
@@ -563,11 +565,11 @@ def _required_field(item: dict[str, Any], key: str) -> str:
         str: 필드 값
 
     Exception:
-        NestAddressProviderException(500): 필드가 비어 있거나 없을 경우
+        InternalServerErrorException(500): 필드가 비어 있거나 없을 경우
     """
     value = _clean_text(str(item.get(key) or ""))
     if value:
         return value
-    raise NestAddressProviderException(
+    raise InternalServerErrorException(
         detail=f"행정안전부 응답에 필수 필드가 누락되었습니다: {key}"
     )
