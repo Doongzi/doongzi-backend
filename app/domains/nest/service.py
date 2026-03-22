@@ -174,13 +174,13 @@ async def create_nest(
 
     Exception:
         NestBuildingLedgerException(500): 건축물대장 API 호출 실패
-        NestNonResidentialException(400): 비주거용 건축물
         PropertyTypeNotFoundException(404): 주택유형 시드 데이터 없음
 
     Description:
-        1. 건축물대장 API로 주택유형 자동 결정
-        2. Nest + File(LEDGER, ocr_text=raw_response) INSERT (한 트랜잭션)
-        3. commit 후 Celery 건축물대장 PDF 발급 dispatch (fire-and-forget)
+        1. 건축물대장 API로 주택유형 자동 결정 (비주거용은 OTHERS)
+        2. PropertyType 테이블에서 type_id 조회
+        3. Nest + File(LEDGER, ocr_text=raw_response) INSERT (한 트랜잭션)
+        4. commit 후 Celery 건축물대장 PDF 발급 dispatch (fire-and-forget)
     """
     settings = get_settings()
 
@@ -192,6 +192,7 @@ async def create_nest(
             juso_api_key=settings.JUSO_API_KEY,
             service_key=settings.BUILDING_REGISTER_SERVICE_KEY,
             floor_no=payload.floor_no,
+            address_detail=payload.address_detail,
         )
 
     # 2) PropertyType 테이블에서 type_id 조회

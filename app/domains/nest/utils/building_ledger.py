@@ -7,14 +7,12 @@ JUSO 검색 API로 지번 정보를 해석한 뒤 건축물대장 표제부 API�
 from __future__ import annotations
 
 import logging
+import re
 from dataclasses import dataclass
 
 import httpx
 
-from app.domains.nest.exceptions import (
-    NestBuildingLedgerException,
-    NestNonResidentialException,
-)
+from app.domains.nest.exceptions import NestBuildingLedgerException
 from app.models.enums import PropertyTypeEnum
 
 logger = logging.getLogger("nest.building_ledger")
@@ -22,8 +20,15 @@ logger = logging.getLogger("nest.building_ledger")
 JUSO_SEARCH_URL = "https://business.juso.go.kr/addrlink/addrLinkApi.do"
 BUILDING_LEDGER_URL = "http://apis.data.go.kr/1613000/BldRgstHubService/getBrTitleInfo"
 FLOOR_OUTLINE_URL = "http://apis.data.go.kr/1613000/BldRgstHubService/getBrFlrOulnInfo"
+EXCLUSIVE_USE_URL = (
+    "http://apis.data.go.kr/1613000/BldRgstHubService/getBrExposPubuseAreaInfo"
+)
 JUSO_TIMEOUT = 10.0
 BUILDING_LEDGER_TIMEOUT = 30.0
+
+# 상세주소에서 동/호를 추출하기 위한 정규표현식
+_DONG_RE = re.compile(r"(?P<dong>[가-힣0-9A-Za-z-]+)\s*동")
+_HO_RE = re.compile(r"(?P<ho>[0-9A-Za-z-]+)\s*호")
 
 
 @dataclass(frozen=True)
@@ -137,7 +142,7 @@ async def call_building_ledger(
         "bun": bun,
         "ji": ji,
         "_type": "json",
-        "numOfRows": 10,
+        "numOfRows": 100,
         "pageNo": 1,
     }
 
@@ -169,8 +174,33 @@ async def call_building_ledger(
         ) from exc
 
 
+_RESIDENTIAL_KEYWORDS = (
+    "아파트",
+    "다세대",
+    "오피스텔",
+    "도시형생활주택",
+    "연립",
+    "다가구",
+    "주택",
+)
+
+
 def _extract_title_item(raw_response: dict) -> dict:
-    """건축물대장 표제부 응답에서 첫 번째 item을 추출한다."""
+    """건축물대장 표제부 응답에서 주동 item을 추출한다.
+
+    Output:
+        dict: 주동으로 판단되는 표제부 item
+
+    Exception:
+        NestBuildingLedgerException: 응답에 항목이 없는 경우
+
+    Description:
+        대단지 아파트 등은 표제부에 부속건물(어린이집, 경비실 등)이
+        items[0]으로 올라오는 경우가 있다.
+        1) etcPurps에 주거 관련 키워드가 포함된 항목을 우선 선택
+        2) 없으면 지상 층수(grndFlrCnt)가 가장 높은 항목 선택
+        3) 그래도 없으면 items[0] 반환
+    """
     try:
         items = raw_response["response"]["body"]["items"]["item"]
     except (KeyError, TypeError) as exc:
@@ -180,30 +210,51 @@ def _extract_title_item(raw_response: dict) -> dict:
         items = [items]
     if not items:
         raise NestBuildingLedgerException("건축물대장 응답에 항목이 없습니다.")
-    return items[0]
+
+    if len(items) == 1:
+        return items[0]
+
+    # 1) etcPurps에 주거 키워드가 있는 항목 우선
+    for item in items:
+        etc_purps = (item.get("etcPurps") or "").strip()
+        if any(kw in etc_purps for kw in _RESIDENTIAL_KEYWORDS):
+            return item
+
+    # 2) 지상 층수가 가장 높은 항목 (부속건물은 대체로 저층)
+    def _floor_count(item: dict) -> int:
+        try:
+            return int(item.get("grndFlrCnt") or 0)
+        except (ValueError, TypeError):
+            return 0
+
+    return max(items, key=_floor_count)
 
 
-def _resolve_from_title(item: dict) -> PropertyTypeEnum | None:
+# 층별개요 추가 확인이 필요한 경우의 sentinel
+_NEEDS_FLOOR_CHECK = "NEEDS_FLOOR_CHECK"
+
+
+def _resolve_from_title(item: dict) -> PropertyTypeEnum | str | None:
     """표제부 item 하나로 주택유형을 결정한다.
 
     Output:
         PropertyTypeEnum: 확정된 주택유형
-        None: 업무시설 집합건물로 전유부 추가 확인이 필요한 경우
-
-    Exception:
-        NestNonResidentialException(400): 주거용으로 볼 수 없는 건축물
+        None: 업무시설 집합건물로 층별개요 오피스텔 확인 필요
+        _NEEDS_FLOOR_CHECK: 공동주택 복합용도로 층별개요 오피스텔 확인 필요
 
     Description:
         매핑 규칙:
-        - 공동주택 + "아파트" → APARTMENT
-        - 공동주택 + "다세대"/"도시형생활주택"/"연립" → VILLA
-        - 공동주택 + 모호 → 5층 이상이면 APARTMENT, 4층 이하면 VILLA
-        - 업무시설 + etcPurps에 "오피스텔" → OFFICETEL
-        - 업무시설 + 집합건물 + etcPurps에 "오피스텔" 없음 → None (전유부 확인 필요)
-        - 업무시설 + 일반건축물 → NestNonResidentialException
+        - 공동주택 + "아파트" (오피스텔 없음) → APARTMENT
+        - 공동주택 + "아파트" + "오피스텔" 동시 → 층별개요 확인 필요 (_NEEDS_FLOOR_CHECK)
+        - 공동주택 + "다세대"/"도시형생활주택"/"연립" + "오피스텔" 동시 → 층별개요 확인 필요
+        - 공동주택 + "다세대"/"도시형생활주택"/"연립" (오피스텔 없음) → VILLA
+        - 공동주택 + 모호 → 5층 이상 APARTMENT / 4층 이하 VILLA
+        - 업무시설 + "오피스텔" → OFFICETEL
+        - 업무시설 + 집합건물 + "오피스텔" 없음 → None (층별개요 확인 필요)
+        - 업무시설 + 일반건축물 → OTHERS
         - 단독주택 + "다가구" → MULTI_FAMILY
         - 단독주택 + else → DETACHED
-        - 그 외 → NestNonResidentialException
+        - 그 외 → OTHERS
     """
     main_purps = (item.get("mainPurpsCdNm") or "").strip()
     etc_purps = (item.get("etcPurps") or "").strip()
@@ -215,32 +266,43 @@ def _resolve_from_title(item: dict) -> PropertyTypeEnum | None:
     except (ValueError, TypeError):
         grnd_flr_cnt = 0
 
+    has_officetel = "오피스텔" in etc_purps
+
     if main_purps == "공동주택":
+        # 아파트 키워드
         if "아파트" in etc_purps:
+            if has_officetel:
+                return _NEEDS_FLOOR_CHECK  # 주상복합: 아파트+오피스텔 혼재
             return PropertyTypeEnum.APARTMENT
+
+        # 다세대/도시형/연립 키워드
         if (
             "다세대" in etc_purps
             or "도시형생활주택" in etc_purps
             or "연립" in etc_purps
         ):
+            if has_officetel:
+                return _NEEDS_FLOOR_CHECK  # 복합용도: 다세대+오피스텔 혼재
             return PropertyTypeEnum.VILLA
+
+        # 키워드 없음 → 층수 기반 (건축법 시행령: 5층 이상 = 아파트)
         return (
             PropertyTypeEnum.APARTMENT if grnd_flr_cnt >= 5 else PropertyTypeEnum.VILLA
         )
 
     if main_purps == "업무시설":
-        if "오피스텔" in etc_purps:
+        if has_officetel:
             return PropertyTypeEnum.OFFICETEL
         if regstr_gb == "집합":
             return None  # 전유부 확인 필요
-        raise NestNonResidentialException()
+        return PropertyTypeEnum.OTHERS
 
     if main_purps == "단독주택":
         if "다가구" in etc_purps:
             return PropertyTypeEnum.MULTI_FAMILY
         return PropertyTypeEnum.DETACHED
 
-    raise NestNonResidentialException()
+    return PropertyTypeEnum.OTHERS
 
 
 async def _check_officetel_by_floor_outline(
@@ -306,7 +368,8 @@ async def _check_officetel_by_floor_outline(
         is_basement = floor_no < 0
         abs_floor = abs(floor_no)
         items = [
-            i for i in items
+            i
+            for i in items
             if int(i.get("flrNo") or 0) == abs_floor
             and (i.get("flrGbCdNm") == "지하") == is_basement
         ]
@@ -316,12 +379,120 @@ async def _check_officetel_by_floor_outline(
     )
 
 
+async def _check_exclusive_use_area(
+    address_params: LedgerAddressParams,
+    http_client: httpx.AsyncClient,
+    service_key: str,
+    dong_nm: str | None,
+    ho_nm: str | None,
+) -> PropertyTypeEnum | None:
+    """전유부 API로 특정 동/호의 용도를 확인하여 주택유형을 반환한다.
+
+    Input:
+        address_params (LedgerAddressParams): 건축물대장 API 주소 파라미터
+        http_client (httpx.AsyncClient): HTTP 클라이언트
+        service_key (str): 건축물대장 API 서비스 키
+        dong_nm (str | None): 동 명칭 (예: "101", "A")
+        ho_nm (str | None): 호 명칭 (예: "803", "201")
+
+    Output:
+        PropertyTypeEnum: 전유부에서 확인된 주택유형
+        None: 전유부 조회 실패 또는 결과 없음 (fallback 필요)
+
+    Description:
+        전유부(getBrExposPubuseAreaInfo)는 집합건물의 개별 호수 정보를 제공.
+        dong_nm/ho_nm으로 필터링하여 해당 호수의 mainPurpsCdNm을 확인한다.
+    """
+    if not dong_nm and not ho_nm:
+        return None
+
+    b_code = address_params.b_code
+    params: dict = {
+        "serviceKey": service_key,
+        "sigunguCd": b_code[:5],
+        "bjdongCd": b_code[5:],
+        "platGbCd": address_params.mountain_yn,
+        "bun": address_params.main_address_no.zfill(4),
+        "ji": (address_params.sub_address_no or "0").zfill(4),
+        "_type": "json",
+        "numOfRows": 100,
+        "pageNo": 1,
+    }
+    if dong_nm:
+        params["dongNm"] = dong_nm
+    if ho_nm:
+        params["hoNm"] = ho_nm
+
+    logger.info(
+        "전유부 조회: sigunguCd=%s bjdongCd=%s dongNm=%s hoNm=%s",
+        b_code[:5],
+        b_code[5:],
+        dong_nm,
+        ho_nm,
+    )
+
+    try:
+        resp = await http_client.get(
+            EXCLUSIVE_USE_URL, params=params, timeout=BUILDING_LEDGER_TIMEOUT
+        )
+        resp.raise_for_status()
+        data = resp.json()
+    except (httpx.HTTPError, ValueError):
+        logger.warning("전유부 API 호출 실패, fallback으로 진행")
+        return None
+
+    try:
+        items = data["response"]["body"]["items"]["item"]
+    except (KeyError, TypeError):
+        return None
+
+    if isinstance(items, dict):
+        items = [items]
+    if not items:
+        return None
+
+    # 첫 번째 매칭 항목의 용도로 판별
+    main_purps = (items[0].get("mainPurpsCdNm") or "").strip()
+    etc_purps = (items[0].get("etcPurps") or "").strip()
+
+    if main_purps == "오피스텔" or "오피스텔" in etc_purps:
+        return PropertyTypeEnum.OFFICETEL
+    if main_purps in ("아파트", "공동주택") or "아파트" in etc_purps:
+        return PropertyTypeEnum.APARTMENT
+    if "다세대" in etc_purps or "도시형생활주택" in etc_purps or "연립" in etc_purps:
+        return PropertyTypeEnum.VILLA
+
+    return None  # 판별 불가 → fallback
+
+
+def parse_dong_ho(address_detail: str | None) -> tuple[str | None, str | None]:
+    """상세주소 문자열에서 동/호를 추출한다.
+
+    Input:
+        address_detail (str | None): 상세 주소 (예: "101동 3층 303호")
+
+    Output:
+        tuple[str | None, str | None]: (동 명칭, 호 명칭)
+    """
+    if not address_detail:
+        return None, None
+
+    dong_match = _DONG_RE.search(address_detail)
+    ho_match = _HO_RE.search(address_detail)
+
+    dong_nm = dong_match.group("dong") if dong_match else None
+    ho_nm = ho_match.group("ho") if ho_match else None
+
+    return dong_nm, ho_nm
+
+
 async def fetch_and_resolve_property_type(
     address_road: str,
     http_client: httpx.AsyncClient,
     juso_api_key: str,
     service_key: str,
     floor_no: int | None = None,
+    address_detail: str | None = None,
 ) -> tuple[PropertyTypeEnum, dict]:
     """도로명주소로 건축물대장을 조회하고 주택유형을 결정한다.
 
@@ -331,19 +502,23 @@ async def fetch_and_resolve_property_type(
         juso_api_key (str): JUSO 검색 API 키
         service_key (str): 건축물대장 API 서비스 키
         floor_no (int | None): 층 번호 (양수=지상, 음수=지하, None=전체 확인)
-            주소 검증 단계에서 추출한 값. 업무시설 집합건물 오피스텔 판별 시 사용.
+            주소 검증 단계에서 추출한 값. 층별개요 API 오피스텔 판별 시 사용.
+        address_detail (str | None): 상세 주소 (예: "101동 3층 303호")
+            동/호를 파싱하여 전유부 API로 정확한 호수 용도를 확인할 때 사용.
 
     Output:
         tuple[PropertyTypeEnum, dict]: (매핑된 주택유형, 건축물대장 표제부 원본 응답)
 
     Exception:
         NestBuildingLedgerException(500): API 호출 실패
-        NestNonResidentialException(400): 비주거용 건축물
 
     Description:
-        1. 표제부 조회 → _resolve_from_title로 유형 판별
-        2. 업무시설 집합건물이면 층별개요 추가 조회로 오피스텔 여부 확정.
-           floor_no가 있으면 해당 층만, 없으면 전체에서 오피스텔 용도 확인.
+        1. 표제부 조회 → _resolve_from_title로 1차 유형 판별
+        2. 확정 불가 시 추가 확인:
+           a) 공동주택+오피스텔 복합 (_NEEDS_FLOOR_CHECK):
+              전유부(동/호) → 층별개요(floor_no) → 표제부 etcPurps fallback
+           b) 업무시설+집합 (None):
+              층별개요(floor_no) → OFFICETEL 또는 OTHERS
     """
     address_params = await resolve_address_for_ledger(
         address_road, http_client, juso_api_key
@@ -351,14 +526,56 @@ async def fetch_and_resolve_property_type(
     raw_response = await call_building_ledger(address_params, http_client, service_key)
 
     item = _extract_title_item(raw_response)
-    property_type = _resolve_from_title(item)
+    resolved = _resolve_from_title(item)
 
-    if property_type is None:
-        # 업무시설 + 집합건물 → 층별개요에서 해당 층 오피스텔 용도 확인
-        if not await _check_officetel_by_floor_outline(
+    if resolved is None:
+        # 업무시설 + 집합건물 → 층별개요에서 오피스텔 확인
+        if await _check_officetel_by_floor_outline(
             address_params, http_client, service_key, floor_no
         ):
-            raise NestNonResidentialException()
-        property_type = PropertyTypeEnum.OFFICETEL
+            property_type = PropertyTypeEnum.OFFICETEL
+        else:
+            property_type = PropertyTypeEnum.OTHERS
+
+    elif resolved == _NEEDS_FLOOR_CHECK:
+        # 공동주택 + 오피스텔 복합용도
+        # 1순위: 전유부 API (동/호 단위 → 가장 정확)
+        dong_nm, ho_nm = parse_dong_ho(address_detail)
+        exclusive_result = await _check_exclusive_use_area(
+            address_params, http_client, service_key, dong_nm, ho_nm
+        )
+
+        if exclusive_result is not None:
+            property_type = exclusive_result
+        # 2순위: 층별개요 API (층 단위)
+        elif floor_no is not None and await _check_officetel_by_floor_outline(
+            address_params, http_client, service_key, floor_no
+        ):
+            property_type = PropertyTypeEnum.OFFICETEL
+        else:
+            # 3순위: 표제부 etcPurps 기반 재판별
+            etc_purps = (item.get("etcPurps") or "").strip()
+            grnd_flr_cnt = item.get("grndFlrCnt", 0)
+            try:
+                grnd_flr_cnt = int(grnd_flr_cnt)
+            except (ValueError, TypeError):
+                grnd_flr_cnt = 0
+
+            if "아파트" in etc_purps:
+                property_type = PropertyTypeEnum.APARTMENT
+            elif (
+                "다세대" in etc_purps
+                or "도시형생활주택" in etc_purps
+                or "연립" in etc_purps
+            ):
+                property_type = PropertyTypeEnum.VILLA
+            else:
+                property_type = (
+                    PropertyTypeEnum.APARTMENT
+                    if grnd_flr_cnt >= 5
+                    else PropertyTypeEnum.VILLA
+                )
+    else:
+        property_type = resolved  # type: ignore[assignment]
 
     return property_type, raw_response
