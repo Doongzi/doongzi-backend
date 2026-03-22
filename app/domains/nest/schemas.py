@@ -101,7 +101,7 @@ class NestCreateRequest(BaseModel):
 class NestUpdateRequest(BaseModel):
     """둥지 수정 요청. None 필드는 변경 없음."""
 
-    model_config = ConfigDict(str_strip_whitespace=True)
+    model_config = ConfigDict(str_strip_whitespace=True, extra="ignore")
 
     name: str | None = Field(
         default=None, min_length=1, max_length=100, description="둥지 이름"

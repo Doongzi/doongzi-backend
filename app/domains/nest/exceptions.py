@@ -1,5 +1,6 @@
 from app.core.exceptions import (
     BadRequestException,
+    ConflictException,
     ForbiddenException,
     InternalServerErrorException,
     NotFoundException,
@@ -31,6 +32,26 @@ class NestAddressProviderException(InternalServerErrorException):
 
     def __init__(self, detail: str = "주소 제공 서비스 요청에 실패했습니다."):
         super().__init__(detail=detail)
+
+
+# ==== 404 Not Found ====
+class NestTypeItemNotFoundException(NotFoundException):
+    """
+    주택 유형에 매핑된 체크리스트 항목이 존재하지 않을 때 발생합니다.
+    """
+
+    def __init__(self):
+        super().__init__("해당 주택 유형에 매핑된 체크리스트 항목이 없습니다.")
+
+
+# ==== 409 Conflict ====
+class NestChecklistAlreadyInitializedException(ConflictException):
+    """
+    체크리스트 초기화 시 해당 둥지에 이미 초기화된 체크리스트가 존재할 때 발생합니다.
+    """
+
+    def __init__(self):
+        super().__init__("해당 둥지의 체크리스트가 이미 초기화되어 있습니다.")
 
 
 class NestPermissionException(ForbiddenException):

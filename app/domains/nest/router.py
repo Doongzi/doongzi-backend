@@ -68,7 +68,21 @@ async def list_nests(
     user_id: uuid.UUID = Depends(get_current_user_uuid),
     db: AsyncSession = Depends(get_db),
 ) -> BaseResponse[list[NestData]]:
-    """사용자의 둥지 목록을 조회합니다."""
+    """
+    Input:
+        - user_id (uuid.UUID): Authorization 헤더 액세스 토큰에서 추출한 유저 UUID
+        - db (AsyncSession): 데이터베이스 세션
+
+    Output:
+        BaseResponse[list[NestData]]: 사용자의 둥지 목록 (생성일 오름차순)
+
+    Exception:
+        MissingTokenException(401): Authorization 헤더가 없는 경우
+        InvalidTokenException(401): 토큰이 유효하지 않은 경우
+
+    Description:
+        인증된 사용자가 소유한 둥지 목록을 조회합니다.
+    """
     data = await get_nests(db, user_id)
     return BaseResponse(data=data)
 
@@ -83,7 +97,24 @@ async def get_nest_detail(
     user_id: uuid.UUID = Depends(get_current_user_uuid),
     db: AsyncSession = Depends(get_db),
 ) -> BaseResponse[NestData]:
-    """둥지 상세 정보를 조회합니다."""
+    """
+    Input:
+        - nest_id (uuid.UUID): 조회할 둥지 ID (경로 파라미터)
+        - user_id (uuid.UUID): Authorization 헤더 액세스 토큰에서 추출한 유저 UUID
+        - db (AsyncSession): 데이터베이스 세션
+
+    Output:
+        BaseResponse[NestData]: 둥지 상세 정보
+
+    Exception:
+        MissingTokenException(401): Authorization 헤더가 없는 경우
+        InvalidTokenException(401): 토큰이 유효하지 않은 경우
+        NestNotFoundException(404): 둥지가 존재하지 않는 경우
+        NestPermissionException(403): 소유권이 없는 경우
+
+    Description:
+        인증된 사용자가 소유한 특정 둥지의 상세 정보를 조회합니다.
+    """
     data = await get_nest(db, nest_id, user_id)
     return BaseResponse(data=data)
 
@@ -98,7 +129,25 @@ async def create_nest_endpoint(
     user_id: uuid.UUID = Depends(get_current_user_uuid),
     db: AsyncSession = Depends(get_db),
 ) -> BaseResponse[NestData]:
-    """둥지를 생성합니다. 건축물대장 API로 주택유형을 자동 결정합니다."""
+    """
+    Input:
+        - payload (NestCreateRequest): 둥지 생성 요청 데이터 (이름, 주소, 보증금, 월세 등)
+        - user_id (uuid.UUID): Authorization 헤더 액세스 토큰에서 추출한 유저 UUID
+        - db (AsyncSession): 데이터베이스 세션
+
+    Output:
+        BaseResponse[NestData]: 생성된 둥지 정보 (자동 판별된 property_type 포함)
+
+    Exception:
+        MissingTokenException(401): Authorization 헤더가 없는 경우
+        InvalidTokenException(401): 토큰이 유효하지 않은 경우
+        NestBuildingLedgerException(500): 건축물대장 API 호출 실패
+        PropertyTypeNotFoundException(404): 주택유형 시드 데이터 없음
+
+    Description:
+        건축물대장 API로 주택유형을 자동 결정하여 둥지를 생성합니다.
+        비주거용 건물은 OTHERS 타입으로 분류됩니다.
+    """
     data = await create_nest(db, user_id, payload)
     return BaseResponse(data=data)
 
@@ -114,7 +163,26 @@ async def update_nest_endpoint(
     user_id: uuid.UUID = Depends(get_current_user_uuid),
     db: AsyncSession = Depends(get_db),
 ) -> BaseResponse[NestData]:
-    """둥지 정보를 수정합니다."""
+    """
+    Input:
+        - nest_id (uuid.UUID): 수정할 둥지 ID (경로 파라미터)
+        - payload (NestUpdateRequest): 수정 요청 데이터 (None 필드는 변경 없음)
+        - user_id (uuid.UUID): Authorization 헤더 액세스 토큰에서 추출한 유저 UUID
+        - db (AsyncSession): 데이터베이스 세션
+
+    Output:
+        BaseResponse[NestData]: 수정된 둥지 정보
+
+    Exception:
+        MissingTokenException(401): Authorization 헤더가 없는 경우
+        InvalidTokenException(401): 토큰이 유효하지 않은 경우
+        NestNotFoundException(404): 둥지가 존재하지 않는 경우
+        NestPermissionException(403): 소유권이 없는 경우
+        PropertyTypeNotFoundException(404): 유효하지 않은 주택유형 코드
+
+    Description:
+        인증된 사용자가 소유한 둥지의 정보를 수정합니다.
+    """
     data = await update_nest(db, nest_id, user_id, payload)
     return BaseResponse(data=data)
 
@@ -129,6 +197,24 @@ async def delete_nest_endpoint(
     user_id: uuid.UUID = Depends(get_current_user_uuid),
     db: AsyncSession = Depends(get_db),
 ) -> BaseResponse[None]:
-    """둥지를 삭제합니다."""
+    """
+    Input:
+        - nest_id (uuid.UUID): 삭제할 둥지 ID (경로 파라미터)
+        - user_id (uuid.UUID): Authorization 헤더 액세스 토큰에서 추출한 유저 UUID
+        - db (AsyncSession): 데이터베이스 세션
+
+    Output:
+        BaseResponse[None]: 삭제 성공 응답 (data 없음)
+
+    Exception:
+        MissingTokenException(401): Authorization 헤더가 없는 경우
+        InvalidTokenException(401): 토큰이 유효하지 않은 경우
+        NestNotFoundException(404): 둥지가 존재하지 않는 경우
+        NestPermissionException(403): 소유권이 없는 경우
+
+    Description:
+        인증된 사용자가 소유한 둥지를 삭제합니다.
+        Hard delete로 ChecklistStatus, IssuanceTask는 CASCADE 삭제됩니다.
+    """
     await delete_nest(db, nest_id, user_id)
     return BaseResponse(data=None)

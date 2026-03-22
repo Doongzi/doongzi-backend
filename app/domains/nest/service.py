@@ -80,7 +80,17 @@ async def validate_nest_address(
 async def _get_property_type_id(
     db: AsyncSession, property_type_enum: PropertyTypeEnum
 ) -> int:
-    """PropertyTypeEnum → property_type.id 조회."""
+    """
+    Input:
+        db (AsyncSession): 데이터베이스 비동기 세션
+        property_type_enum (PropertyTypeEnum): 조회할 주택유형 enum
+
+    Output:
+        int: property_type 테이블의 PK (type_id)
+
+    Exception:
+        PropertyTypeNotFoundException(404): 해당 enum에 매핑된 레코드가 없는 경우
+    """
     result = await db.execute(
         select(PropertyType.id).where(PropertyType.code == property_type_enum)
     )
@@ -91,7 +101,13 @@ async def _get_property_type_id(
 
 
 def _to_nest_data(nest: Nest) -> NestData:
-    """Nest ORM → NestData Pydantic 변환."""
+    """
+    Input:
+        nest (Nest): 둥지 ORM 객체
+
+    Output:
+        NestData: API 응답용 Pydantic 스키마
+    """
     return NestData(
         id=nest.id,
         user_id=nest.user_id,
@@ -121,6 +137,12 @@ async def get_nests(db: AsyncSession, user_id: uuid.UUID) -> list[NestData]:
 
     Output:
         list[NestData]: 사용자의 둥지 목록 (생성일 오름차순)
+
+    Exception:
+        없음
+
+    Description:
+        인증된 사용자가 소유한 둥지 전체를 생성일 오름차순으로 조회합니다.
     """
     result = await db.execute(
         select(Nest)
@@ -147,6 +169,9 @@ async def get_nest(
     Exception:
         NestNotFoundException(404): 둥지가 존재하지 않는 경우
         NestPermissionException(403): 소유권이 없는 경우
+
+    Description:
+        둥지 ID로 단건 조회 후 소유권을 검증하여 상세 정보를 반환합니다.
     """
     result = await db.execute(
         select(Nest).options(selectinload(Nest.property_type)).where(Nest.id == nest_id)
