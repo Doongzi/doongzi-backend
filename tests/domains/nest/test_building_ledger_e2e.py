@@ -125,7 +125,14 @@ RESIDENTIAL_ADDRESSES: list[AddressCase] = [
     AddressCase(
         address="서울특별시 은평구 진흥로 57-5",
         expected=PropertyTypeEnum.VILLA,
-        label="은평구 진흥로 (다세대)",
+        address_detail="502호",
+        label="은평구 진흥로 (복합/전유부→다세대호수)",
+    ),
+    AddressCase(
+        address="서울특별시 은평구 진흥로 57-5",
+        expected=PropertyTypeEnum.OFFICETEL,
+        address_detail="301호",
+        label="은평구 진흥로 (복합/전유부→오피스텔호수)",
     ),
     AddressCase(
         address="서울특별시 성북구 정릉동 206-110",
@@ -135,7 +142,14 @@ RESIDENTIAL_ADDRESSES: list[AddressCase] = [
     AddressCase(
         address="서울특별시 도봉구 도봉동 634-6",
         expected=PropertyTypeEnum.VILLA,
-        label="다이아포레 (다세대)",
+        address_detail="503호",
+        label="다이아포레 (복합/전유부→다세대호수)",
+    ),
+    AddressCase(
+        address="서울특별시 도봉구 도봉동 634-6",
+        expected=PropertyTypeEnum.OFFICETEL,
+        address_detail="204호",
+        label="다이아포레 (복합/전유부→오피스텔호수)",
     ),
     AddressCase(
         address="서울특별시 은평구 불광동 331-148",
@@ -163,7 +177,14 @@ RESIDENTIAL_ADDRESSES: list[AddressCase] = [
     AddressCase(
         address="서울특별시 중구 황학동 1572",
         expected=PropertyTypeEnum.APARTMENT,
-        label="동광팰리스 (공동주택/아파트및오피스텔)",
+        address_detail="1402호",
+        label="동광팰리스 (복합/전유부→아파트호수)",
+    ),
+    AddressCase(
+        address="서울특별시 중구 황학동 1572",
+        expected=PropertyTypeEnum.OFFICETEL,
+        address_detail="403호",
+        label="동광팰리스 (복합/전유부→오피스텔호수)",
     ),
     AddressCase(
         address="서울특별시 종로구 숭인동 296-19",
@@ -172,8 +193,15 @@ RESIDENTIAL_ADDRESSES: list[AddressCase] = [
     ),
     AddressCase(
         address="서울특별시 중구 동호로33길 15",
-        expected=PropertyTypeEnum.VILLA,
-        label="중구 동호로 (공동주택/도시형생활주택+오피스텔)",
+        expected=PropertyTypeEnum.APARTMENT,
+        address_detail="1218호",
+        label="중구 동호로 (복합/전유부→아파트호수)",
+    ),
+    AddressCase(
+        address="서울특별시 중구 동호로33길 15",
+        expected=PropertyTypeEnum.OFFICETEL,
+        address_detail="316호",
+        label="중구 동호로 (복합/전유부→오피스텔호수)",
     ),
     AddressCase(
         address="서울특별시 종로구 성균관로7길 37",
@@ -182,8 +210,15 @@ RESIDENTIAL_ADDRESSES: list[AddressCase] = [
     ),
     AddressCase(
         address="서울특별시 금천구 디지털로12길 15",
-        expected=PropertyTypeEnum.VILLA,
-        label="금천구 디지털로 (공동주택/도시형생활주택+오피스텔)",
+        expected=PropertyTypeEnum.APARTMENT,
+        address_detail="1027호",
+        label="금천구 디지털로 (복합/전유부→아파트호수)",
+    ),
+    AddressCase(
+        address="서울특별시 금천구 디지털로12길 15",
+        expected=PropertyTypeEnum.OFFICETEL,
+        address_detail="302호",
+        label="금천구 디지털로 (복합/전유부→오피스텔호수)",
     ),
     AddressCase(
         address="서울특별시 영등포구 국회대로53길 24-12",

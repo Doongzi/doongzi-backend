@@ -401,7 +401,8 @@ async def _check_exclusive_use_area(
 
     Description:
         전유부(getBrExposPubuseAreaInfo)는 집합건물의 개별 호수 정보를 제공.
-        dong_nm/ho_nm으로 필터링하여 해당 호수의 mainPurpsCdNm을 확인한다.
+        API의 dongNm/hoNm 파라미터 필터링은 건물마다 "403" vs "403호" 등
+        표기가 달라 누락이 발생하므로, 전체 조회 후 로컬에서 정규화 매칭한다.
     """
     if not dong_nm and not ho_nm:
         return None
@@ -418,13 +419,9 @@ async def _check_exclusive_use_area(
         "numOfRows": 100,
         "pageNo": 1,
     }
-    if dong_nm:
-        params["dongNm"] = dong_nm
-    if ho_nm:
-        params["hoNm"] = ho_nm
 
     logger.info(
-        "전유부 조회: sigunguCd=%s bjdongCd=%s dongNm=%s hoNm=%s",
+        "전유부 조회: sigunguCd=%s bjdongCd=%s dong=%s ho=%s",
         b_code[:5],
         b_code[5:],
         dong_nm,
@@ -451,9 +448,30 @@ async def _check_exclusive_use_area(
     if not items:
         return None
 
-    # 첫 번째 매칭 항목의 용도로 판별
-    main_purps = (items[0].get("mainPurpsCdNm") or "").strip()
-    etc_purps = (items[0].get("etcPurps") or "").strip()
+    # 로컬 필터링: API 데이터에 "403호" vs "403" 혼재하므로 접미사 제거 후 비교
+    def _strip_suffix(val: str) -> str:
+        return val.rstrip("동호 ")
+
+    matched = items
+    if ho_nm:
+        norm_ho = _strip_suffix(ho_nm)
+        matched = [
+            i for i in items if _strip_suffix(i.get("hoNm") or "") == norm_ho
+        ]
+    if dong_nm and matched:
+        norm_dong = _strip_suffix(dong_nm)
+        dong_filtered = [
+            i for i in matched if _strip_suffix(i.get("dongNm") or "") == norm_dong
+        ]
+        if dong_filtered:
+            matched = dong_filtered
+
+    if not matched:
+        return None
+
+    # 매칭된 항목의 용도로 판별
+    main_purps = (matched[0].get("mainPurpsCdNm") or "").strip()
+    etc_purps = (matched[0].get("etcPurps") or "").strip()
 
     if main_purps == "오피스텔" or "오피스텔" in etc_purps:
         return PropertyTypeEnum.OFFICETEL
