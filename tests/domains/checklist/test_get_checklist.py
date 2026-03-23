@@ -7,7 +7,7 @@ import pytest
 from httpx import AsyncClient
 
 from app.core.security import create_access_token
-from app.domains.checklist.exceptions import (
+from app.domains.nest.exceptions import (
     NestNotFoundException,
     NestPermissionException,
 )
