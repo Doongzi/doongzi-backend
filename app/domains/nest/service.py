@@ -256,12 +256,16 @@ async def create_nest(
     Exception:
         NestBuildingLedgerException(500): 건축물대장 API 호출 실패
         PropertyTypeNotFoundException(404): 주택유형 시드 데이터 없음
+        NestTypeItemNotFoundException(404): 주택유형에 매핑된 체크리스트 항목 없음
 
     Description:
         1. 건축물대장 API로 주택유형 자동 결정 (비주거용은 OTHERS)
         2. PropertyType 테이블에서 type_id 조회
-        3. Nest + File(LEDGER, ocr_text=raw_response) INSERT (한 트랜잭션)
-        4. commit 후 Celery 건축물대장 PDF 발급 dispatch (fire-and-forget)
+        3. Nest INSERT
+        4. 체크리스트 초기화 (주택유형에 매핑된 ChecklistStatus 생성)
+        5. File(LEDGER, ocr_text=raw_response) INSERT
+        6. commit (한 트랜잭션)
+        7. Celery 건축물대장 PDF 발급 dispatch (fire-and-forget)
     """
     settings = get_settings()
 
@@ -293,7 +297,10 @@ async def create_nest(
     db.add(nest)
     await db.flush()  # nest.id 확보 (File FK용)
 
-    # 4) File INSERT (LEDGER, s3_url=NULL, ocr_text=건축물대장 원본 응답)
+    # 4) 체크리스트 초기화
+    await initialize_checklist_for_nest(db, nest.id, type_id)
+
+    # 5) File INSERT (LEDGER, s3_url=NULL, ocr_text=건축물대장 원본 응답)
     file_record = File(
         nest_id=nest.id,
         document_type=DocumentTypeEnum.LEDGER,
@@ -302,11 +309,11 @@ async def create_nest(
     )
     db.add(file_record)
 
-    # 5) 한 트랜잭션으로 commit
+    # 6) 한 트랜잭션으로 commit
     await db.commit()
     await db.refresh(nest, attribute_names=["property_type"])
 
-    # 6) Celery dispatch (fire-and-forget, 실패해도 둥지 생성 유지)
+    # 7) Celery dispatch (fire-and-forget, 실패해도 둥지 생성 유지)
     try:
         from app.domains.checklist.services.issuance_service import request_issuance
 
