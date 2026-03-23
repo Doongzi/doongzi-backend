@@ -50,7 +50,6 @@ class Nest(Base, TimestampMixin):
     deposit: Mapped[int | None] = mapped_column()
     rent: Mapped[int | None] = mapped_column()
     memo: Mapped[str | None] = mapped_column(Text)
-    image_url: Mapped[str | None] = mapped_column(String(100))
 
     # 특정 둥지에 속한 사용자 정보, 체크리스트 진행 상황 정보, 파일 정보, AI 보고서 정보 (양방향)
     user: Mapped["User"] = relationship(back_populates="nests")

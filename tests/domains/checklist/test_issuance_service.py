@@ -7,11 +7,8 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import InternalServerErrorException
-from app.domains.checklist.exceptions import (
-    IssuanceTaskNotFoundException,
-    NestNotFoundException,
-    NestPermissionException,
-)
+from app.domains.checklist.exceptions import IssuanceTaskNotFoundException
+from app.domains.nest.exceptions import NestNotFoundException, NestPermissionException
 from app.domains.checklist.services.issuance_service import (
     get_issuance_status,
     request_issuance,
@@ -61,7 +58,6 @@ async def _create_nest(db_session: AsyncSession, user_id: uuid.UUID) -> Nest:
         deposit=1000,
         rent=50,
         memo=None,
-        image_url=None,
     )
     db_session.add(nest)
     await db_session.commit()

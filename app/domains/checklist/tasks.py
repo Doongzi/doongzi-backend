@@ -170,13 +170,35 @@ async def _save_success(
     """
     session_factory = _get_task_session_factory()
     async with session_factory() as session:
-        file_record = File(
-            nest_id=nest_id,
-            document_type=doc_type,
-            s3_url=s3_key,
-        )
-        session.add(file_record)
-        await session.flush()
+        if doc_type == DocumentTypeEnum.LEDGER:
+            # nest 생성 시 만들어진 기존 File (s3_url=NULL) 찾아서 UPDATE
+            existing_result = await session.execute(
+                select(File)
+                .where(
+                    File.nest_id == nest_id,
+                    File.document_type == DocumentTypeEnum.LEDGER,
+                    File.s3_url.is_(None),
+                )
+                .order_by(File.created_at.desc())
+                .limit(1)
+            )
+            file_record = existing_result.scalar_one_or_none()
+            if file_record:
+                file_record.s3_url = s3_key
+            else:
+                file_record = File(
+                    nest_id=nest_id, document_type=doc_type, s3_url=s3_key
+                )
+                session.add(file_record)
+                await session.flush()
+        else:
+            file_record = File(
+                nest_id=nest_id,
+                document_type=doc_type,
+                s3_url=s3_key,
+            )
+            session.add(file_record)
+            await session.flush()
 
         result = await session.execute(
             select(IssuanceTask).where(IssuanceTask.id == task_id)
