@@ -47,7 +47,7 @@ async def validate_nest_address(
     Exception:
         NestAddressValidationException(400): 선택한 주소가 행정안전부 검색 결과와 불일치할 경우
         NestAddressDetailValidationException(400): 상세 주소(동/층/호)가 검증 결과에 없을 경우
-        NestAddressProviderException(500): 행정안전부 API 호출 실패 시
+        InternalServerErrorException(500): 행정안전부 API 호출 실패 시
 
     Description:
         행정안전부 도로명주소 API를 통해 선택된 주소를 검증하고,

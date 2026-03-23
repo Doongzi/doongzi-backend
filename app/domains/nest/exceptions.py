@@ -26,16 +26,6 @@ class NestAddressDetailValidationException(BadRequestException):
         super().__init__(detail=detail)
 
 
-class NestNonResidentialException(BadRequestException):
-    """비주거용 건축물로 판정된 경우 발생합니다."""
-
-    def __init__(
-        self,
-        detail: str = "주거용 건축물이 아니므로 주거용 임대차계약 대상이 아닙니다.",
-    ):
-        super().__init__(detail=detail)
-
-
 # ==== 403 Forbidden ====
 class NestPermissionException(ForbiddenException):
     """대상 둥지에 대한 권한이 없는 경우 발생합니다."""
@@ -79,15 +69,6 @@ class NestChecklistAlreadyInitializedException(ConflictException):
 
 
 # ==== 500 Internal Server Error ====
-class NestAddressProviderException(InternalServerErrorException):
-    """
-    행정안전부 주소 API 호출 중 네트워크 오류 또는 비정상 응답이 발생했을 때 발생합니다.
-    """
-
-    def __init__(self, detail: str = "주소 제공 서비스 요청에 실패했습니다."):
-        super().__init__(detail=detail)
-
-
 class NestBuildingLedgerException(InternalServerErrorException):
     """건축물대장 API 호출 또는 응답 처리에 실패한 경우 발생합니다."""
 
