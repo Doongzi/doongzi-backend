@@ -1,7 +1,7 @@
 import uuid
 from datetime import datetime, timezone
 from typing import AsyncGenerator
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 import pytest_asyncio
@@ -10,6 +10,10 @@ from httpx import ASGITransport, AsyncClient
 
 from app.core.security import create_access_token
 from app.db.session import get_db
+from app.domains.nest.exceptions import (
+    NestBuildingLedgerException,
+    NestTypeItemNotFoundException,
+)
 from app.main import app
 from app.models.enums import PropertyTypeEnum
 
@@ -380,3 +384,164 @@ async def test_delete_nest_forbidden(client: AsyncClient):
     resp = await client.delete(f"{NEST_URL}/{nest.id}", headers=headers)
 
     assert resp.status_code == status.HTTP_403_FORBIDDEN
+
+
+# ---------------------------------------------------------------------------
+# POST /api/v1/nests — 생성
+# ---------------------------------------------------------------------------
+
+
+def _mock_db_for_create(property_type: PropertyTypeEnum = PropertyTypeEnum.APARTMENT):
+    """create_nest용 DB mock 생성.
+
+    _get_property_type_id의 execute → scalar_one_or_none = 1 을 반환하고,
+    flush side_effect로 id·created_at 세팅,
+    refresh side_effect로 nest.property_type을 세팅합니다.
+
+    SQLAlchemy column default(id, created_at)는 실제 DB flush 시에 적용되므로
+    mock 환경에서는 flush side_effect로 직접 세팅해야 합니다.
+    """
+    mock_db = AsyncMock()
+
+    mock_result = MagicMock()
+    mock_result.scalar_one_or_none.return_value = 1
+    mock_db.execute.return_value = mock_result
+
+    added_objects: list = []
+
+    mock_db.add = MagicMock(side_effect=added_objects.append)
+
+    async def _mock_flush():
+        for obj in added_objects:
+            if not getattr(obj, "id", None):
+                obj.id = uuid.uuid4()
+            if not getattr(obj, "created_at", None):
+                obj.created_at = NOW
+
+    mock_db.flush = AsyncMock(side_effect=_mock_flush)
+
+    async def _mock_refresh(obj, attribute_names=None):
+        obj.property_type = _FakePropertyType(property_type)
+
+    mock_db.refresh.side_effect = _mock_refresh
+
+    async def _override():
+        yield mock_db
+
+    return _override, mock_db
+
+
+@pytest.mark.asyncio
+async def test_create_nest_success(client: AsyncClient):
+    """둥지 생성 성공 (201). 건축물대장 API·체크리스트 초기화·Celery dispatch 모킹."""
+    headers, _ = _auth_headers()
+
+    override, mock_db = _mock_db_for_create(PropertyTypeEnum.APARTMENT)
+    app.dependency_overrides[get_db] = override
+
+    with (
+        patch(
+            "app.domains.nest.service.fetch_and_resolve_property_type",
+            new_callable=AsyncMock,
+            return_value=(PropertyTypeEnum.APARTMENT, {"raw": "data"}),
+        ),
+        patch(
+            "app.domains.nest.service.initialize_checklist_for_nest",
+            new_callable=AsyncMock,
+            return_value=[],
+        ),
+        patch(
+            "app.domains.checklist.services.issuance_service.request_issuance",
+            new_callable=AsyncMock,
+        ),
+    ):
+        resp = await client.post(
+            NEST_URL,
+            headers=headers,
+            json={
+                "name": "새 둥지",
+                "address_road": "서울특별시 강남구 테헤란로 123",
+                "address_detail": "101동 201호",
+                "deposit": 50000000,
+                "rent": 500000,
+            },
+        )
+
+    assert resp.status_code == status.HTTP_201_CREATED
+    data = resp.json()["data"]
+    assert data["name"] == "새 둥지"
+    assert data["property_type"] == "APARTMENT"
+    assert data["address_road"] == "서울특별시 강남구 테헤란로 123"
+    assert data["deposit"] == 50000000
+    mock_db.commit.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_create_nest_building_ledger_failure(client: AsyncClient):
+    """건축물대장 API 실패 시 500."""
+    headers, _ = _auth_headers()
+
+    override, _ = _mock_db_for_create()
+    app.dependency_overrides[get_db] = override
+
+    with patch(
+        "app.domains.nest.service.fetch_and_resolve_property_type",
+        new_callable=AsyncMock,
+        side_effect=NestBuildingLedgerException(),
+    ):
+        resp = await client.post(
+            NEST_URL,
+            headers=headers,
+            json={
+                "name": "새 둥지",
+                "address_road": "서울특별시 강남구 테헤란로 123",
+            },
+        )
+
+    assert resp.status_code == status.HTTP_500_INTERNAL_SERVER_ERROR
+
+
+@pytest.mark.asyncio
+async def test_create_nest_checklist_not_found(client: AsyncClient):
+    """주택유형에 매핑된 체크리스트 항목 없을 시 404."""
+    headers, _ = _auth_headers()
+
+    override, _ = _mock_db_for_create()
+    app.dependency_overrides[get_db] = override
+
+    with (
+        patch(
+            "app.domains.nest.service.fetch_and_resolve_property_type",
+            new_callable=AsyncMock,
+            return_value=(PropertyTypeEnum.APARTMENT, {"raw": "data"}),
+        ),
+        patch(
+            "app.domains.nest.service.initialize_checklist_for_nest",
+            new_callable=AsyncMock,
+            side_effect=NestTypeItemNotFoundException(),
+        ),
+    ):
+        resp = await client.post(
+            NEST_URL,
+            headers=headers,
+            json={
+                "name": "새 둥지",
+                "address_road": "서울특별시 강남구 테헤란로 123",
+            },
+        )
+
+    assert resp.status_code == status.HTTP_404_NOT_FOUND
+
+
+@pytest.mark.asyncio
+async def test_create_nest_no_auth(client: AsyncClient):
+    """인증 없이 둥지 생성 시 401."""
+    resp = await client.post(
+        NEST_URL,
+        json={
+            "name": "새 둥지",
+            "address_road": "서울특별시 강남구 테헤란로 123",
+        },
+    )
+
+    assert resp.status_code == status.HTTP_401_UNAUTHORIZED

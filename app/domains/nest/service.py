@@ -9,8 +9,10 @@ from sqlalchemy.orm import selectinload
 
 from app.core.config import get_settings
 from app.domains.nest.exceptions import (
+    NestChecklistAlreadyInitializedException,
     NestNotFoundException,
     NestPermissionException,
+    NestTypeItemNotFoundException,
     PropertyTypeNotFoundException,
 )
 from app.domains.nest.schemas import (
@@ -23,8 +25,9 @@ from app.domains.nest.schemas import (
 from app.domains.nest.utils import NestJusoAddressValidator
 from app.domains.nest.utils.building_ledger import fetch_and_resolve_property_type
 from app.models.analysis import File
+from app.models.checklist import ChecklistStatus
 from app.models.enums import DocumentTypeEnum, PropertyTypeEnum
-from app.models.nest import Nest, PropertyType
+from app.models.nest import Nest, PropertyType, TypeItemMapping
 
 logger = logging.getLogger("nest.service")
 
@@ -90,6 +93,9 @@ async def _get_property_type_id(
 
     Exception:
         PropertyTypeNotFoundException(404): 해당 enum에 매핑된 레코드가 없는 경우
+
+    Description:
+        PropertyTypeEnum 값으로 property_type 테이블을 조회하여 PK를 반환합니다.
     """
     result = await db.execute(
         select(PropertyType.id).where(PropertyType.code == property_type_enum)
@@ -107,6 +113,12 @@ def _to_nest_data(nest: Nest) -> NestData:
 
     Output:
         NestData: API 응답용 Pydantic 스키마
+
+    Exception:
+        없음
+
+    Description:
+        Nest ORM 객체를 NestData Pydantic 스키마로 변환합니다.
     """
     return NestData(
         id=nest.id,
@@ -122,6 +134,51 @@ def _to_nest_data(nest: Nest) -> NestData:
         created_at=nest.created_at,
         updated_at=nest.updated_at,
     )
+
+
+async def initialize_checklist_for_nest(
+    db: AsyncSession,
+    nest_id: uuid.UUID,
+    type_id: int,
+) -> list[ChecklistStatus]:
+    """
+    Input:
+        db (AsyncSession): 비동기 DB 세션
+        nest_id (uuid.UUID): 체크리스트를 초기화할 둥지 ID
+        type_id (int): 주택 유형 ID
+
+    Output:
+        list[ChecklistStatus]: 생성된 ChecklistStatus 목록
+
+    Exception:
+        NestChecklistAlreadyInitializedException(409): 해당 둥지에 체크리스트가 이미 존재할 경우
+        NestTypeItemNotFoundException(404): 해당 주택 유형에 매핑된 항목이 없을 경우
+
+    Description:
+        type_id에 매핑된 ChecklistItem들을 TypeItemMapping에서 조회하여
+        ChecklistStatus 레코드로 복제·초기화합니다. commit은 호출부 책임입니다.
+    """
+    existing = await db.scalar(
+        select(ChecklistStatus).where(ChecklistStatus.nest_id == nest_id).limit(1)
+    )
+    if existing is not None:
+        raise NestChecklistAlreadyInitializedException()
+
+    mappings = (
+        await db.scalars(
+            select(TypeItemMapping).where(TypeItemMapping.type_id == type_id)
+        )
+    ).all()
+    if not mappings:
+        raise NestTypeItemNotFoundException()
+
+    statuses = [
+        ChecklistStatus(nest_id=nest_id, item_id=mapping.item_id, is_checked=False)
+        for mapping in mappings
+    ]
+    db.add_all(statuses)
+    await db.flush()
+    return statuses
 
 
 # ---------------------------------------------------------------------------
@@ -197,14 +254,18 @@ async def create_nest(
         NestData: 생성된 둥지 정보
 
     Exception:
-        InternalServerErrorException(500): 건축물대장 API 호출 실패
+        NestBuildingLedgerException(500): 건축물대장 API 호출 실패
         PropertyTypeNotFoundException(404): 주택유형 시드 데이터 없음
+        NestTypeItemNotFoundException(404): 주택유형에 매핑된 체크리스트 항목 없음
 
     Description:
         1. 건축물대장 API로 주택유형 자동 결정 (비주거용은 OTHERS)
         2. PropertyType 테이블에서 type_id 조회
-        3. Nest + File(LEDGER, ocr_text=raw_response) INSERT (한 트랜잭션)
-        4. commit 후 Celery 건축물대장 PDF 발급 dispatch (fire-and-forget)
+        3. Nest INSERT
+        4. 체크리스트 초기화 (주택유형에 매핑된 ChecklistStatus 생성)
+        5. File(LEDGER, ocr_text=raw_response) INSERT
+        6. commit (한 트랜잭션)
+        7. Celery 건축물대장 PDF 발급 dispatch (fire-and-forget)
     """
     settings = get_settings()
 
@@ -236,7 +297,10 @@ async def create_nest(
     db.add(nest)
     await db.flush()  # nest.id 확보 (File FK용)
 
-    # 4) File INSERT (LEDGER, s3_url=NULL, ocr_text=건축물대장 원본 응답)
+    # 4) 체크리스트 초기화
+    await initialize_checklist_for_nest(db, nest.id, type_id)
+
+    # 5) File INSERT (LEDGER, s3_url=NULL, ocr_text=건축물대장 원본 응답)
     file_record = File(
         nest_id=nest.id,
         document_type=DocumentTypeEnum.LEDGER,
@@ -245,11 +309,11 @@ async def create_nest(
     )
     db.add(file_record)
 
-    # 5) 한 트랜잭션으로 commit
+    # 6) 한 트랜잭션으로 commit
     await db.commit()
     await db.refresh(nest, attribute_names=["property_type"])
 
-    # 6) Celery dispatch (fire-and-forget, 실패해도 둥지 생성 유지)
+    # 7) Celery dispatch (fire-and-forget, 실패해도 둥지 생성 유지)
     try:
         from app.domains.checklist.services.issuance_service import request_issuance
 
@@ -280,6 +344,10 @@ async def update_nest(
         NestNotFoundException(404): 둥지가 존재하지 않는 경우
         NestPermissionException(403): 소유권이 없는 경우
         PropertyTypeNotFoundException(404): 유효하지 않은 주택유형 코드
+
+    Description:
+        인증된 사용자가 소유한 둥지의 정보를 수정합니다.
+        property_type 변경 시 PropertyType 테이블에서 type_id를 재조회합니다.
     """
     result = await db.execute(
         select(Nest).options(selectinload(Nest.property_type)).where(Nest.id == nest_id)
