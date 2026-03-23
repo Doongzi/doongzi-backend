@@ -7,7 +7,10 @@ import pytest
 from httpx import AsyncClient
 
 from app.core.security import create_access_token
-from app.domains.checklist.exceptions import NestNotFoundException, NestPermissionException
+from app.domains.checklist.exceptions import (
+    NestNotFoundException,
+    NestPermissionException,
+)
 from app.models.enums import PriorityEnum, StageEnum
 
 
@@ -130,7 +133,9 @@ async def test_get_checklist_passes_correct_ids_to_service(client: AsyncClient) 
 
 
 @pytest.mark.asyncio
-async def test_get_checklist_returns_404_when_nest_not_found(client: AsyncClient) -> None:
+async def test_get_checklist_returns_404_when_nest_not_found(
+    client: AsyncClient,
+) -> None:
     """
     Input:
         client (AsyncClient): Redis 의존성이 교체된 HTTP 테스트 클라이언트
@@ -154,7 +159,9 @@ async def test_get_checklist_returns_404_when_nest_not_found(client: AsyncClient
 
 
 @pytest.mark.asyncio
-async def test_get_checklist_returns_403_when_permission_denied(client: AsyncClient) -> None:
+async def test_get_checklist_returns_403_when_permission_denied(
+    client: AsyncClient,
+) -> None:
     """
     Input:
         client (AsyncClient): Redis 의존성이 교체된 HTTP 테스트 클라이언트

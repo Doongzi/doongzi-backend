@@ -199,7 +199,9 @@ async def test_get_checklist_integration_reflects_is_checked(
 
     response = await client_with_db.get(_url(nest.id), headers=_auth_headers(user.id))
 
-    data = {str(item["item_id"]): item["is_checked"] for item in response.json()["data"]}
+    data = {
+        str(item["item_id"]): item["is_checked"] for item in response.json()["data"]
+    }
     assert data[str(s1.item_id)] is False
     assert data[str(s2.item_id)] is True
 
