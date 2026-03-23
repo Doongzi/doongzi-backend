@@ -40,6 +40,7 @@ test:
 
 # 더미 데이터 주입
 seed:
+	MSYS_NO_PATHCONV=1 docker compose $(ENV_FILE) $(COMPOSE_BASE) $(COMPOSE_LOCAL) exec app sh -lc 'cd /app && uv run python -m scripts.seed_checklist'
 	MSYS_NO_PATHCONV=1 docker compose $(ENV_FILE) $(COMPOSE_BASE) $(COMPOSE_LOCAL) exec app sh -lc 'cd /app && uv run python -m scripts.create_dummy_nest'
 
 # 청소 (컨테이너, 볼륨, 이미지 찌꺼기 제거)

@@ -6,11 +6,8 @@ from sqlalchemy import case, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import InternalServerErrorException
-from app.domains.checklist.exceptions import (
-    IssuanceTaskNotFoundException,
-    NestNotFoundException,
-    NestPermissionException,
-)
+from app.domains.checklist.exceptions import IssuanceTaskNotFoundException
+from app.domains.nest.exceptions import NestNotFoundException, NestPermissionException
 from app.domains.checklist.tasks import issue_ledger_task, issue_registry_task
 from app.models.enums import DocumentTypeEnum, IssuanceErrorCodeEnum, TaskStatusEnum
 from app.models.issuance import IssuanceTask
