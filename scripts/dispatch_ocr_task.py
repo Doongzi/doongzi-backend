@@ -17,7 +17,12 @@ from app.core.celery_app import celery_app
 from app.core.security import get_password_hash
 from app.db.session import async_session_factory
 from app.models.analysis import File
-from app.models.enums import DocumentTypeEnum, PropertyTypeEnum, ProviderEnum, TaskStatusEnum
+from app.models.enums import (
+    DocumentTypeEnum,
+    PropertyTypeEnum,
+    ProviderEnum,
+    TaskStatusEnum,
+)
 from app.models.nest import Nest, PropertyType
 from app.models.ocr import OcrTask
 from app.models.user import User
@@ -129,7 +134,9 @@ async def main() -> None:
         ocr_task_id = ocr_task.id
         file_id = file_record.id
         elapsed = 0
-        print(f"워커 처리 대기 중... (최대 {POLL_TIMEOUT_SEC}초, {POLL_INTERVAL_SEC}초 간격)")
+        print(
+            f"워커 처리 대기 중... (최대 {POLL_TIMEOUT_SEC}초, {POLL_INTERVAL_SEC}초 간격)"
+        )
         while elapsed < POLL_TIMEOUT_SEC:
             await asyncio.sleep(POLL_INTERVAL_SEC)
             elapsed += POLL_INTERVAL_SEC
@@ -149,7 +156,9 @@ async def main() -> None:
         if ocr_task.status == TaskStatusEnum.SUCCESS:
             print("=== 결과: SUCCESS ===")
             file_result = await session.get(File, file_id)
-            print(f"ocr_text 저장 여부: {'있음' if file_result and file_result.ocr_text else '없음'}")
+            print(
+                f"ocr_text 저장 여부: {'있음' if file_result and file_result.ocr_text else '없음'}"
+            )
         elif ocr_task.status == TaskStatusEnum.FAILED:
             print("=== 결과: FAILED ===")
             print(f"error_code: {ocr_task.error_code}")
