@@ -44,6 +44,14 @@ def test_issue_registry_task_success_flow() -> None:
         patch(
             "app.domains.checklist.tasks.celery_app.send_task",
         ) as mock_send_task,
+        patch(
+            "app.domains.checklist.tasks._create_pending_ocr_task",
+            new=AsyncMock(return_value=uuid.uuid4()),
+        ) as mock_create_pending,
+        patch(
+            "app.domains.checklist.tasks._update_ocr_celery_task_id",
+            new=AsyncMock(),
+        ) as mock_update_celery_id,
     ):
         issue_registry_task.run(issuance_task_id)
 
@@ -65,11 +73,13 @@ def test_issue_registry_task_success_flow() -> None:
         DocumentTypeEnum.REGISTRY,
         "issuance/test/registry.pdf",
     )
+    mock_create_pending.assert_awaited_once_with(nest_id, file_id)
     mock_send_task.assert_called_once_with(
         "ocr.process_registry_document",
         kwargs={"file_id": str(file_id), "s3_key": "issuance/test/registry.pdf"},
         queue="ocr",
     )
+    mock_update_celery_id.assert_awaited_once()
     mock_bot.quit.assert_called_once()
 
 
@@ -208,12 +218,22 @@ def test_issue_registry_task_ocr_dispatch_failure_does_not_affect_issuance_succe
             "app.domains.checklist.tasks._mark_failure",
             new=AsyncMock(),
         ) as mock_mark_failure,
+        patch(
+            "app.domains.checklist.tasks._create_pending_ocr_task",
+            new=AsyncMock(return_value=uuid.uuid4()),
+        ),
+        patch(
+            "app.domains.checklist.tasks._mark_ocr_dispatch_failed",
+            new=AsyncMock(),
+        ) as mock_mark_ocr_failed,
+        patch("app.domains.checklist.tasks.asyncio.sleep", new=AsyncMock()),
     ):
         issue_registry_task.run(issuance_task_id)
 
     mock_save_success.assert_awaited_once()
-    mock_send_task.assert_called_once()
+    assert mock_send_task.call_count == 3  # 최초 1회 + 재시도 2회
     mock_mark_failure.assert_not_called()
+    mock_mark_ocr_failed.assert_awaited_once()
     mock_bot.quit.assert_called_once()
 
 

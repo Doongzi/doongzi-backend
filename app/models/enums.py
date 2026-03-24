@@ -82,3 +82,10 @@ class IssuanceErrorCodeEnum(KoreanEnum):
     SAVE_FAILED = ("SAVE_FAILED", "발급 결과 저장 실패")
     DISPATCH_FAILED = ("DISPATCH_FAILED", "발급 태스크 전송 실패")
     UNKNOWN = ("UNKNOWN", "알 수 없는 오류")
+
+
+class OcrErrorCodeEnum(KoreanEnum):
+    DISPATCH_FAILED = ("DISPATCH_FAILED", "OCR 태스크 전송 실패")
+    OCR_FAILED = ("OCR_FAILED", "OCR 처리 실패")
+    SAVE_FAILED = ("SAVE_FAILED", "OCR 결과 저장 실패")
+    UNKNOWN = ("UNKNOWN", "알 수 없는 오류")
