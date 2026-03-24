@@ -35,9 +35,9 @@ class OcrTask(Base, TimestampMixin):
     nest_id: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("nest.id", ondelete="CASCADE")
     )
-    # OCR 대상 파일. 파일 삭제 시 참조만 해제 (SET NULL)
+    # OCR 대상 파일. 파일 삭제 시 OCR 태스크도 함께 삭제
     file_id: Mapped[uuid.UUID] = mapped_column(
-        ForeignKey("file.id", ondelete="SET NULL")
+        ForeignKey("file.id", ondelete="CASCADE")
     )
     # Redis 큐 발행 후 저장 (발행 전에는 None)
     celery_task_id: Mapped[str | None] = mapped_column(String(255))
