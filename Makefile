@@ -38,6 +38,10 @@ down:
 test:
 	docker compose $(ENV_FILE) $(COMPOSE_BASE) $(COMPOSE_LOCAL) exec app pytest tests/
 
+# OCR 작업 테스트 발행 (Redis 큐 직접 발행 + OcrTask PENDING 생성)
+dispatch-ocr-task:
+	docker compose $(ENV_FILE) $(COMPOSE_BASE) $(COMPOSE_LOCAL) exec app uv run python -m scripts.dispatch_ocr_task
+
 # 더미 데이터 주입
 seed:
 	MSYS_NO_PATHCONV=1 docker compose $(ENV_FILE) $(COMPOSE_BASE) $(COMPOSE_LOCAL) exec app sh -lc 'cd /app && uv run python -m scripts.seed_checklist'
