@@ -106,22 +106,29 @@ async def main() -> None:
         await session.flush()
         print(f"File 레코드 생성: file_id={file_record.id}")
 
-        # 5. Redis 큐 발행
-        result = celery_app.send_task(
-            "ocr.process_registry_document",
-            kwargs={"file_id": str(file_record.id), "s3_key": S3_KEY},
-            queue="ocr",
-        )
-        print(f"Redis 큐 발행 완료: celery_task_id={result.id}")
-
-        # 6. OcrTask(PENDING) 생성
+        # 5. OcrTask(PENDING) 먼저 생성
         ocr_task = OcrTask(
             nest_id=nest.id,
             file_id=file_record.id,
-            celery_task_id=result.id,
             status=TaskStatusEnum.PENDING,
         )
         session.add(ocr_task)
+        await session.flush()
+
+        # 6. Redis 큐 발행
+        try:
+            result = celery_app.send_task(
+                "ocr.process_registry_document",
+                kwargs={"file_id": str(file_record.id), "s3_key": S3_KEY},
+                queue="ocr",
+            )
+            ocr_task.celery_task_id = result.id
+            print(f"Redis 큐 발행 완료: celery_task_id={result.id}")
+        except Exception as e:
+            print(f"Redis 큐 발행 실패: {e}")
+            await session.rollback()
+            return
+
         await session.commit()
 
         print()

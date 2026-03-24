@@ -26,7 +26,7 @@ from app.domains.checklist.utils.building_ledger.building_ledger_issuance import
     BuildingLedgerBot,
 )
 from app.models.analysis import File
-from app.models.enums import DocumentTypeEnum, IssuanceErrorCodeEnum, TaskStatusEnum
+from app.models.enums import DocumentTypeEnum, IssuanceErrorCodeEnum, OcrErrorCodeEnum, TaskStatusEnum
 from app.models.issuance import IssuanceTask
 from app.models.nest import Nest
 from app.models.ocr import OcrTask
@@ -335,16 +335,57 @@ class AnalysisTask(Task):
             )
 
 
-async def _create_ocr_task(
+async def _create_pending_ocr_task(
     nest_id: uuid.UUID,
     file_id: uuid.UUID,
-    celery_task_id: str,
-) -> None:
+) -> uuid.UUID:
     """
     Input:
         - nest_id (uuid.UUID): OCR 태스크가 속한 Nest ID
         - file_id (uuid.UUID): OCR 대상 File ID
-        - celery_task_id (str): Redis 큐에 발행된 Celery task ID
+
+    Output:
+        - uuid.UUID: 생성되거나 재사용된 OcrTask ID
+
+    Exception:
+        - 없음
+
+    Description:
+        - Redis 큐 발행 전 OcrTask를 PENDING 상태로 먼저 생성합니다.
+        - 동일 file_id에 대한 기존 OcrTask가 있으면 PENDING으로 reset합니다.
+        - 없으면 새 행을 생성합니다.
+    """
+    session_factory = _get_task_session_factory()
+    async with session_factory() as session:
+        result = await session.execute(
+            select(OcrTask).where(OcrTask.file_id == file_id)
+        )
+        ocr_task = result.scalar_one_or_none()
+
+        if ocr_task is not None:
+            ocr_task.status = TaskStatusEnum.PENDING
+            ocr_task.celery_task_id = None
+            ocr_task.error_code = None
+        else:
+            ocr_task = OcrTask(
+                nest_id=nest_id,
+                file_id=file_id,
+                status=TaskStatusEnum.PENDING,
+            )
+            session.add(ocr_task)
+
+        await session.commit()
+        return ocr_task.id
+
+
+async def _update_ocr_celery_task_id(
+    ocr_task_id: uuid.UUID,
+    celery_task_id: str,
+) -> None:
+    """
+    Input:
+        - ocr_task_id (uuid.UUID): 업데이트할 OcrTask ID
+        - celery_task_id (str): Redis 큐 발행 후 받은 Celery task ID
 
     Output:
         - None
@@ -353,17 +394,44 @@ async def _create_ocr_task(
         - 없음
 
     Description:
-        - Redis 큐 발행 성공 후 OcrTask를 PENDING 상태로 생성합니다.
+        - Redis 큐 발행 성공 후 OcrTask에 celery_task_id를 저장합니다.
     """
     session_factory = _get_task_session_factory()
     async with session_factory() as session:
-        ocr_task = OcrTask(
-            nest_id=nest_id,
-            file_id=file_id,
-            celery_task_id=celery_task_id,
-            status=TaskStatusEnum.PENDING,
+        result = await session.execute(
+            select(OcrTask).where(OcrTask.id == ocr_task_id)
         )
-        session.add(ocr_task)
+        ocr_task = result.scalar_one_or_none()
+        if ocr_task is None:
+            return
+        ocr_task.celery_task_id = celery_task_id
+        await session.commit()
+
+
+async def _mark_ocr_dispatch_failed(ocr_task_id: uuid.UUID) -> None:
+    """
+    Input:
+        - ocr_task_id (uuid.UUID): 실패 처리할 OcrTask ID
+
+    Output:
+        - None
+
+    Exception:
+        - 없음
+
+    Description:
+        - Redis 큐 발행 재시도 모두 실패 시 OcrTask를 DISPATCH_FAILED로 마킹합니다.
+    """
+    session_factory = _get_task_session_factory()
+    async with session_factory() as session:
+        result = await session.execute(
+            select(OcrTask).where(OcrTask.id == ocr_task_id)
+        )
+        ocr_task = result.scalar_one_or_none()
+        if ocr_task is None:
+            return
+        ocr_task.status = TaskStatusEnum.FAILED
+        ocr_task.error_code = OcrErrorCodeEnum.DISPATCH_FAILED
         await session.commit()
 
 
@@ -473,25 +541,39 @@ async def _issue_registry_task_async(issuance_task_id: uuid.UUID) -> None:
                 s3_key,
             )
 
-            try:
-                result = celery_app.send_task(
-                    "ocr.process_registry_document",
-                    kwargs={"file_id": str(file_id), "s3_key": s3_key},
-                    queue="ocr",
-                )
-                await _create_ocr_task(nest_uuid, file_id, result.id)
-                logger.info(
-                    "OCR task queued: issuance_task_id=%s, file_id=%s, s3_key=%s",
-                    issuance_task_id,
-                    file_id,
-                    s3_key,
-                )
-            except Exception:
-                logger.exception(
-                    "OCR task dispatch failed: issuance_task_id=%s, file_id=%s",
-                    issuance_task_id,
-                    file_id,
-                )
+            ocr_task_id = await _create_pending_ocr_task(nest_uuid, file_id)
+            for attempt in range(3):
+                try:
+                    result = celery_app.send_task(
+                        "ocr.process_registry_document",
+                        kwargs={"file_id": str(file_id), "s3_key": s3_key},
+                        queue="ocr",
+                    )
+                    await _update_ocr_celery_task_id(ocr_task_id, result.id)
+                    logger.info(
+                        "OCR task queued: issuance_task_id=%s, file_id=%s, ocr_task_id=%s",
+                        issuance_task_id,
+                        file_id,
+                        ocr_task_id,
+                    )
+                    break
+                except Exception:
+                    if attempt < 2:
+                        logger.warning(
+                            "OCR task dispatch failed, retrying (%d/2): issuance_task_id=%s, file_id=%s",
+                            attempt + 1,
+                            issuance_task_id,
+                            file_id,
+                        )
+                        await asyncio.sleep(2)
+                    else:
+                        await _mark_ocr_dispatch_failed(ocr_task_id)
+                        logger.exception(
+                            "OCR task dispatch failed after retries: issuance_task_id=%s, file_id=%s, ocr_task_id=%s",
+                            issuance_task_id,
+                            file_id,
+                            ocr_task_id,
+                        )
         finally:
             _quit_bot_safely(bot, issuance_task_id)
 
