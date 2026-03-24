@@ -7,9 +7,10 @@ from app.core.dependencies import get_current_user_uuid
 from app.core.s3 import generate_presigned_url
 from app.core.schemas import BaseResponse
 from app.db.session import get_db
-from app.domains.checklist.schemas import IssuanceData, IssuanceStatusData
+from app.domains.checklist.schemas import IssuanceData, IssuanceStatusData, OcrStatusData
 from app.domains.checklist.services.issuance_service import (
     get_issuance_status,
+    get_ocr_status,
     request_issuance,
 )
 from app.models.analysis import File as FileModel
@@ -165,6 +166,53 @@ async def issue_ledger(
             task_id=issuance_task.id,
             status=issuance_task.status,
         ),
+    )
+
+
+@router.get(
+    "/registry/ocr/{taskId}",
+    response_model=BaseResponse[OcrStatusData],
+    status_code=status.HTTP_200_OK,
+)
+async def get_registry_ocr_status(
+    nestId: uuid.UUID,
+    taskId: uuid.UUID,
+    db: AsyncSession = Depends(get_db),
+    user_id: uuid.UUID = Depends(get_current_user_uuid),
+) -> BaseResponse[OcrStatusData]:
+    """
+    Input:
+        nestId (uuid.UUID): 조회 대상 둥지 ID
+        taskId (uuid.UUID): 조회할 OCR 태스크 ID
+        db (AsyncSession): 비동기 데이터베이스 세션
+        user_id (uuid.UUID): JWT access token에서 추출한 현재 사용자 ID
+
+    Output:
+        BaseResponse[OcrStatusData]: OCR 태스크 ID, 상태, 에러 코드를 담은 응답
+
+    Exception:
+        MissingTokenException(401): Authorization 헤더가 없는 경우
+        WrongTokenTypeException(401): refresh token을 전달한 경우
+        InvalidTokenException(401): 토큰이 유효하지 않거나 UUID 형식이 아닌 경우
+        OcrTaskNotFoundException(404): task_id가 없거나 nest_id와 일치하지 않는 경우
+        NestPermissionException(403): 요청 사용자가 둥지 소유자가 아닌 경우
+
+    Description:
+        - 등기부등본 OCR 태스크의 현재 상태를 조회합니다.
+    """
+    ocr_task = await get_ocr_status(
+        db=db,
+        nest_id=nestId,
+        task_id=taskId,
+        user_id=user_id,
+    )
+
+    return BaseResponse(
+        data=OcrStatusData(
+            task_id=ocr_task.id,
+            status=ocr_task.status,
+            error_code=ocr_task.error_code,
+        )
     )
 
 

@@ -34,6 +34,20 @@ class IssuanceStatusData(BaseModel):
     error_code: str | None = None
 
 
+class OcrStatusData(BaseModel):
+    """
+    OCR 상태 조회 응답 스키마입니다.
+
+    Description:
+        - GET /nests/{nestId}/analysis/registry/ocr/{taskId} 응답에 사용합니다.
+        - FAILED 시 error_code가 채워집니다.
+    """
+
+    task_id: uuid.UUID
+    status: TaskStatusEnum
+    error_code: str | None = None
+
+
 class ChecklistItemData(BaseModel):
     """
     체크리스트 항목 응답 스키마입니다.

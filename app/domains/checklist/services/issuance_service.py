@@ -6,7 +6,11 @@ from sqlalchemy import case, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import InternalServerErrorException
-from app.domains.checklist.exceptions import IssuanceTaskNotFoundException
+from app.domains.checklist.exceptions import (
+    IssuanceTaskNotFoundException,
+    OcrTaskNotFoundException,
+)
+from app.models.ocr import OcrTask
 from app.domains.nest.exceptions import NestNotFoundException, NestPermissionException
 from app.domains.checklist.tasks import issue_ledger_task, issue_registry_task
 from app.models.enums import DocumentTypeEnum, IssuanceErrorCodeEnum, TaskStatusEnum
@@ -239,3 +243,45 @@ async def get_issuance_status(
         raise NestPermissionException()
 
     return issuance_task
+
+
+async def get_ocr_status(
+    db: AsyncSession,
+    nest_id: uuid.UUID,
+    task_id: uuid.UUID,
+    user_id: uuid.UUID,
+) -> OcrTask:
+    """
+    Input:
+        - db (AsyncSession): 데이터베이스 비동기 세션
+        - nest_id (uuid.UUID): OCR 대상 둥지 ID
+        - task_id (uuid.UUID): 조회할 OCR 작업 ID
+        - user_id (uuid.UUID): 조회 요청 사용자 ID
+
+    Output:
+        - OcrTask: 조회된 OCR 작업 레코드
+
+    Exception:
+        - OcrTaskNotFoundException(404): task_id가 없거나 nest_id와 일치하지 않는 경우
+        - NestPermissionException(403): 요청 사용자가 둥지 소유자가 아닌 경우
+
+    Description:
+        - `task_id`, `nest_id`가 일치하는 OCR 작업을 조회합니다.
+        - 작업 존재 확인 후 둥지 소유 권한을 검증해 다른 사용자의 상태 조회를 차단합니다.
+    """
+    result = await db.execute(
+        select(OcrTask).where(
+            OcrTask.id == task_id,
+            OcrTask.nest_id == nest_id,
+        )
+    )
+    ocr_task = result.scalar_one_or_none()
+
+    if not ocr_task:
+        raise OcrTaskNotFoundException()
+
+    nest = await db.get(Nest, nest_id)
+    if not nest or nest.user_id != user_id:
+        raise NestPermissionException()
+
+    return ocr_task
