@@ -71,9 +71,9 @@ async def test_request_issuance_registry_success(db_session: AsyncSession) -> No
     nest = await _create_nest(db_session, user.id)
 
     with patch(
-        "app.domains.checklist.tasks.issue_registry_task.delay",
+        "app.domains.checklist.services.issuance_service.celery_app.send_task",
         return_value=SimpleNamespace(id="celery-registry-123"),
-    ) as mock_delay:
+    ) as mock_send:
         issuance_task = await request_issuance(
             db=db_session,
             nest_id=nest.id,
@@ -84,7 +84,10 @@ async def test_request_issuance_registry_success(db_session: AsyncSession) -> No
     assert issuance_task.status == TaskStatusEnum.PENDING
     assert issuance_task.document_type == DocumentTypeEnum.REGISTRY
     assert issuance_task.celery_task_id == "celery-registry-123"
-    mock_delay.assert_called_once_with(str(issuance_task.id))
+    mock_send.assert_called_once_with(
+        "checklist.issue_registry_task",
+        args=[str(issuance_task.id)],
+    )
 
     saved = await db_session.get(IssuanceTask, issuance_task.id)
     assert saved is not None
@@ -105,7 +108,7 @@ async def test_request_issuance_reuses_active_task(db_session: AsyncSession) -> 
     db_session.add(existing_task)
     await db_session.commit()
 
-    with patch("app.domains.checklist.tasks.issue_registry_task.delay") as mock_delay:
+    with patch("app.domains.checklist.services.issuance_service.celery_app.send_task") as mock_send:
         issuance_task = await request_issuance(
             db=db_session,
             nest_id=nest.id,
@@ -114,7 +117,7 @@ async def test_request_issuance_reuses_active_task(db_session: AsyncSession) -> 
         )
 
     assert issuance_task.id == existing_task.id
-    mock_delay.assert_not_called()
+    mock_send.assert_not_called()
 
     result = await db_session.execute(
         select(IssuanceTask).where(IssuanceTask.nest_id == nest.id)
@@ -131,7 +134,7 @@ async def test_request_issuance_marks_failed_when_dispatch_fails(
     nest = await _create_nest(db_session, user.id)
 
     with patch(
-        "app.domains.checklist.tasks.issue_ledger_task.delay",
+        "app.domains.checklist.services.issuance_service.celery_app.send_task",
         side_effect=RuntimeError("broker down"),
     ):
         with pytest.raises(InternalServerErrorException):
