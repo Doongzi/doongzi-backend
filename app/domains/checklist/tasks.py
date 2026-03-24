@@ -26,7 +26,12 @@ from app.domains.checklist.utils.building_ledger.building_ledger_issuance import
     BuildingLedgerBot,
 )
 from app.models.analysis import File
-from app.models.enums import DocumentTypeEnum, IssuanceErrorCodeEnum, OcrErrorCodeEnum, TaskStatusEnum
+from app.models.enums import (
+    DocumentTypeEnum,
+    IssuanceErrorCodeEnum,
+    OcrErrorCodeEnum,
+    TaskStatusEnum,
+)
 from app.models.issuance import IssuanceTask
 from app.models.nest import Nest
 from app.models.ocr import OcrTask
@@ -398,9 +403,7 @@ async def _update_ocr_celery_task_id(
     """
     session_factory = _get_task_session_factory()
     async with session_factory() as session:
-        result = await session.execute(
-            select(OcrTask).where(OcrTask.id == ocr_task_id)
-        )
+        result = await session.execute(select(OcrTask).where(OcrTask.id == ocr_task_id))
         ocr_task = result.scalar_one_or_none()
         if ocr_task is None:
             return
@@ -424,9 +427,7 @@ async def _mark_ocr_dispatch_failed(ocr_task_id: uuid.UUID) -> None:
     """
     session_factory = _get_task_session_factory()
     async with session_factory() as session:
-        result = await session.execute(
-            select(OcrTask).where(OcrTask.id == ocr_task_id)
-        )
+        result = await session.execute(select(OcrTask).where(OcrTask.id == ocr_task_id))
         ocr_task = result.scalar_one_or_none()
         if ocr_task is None:
             return
