@@ -12,7 +12,6 @@ celery_app = Celery(
     backend=settings.redis_backend_url,
     # Worker 시작 시 자동으로 discover할 태스크 모듈 목록
     include=[
-        "app.domains.checklist.tasks",
         "app.domains.auth.tasks",
     ],
 )
@@ -35,6 +34,7 @@ celery_app.conf.update(
 )
 
 celery_app.conf.task_routes = {
+    "checklist.*": {"queue": "issuance"},
     "ocr.*": {"queue": "ocr"},
 }
 

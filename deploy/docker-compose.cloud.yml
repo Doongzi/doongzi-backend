@@ -137,7 +137,7 @@ services:
     image: srogsrogi/doongzi-backend:${IMAGE_TAG}
     restart: always
     user: appuser
-    command: celery -A app.core.celery_app worker --loglevel=info
+    command: celery -A app.core.celery_app worker -Q celery --loglevel=info
     secrets:
       - source: POSTGRES_PASSWORD
         target: POSTGRES_PASSWORD
