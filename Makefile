@@ -40,7 +40,7 @@ test:
 
 # OCR 작업 테스트 발행 (Redis 큐 직접 발행 + OcrTask PENDING 생성)
 dispatch-ocr-task:
-	docker compose $(ENV_FILE) $(COMPOSE_BASE) $(COMPOSE_LOCAL) exec app uv run python -m scripts.dispatch_ocr_task
+	docker compose $(ENV_FILE) $(COMPOSE_BASE) $(COMPOSE_LOCAL) exec app uv run python -m tests.scripts.dispatch_ocr_task
 
 # 더미 데이터 주입
 seed:
