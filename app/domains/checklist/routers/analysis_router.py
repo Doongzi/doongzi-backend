@@ -7,7 +7,11 @@ from app.core.dependencies import get_current_user_uuid
 from app.core.s3 import generate_presigned_url
 from app.core.schemas import BaseResponse
 from app.db.session import get_db
-from app.domains.checklist.schemas import IssuanceData, IssuanceStatusData, OcrStatusData
+from app.domains.checklist.schemas import (
+    IssuanceData,
+    IssuanceStatusData,
+    OcrStatusData,
+)
 from app.domains.checklist.services.issuance_service import (
     get_issuance_status,
     get_ocr_status,
