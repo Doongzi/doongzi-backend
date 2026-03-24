@@ -51,6 +51,7 @@ def _db_override(existing_users: list | None = None):
         - app.dependency_overrides[get_db]에 주입하여 실제 DB 없이 쿼리 결과를 제어합니다.
     """
     mock_db = AsyncMock()
+    mock_db.add = MagicMock()
     mock_result = MagicMock()
     mock_result.scalars.return_value.all.return_value = existing_users or []
     mock_db.execute.return_value = mock_result
