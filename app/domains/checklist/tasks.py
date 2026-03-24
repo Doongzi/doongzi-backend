@@ -29,6 +29,7 @@ from app.models.analysis import File
 from app.models.enums import DocumentTypeEnum, IssuanceErrorCodeEnum, TaskStatusEnum
 from app.models.issuance import IssuanceTask
 from app.models.nest import Nest
+from app.models.ocr import OcrTask
 
 logger = logging.getLogger("checklist.issuance.tasks")
 
@@ -334,6 +335,38 @@ class AnalysisTask(Task):
             )
 
 
+async def _create_ocr_task(
+    nest_id: uuid.UUID,
+    file_id: uuid.UUID,
+    celery_task_id: str,
+) -> None:
+    """
+    Input:
+        - nest_id (uuid.UUID): OCR 태스크가 속한 Nest ID
+        - file_id (uuid.UUID): OCR 대상 File ID
+        - celery_task_id (str): Redis 큐에 발행된 Celery task ID
+
+    Output:
+        - None
+
+    Exception:
+        - 없음
+
+    Description:
+        - Redis 큐 발행 성공 후 OcrTask를 PENDING 상태로 생성합니다.
+    """
+    session_factory = _get_task_session_factory()
+    async with session_factory() as session:
+        ocr_task = OcrTask(
+            nest_id=nest_id,
+            file_id=file_id,
+            celery_task_id=celery_task_id,
+            status=TaskStatusEnum.PENDING,
+        )
+        session.add(ocr_task)
+        await session.commit()
+
+
 async def _issue_registry_task_async(issuance_task_id: uuid.UUID) -> None:
     """
     Input:
@@ -441,11 +474,12 @@ async def _issue_registry_task_async(issuance_task_id: uuid.UUID) -> None:
             )
 
             try:
-                celery_app.send_task(
+                result = celery_app.send_task(
                     "ocr.process_registry_document",
                     kwargs={"file_id": str(file_id), "s3_key": s3_key},
                     queue="ocr",
                 )
+                await _create_ocr_task(nest_uuid, file_id, result.id)
                 logger.info(
                     "OCR task queued: issuance_task_id=%s, file_id=%s, s3_key=%s",
                     issuance_task_id,
