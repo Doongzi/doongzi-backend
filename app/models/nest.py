@@ -14,6 +14,7 @@ if TYPE_CHECKING:
     from .checklist import ChecklistStatus, ChecklistItem
     from .analysis import File, LLMReport
     from .issuance import IssuanceTask
+    from .ocr import OcrTask
 
 
 class PropertyType(Base):
@@ -57,6 +58,9 @@ class Nest(Base, TimestampMixin):
         back_populates="nest", cascade="all, delete-orphan"
     )
     issuance_tasks: Mapped[list["IssuanceTask"]] = relationship(
+        back_populates="nest", cascade="all, delete-orphan"
+    )
+    ocr_tasks: Mapped[list["OcrTask"]] = relationship(
         back_populates="nest", cascade="all, delete-orphan"
     )
     files: Mapped[list["File"]] = relationship(back_populates="nest")
