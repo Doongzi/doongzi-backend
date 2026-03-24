@@ -6,8 +6,15 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.dependencies import get_current_user_uuid
 from app.core.schemas import BaseResponse
 from app.db.session import get_db
-from app.domains.checklist.schemas import ChecklistStatusData
+from app.domains.checklist.schemas import (
+    ChecklistStatusData,
+    ChecklistToggleData,
+    ChecklistToggleRequest,
+)
 from app.domains.checklist.services.checklist_service import get_checklist_for_nest
+from app.domains.checklist.services.checklist_service import (
+    toggle_checklist_item as toggle_checklist_item_service,
+)
 
 router = APIRouter()
 
@@ -44,3 +51,49 @@ async def get_checklist(
     statuses = await get_checklist_for_nest(db=db, nest_id=nestId, user_id=user_id)
     data = [ChecklistStatusData.model_validate(s) for s in statuses]
     return BaseResponse(data=data)
+
+
+@router.patch(
+    "/{itemId}",
+    response_model=BaseResponse[ChecklistToggleData],
+    status_code=status.HTTP_200_OK,
+)
+async def toggle_checklist(
+    nestId: uuid.UUID,
+    itemId: int,
+    payload: ChecklistToggleRequest,
+    db: AsyncSession = Depends(get_db),
+    user_id: uuid.UUID = Depends(get_current_user_uuid),
+) -> BaseResponse[ChecklistToggleData]:
+    """
+    Input:
+        nestId (uuid.UUID): 체크리스트 항목이 속한 둥지 ID (경로 파라미터)
+        itemId (int): 토글할 체크리스트 항목 ID, checklist_item.id (경로 파라미터)
+        payload (ChecklistToggleRequest): 변경할 체크 여부
+        db (AsyncSession): 비동기 데이터베이스 세션
+        user_id (uuid.UUID): JWT access token에서 추출한 현재 사용자 ID
+
+    Output:
+        BaseResponse[ChecklistToggleData]: 업데이트된 item_id와 is_checked
+
+    Exception:
+        MissingTokenException(401): Authorization 헤더가 없는 경우
+        WrongTokenTypeException(401): refresh token을 전달한 경우
+        InvalidTokenException(401): 토큰이 유효하지 않거나 UUID 형식이 아닌 경우
+        NestNotFoundException(404): 해당 둥지가 존재하지 않는 경우
+        NestPermissionException(403): 요청 사용자가 둥지 소유자가 아닌 경우
+        ChecklistStatusNotFoundException(404): 해당 둥지에 itemId에 해당하는 항목이 없는 경우
+
+    Description:
+        인증된 사용자가 소유한 둥지의 특정 체크리스트 항목의 완료 여부를 토글합니다.
+    """
+    item_id, is_checked = await toggle_checklist_item_service(
+        db=db,
+        nest_id=nestId,
+        user_id=user_id,
+        item_id=itemId,
+        is_checked=payload.is_checked,
+    )
+    return BaseResponse(
+        data=ChecklistToggleData(item_id=item_id, is_checked=is_checked)
+    )

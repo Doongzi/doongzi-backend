@@ -6,3 +6,10 @@ class IssuanceTaskNotFoundException(NotFoundException):
 
     def __init__(self, detail: str = "발급 작업을 찾을 수 없습니다."):
         super().__init__(detail=detail)
+
+
+class ChecklistStatusNotFoundException(NotFoundException):
+    """해당 둥지에서 체크리스트 항목을 찾을 수 없는 경우 발생합니다."""
+
+    def __init__(self, detail: str = "체크리스트 항목을 찾을 수 없습니다."):
+        super().__init__(detail=detail)

@@ -67,3 +67,26 @@ class ChecklistStatusData(BaseModel):
     item_id: int = Field(..., description="체크리스트 항목 ID")
     is_checked: bool = Field(..., description="체크 여부")
     item: ChecklistItemData = Field(..., description="체크리스트 항목 정보")
+
+
+class ChecklistToggleRequest(BaseModel):
+    """
+    체크리스트 항목 토글 요청 스키마입니다.
+
+    Description:
+        - PATCH /nests/{nestId}/checklist/{itemId} 요청에 사용합니다.
+    """
+
+    is_checked: bool = Field(..., description="체크 여부")
+
+
+class ChecklistToggleData(BaseModel):
+    """
+    체크리스트 항목 토글 응답 스키마입니다.
+
+    Description:
+        - PATCH /nests/{nestId}/checklist/{itemId} 응답에 사용합니다.
+    """
+
+    item_id: int = Field(..., description="체크리스트 항목 ID")
+    is_checked: bool = Field(..., description="체크 여부")
