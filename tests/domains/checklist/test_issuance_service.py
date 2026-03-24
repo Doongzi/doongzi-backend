@@ -108,7 +108,9 @@ async def test_request_issuance_reuses_active_task(db_session: AsyncSession) -> 
     db_session.add(existing_task)
     await db_session.commit()
 
-    with patch("app.domains.checklist.services.issuance_service.celery_app.send_task") as mock_send:
+    with patch(
+        "app.domains.checklist.services.issuance_service.celery_app.send_task"
+    ) as mock_send:
         issuance_task = await request_issuance(
             db=db_session,
             nest_id=nest.id,
