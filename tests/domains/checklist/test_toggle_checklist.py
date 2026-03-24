@@ -15,7 +15,9 @@ from app.domains.nest.exceptions import NestNotFoundException, NestPermissionExc
 # 헬퍼
 # ---------------------------------------------------------------------------
 
-_SERVICE_PATH = "app.domains.checklist.routers.checklist_router.toggle_checklist_item_service"
+_SERVICE_PATH = (
+    "app.domains.checklist.routers.checklist_router.toggle_checklist_item_service"
+)
 
 
 def _auth_headers(user_id: uuid.UUID | None = None) -> dict[str, str]:
