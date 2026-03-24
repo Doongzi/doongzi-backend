@@ -1,6 +1,7 @@
 import uuid
 
 from fastapi import APIRouter, Depends, status
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.dependencies import get_current_user_uuid
@@ -19,6 +20,7 @@ from app.domains.checklist.services.issuance_service import (
 )
 from app.models.analysis import File as FileModel
 from app.models.enums import DocumentTypeEnum, TaskStatusEnum
+from app.models.ocr import OcrTask
 
 router = APIRouter()
 
@@ -111,10 +113,18 @@ async def get_registry_issue_status(
     )
 
     file_url: str | None = None
+    ocr_task_id: uuid.UUID | None = None
     if issuance_task.status == TaskStatusEnum.SUCCESS and issuance_task.file_id:
         file_record = await db.get(FileModel, issuance_task.file_id)
         if file_record:
             file_url = generate_presigned_url(file_record.s3_url)
+
+        ocr_result = await db.execute(
+            select(OcrTask).where(OcrTask.file_id == issuance_task.file_id)
+        )
+        ocr_task = ocr_result.scalar_one_or_none()
+        if ocr_task:
+            ocr_task_id = ocr_task.id
 
     return BaseResponse(
         data=IssuanceStatusData(
@@ -122,6 +132,7 @@ async def get_registry_issue_status(
             status=issuance_task.status,
             file_url=file_url,
             error_code=issuance_task.error_code,
+            ocr_task_id=ocr_task_id,
         )
     )
 
@@ -199,6 +210,7 @@ async def get_registry_ocr_status(
         WrongTokenTypeException(401): refresh token을 전달한 경우
         InvalidTokenException(401): 토큰이 유효하지 않거나 UUID 형식이 아닌 경우
         OcrTaskNotFoundException(404): task_id가 없거나 nest_id와 일치하지 않는 경우
+        NestNotFoundException(404): 둥지를 찾을 수 없는 경우
         NestPermissionException(403): 요청 사용자가 둥지 소유자가 아닌 경우
 
     Description:

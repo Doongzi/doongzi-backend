@@ -281,7 +281,9 @@ async def get_ocr_status(
         raise OcrTaskNotFoundException()
 
     nest = await db.get(Nest, nest_id)
-    if not nest or nest.user_id != user_id:
+    if not nest:
+        raise NestNotFoundException()
+    if nest.user_id != user_id:
         raise NestPermissionException()
 
     return ocr_task
