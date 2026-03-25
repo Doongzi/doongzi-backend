@@ -34,7 +34,7 @@ celery_app.conf.update(
 )
 
 celery_app.conf.task_routes = {
-    "checklist.*": {"queue": "issuance"},
+    "issuance.*": {"queue": "issuance"},
     "ocr.*": {"queue": "ocr"},
 }
 
