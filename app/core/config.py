@@ -76,6 +76,7 @@ class Settings(BaseSettings):
 
     # [도로명주소 API]
     JUSO_API_KEY: str
+    JUSO_DETAIL_API_KEY: str
 
     # [시세조회 로직 - HUG 분양이력정보(지역별)]
     KHUG_PRESALE_API_KEY: str = ""

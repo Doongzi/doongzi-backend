@@ -17,6 +17,10 @@ services:
         target: JUSO_API_KEY
         uid: '1000'
         mode: 0400
+      - source: JUSO_DETAIL_API_KEY
+        target: JUSO_DETAIL_API_KEY
+        uid: '1000'
+        mode: 0400
       - source: IROS_PHONE_NUMBER
         target: IROS_PHONE_NUMBER
         uid: '1000'
@@ -143,6 +147,10 @@ services:
         target: JUSO_API_KEY
         uid: '1000'
         mode: 0400
+      - source: JUSO_DETAIL_API_KEY
+        target: JUSO_DETAIL_API_KEY
+        uid: '1000'
+        mode: 0400
       - source: IROS_PHONE_NUMBER
         target: IROS_PHONE_NUMBER
         uid: '1000'
@@ -255,6 +263,8 @@ secrets:
     file: ../secrets/POSTGRES_PASSWORD.txt
   JUSO_API_KEY:
     file: ../secrets/JUSO_API_KEY.txt
+  JUSO_DETAIL_API_KEY:
+    file: ../secrets/JUSO_DETAIL_API_KEY.txt
   IROS_PHONE_NUMBER:
     file: ../secrets/IROS_PHONE_NUMBER.txt
   IROS_TEMPORARY_PASSWORD:

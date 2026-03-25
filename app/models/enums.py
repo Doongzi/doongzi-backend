@@ -41,6 +41,7 @@ class PropertyTypeEnum(KoreanEnum):
     VILLA = ("VILLA", "연립다세대")
     DETACHED = ("DETACHED", "단독")
     MULTI_FAMILY = ("MULTI_FAMILY", "다가구")
+    OTHERS = ("OTHERS", "기타")
 
 
 class DocumentTypeEnum(KoreanEnum):
@@ -80,4 +81,11 @@ class IssuanceErrorCodeEnum(KoreanEnum):
     UPLOAD_FAILED = ("UPLOAD_FAILED", "파일 업로드 실패")
     SAVE_FAILED = ("SAVE_FAILED", "발급 결과 저장 실패")
     DISPATCH_FAILED = ("DISPATCH_FAILED", "발급 태스크 전송 실패")
+    UNKNOWN = ("UNKNOWN", "알 수 없는 오류")
+
+
+class OcrErrorCodeEnum(KoreanEnum):
+    DISPATCH_FAILED = ("DISPATCH_FAILED", "OCR 태스크 전송 실패")
+    OCR_FAILED = ("OCR_FAILED", "OCR 처리 실패")
+    SAVE_FAILED = ("SAVE_FAILED", "OCR 결과 저장 실패")
     UNKNOWN = ("UNKNOWN", "알 수 없는 오류")

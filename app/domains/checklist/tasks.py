@@ -26,9 +26,15 @@ from app.domains.checklist.utils.building_ledger.building_ledger_issuance import
     BuildingLedgerBot,
 )
 from app.models.analysis import File
-from app.models.enums import DocumentTypeEnum, IssuanceErrorCodeEnum, TaskStatusEnum
+from app.models.enums import (
+    DocumentTypeEnum,
+    IssuanceErrorCodeEnum,
+    OcrErrorCodeEnum,
+    TaskStatusEnum,
+)
 from app.models.issuance import IssuanceTask
 from app.models.nest import Nest
+from app.models.ocr import OcrTask
 
 logger = logging.getLogger("checklist.issuance.tasks")
 
@@ -109,7 +115,7 @@ async def _set_task_processing(task_id: uuid.UUID) -> tuple[str, uuid.UUID] | No
         - task_id (uuid.UUID): 상태를 전이할 IssuanceTask ID
 
     Output:
-        - tuple[str, uuid.UUID] | None: 처리 대상 주소와 nest ID, 이미 처리 중이면 None
+        - tuple[str, str | None, uuid.UUID] | None: (도로명주소, 상세주소, nest ID), 이미 처리 중이면 None
 
     Exception:
         - RuntimeError: 대상 IssuanceTask 또는 Nest가 존재하지 않을 때 발생합니다.
@@ -142,7 +148,7 @@ async def _set_task_processing(task_id: uuid.UUID) -> tuple[str, uuid.UUID] | No
         issuance_task.status = TaskStatusEnum.PROCESSING
         await session.commit()
 
-        return nest.address_road, issuance_task.nest_id
+        return nest.address_road, nest.address_detail, issuance_task.nest_id
 
 
 async def _save_success(
@@ -170,13 +176,35 @@ async def _save_success(
     """
     session_factory = _get_task_session_factory()
     async with session_factory() as session:
-        file_record = File(
-            nest_id=nest_id,
-            document_type=doc_type,
-            s3_url=s3_key,
-        )
-        session.add(file_record)
-        await session.flush()
+        if doc_type == DocumentTypeEnum.LEDGER:
+            # nest 생성 시 만들어진 기존 File (s3_url=NULL) 찾아서 UPDATE
+            existing_result = await session.execute(
+                select(File)
+                .where(
+                    File.nest_id == nest_id,
+                    File.document_type == DocumentTypeEnum.LEDGER,
+                    File.s3_url.is_(None),
+                )
+                .order_by(File.created_at.desc())
+                .limit(1)
+            )
+            file_record = existing_result.scalar_one_or_none()
+            if file_record:
+                file_record.s3_url = s3_key
+            else:
+                file_record = File(
+                    nest_id=nest_id, document_type=doc_type, s3_url=s3_key
+                )
+                session.add(file_record)
+                await session.flush()
+        else:
+            file_record = File(
+                nest_id=nest_id,
+                document_type=doc_type,
+                s3_url=s3_key,
+            )
+            session.add(file_record)
+            await session.flush()
 
         result = await session.execute(
             select(IssuanceTask).where(IssuanceTask.id == task_id)
@@ -312,6 +340,102 @@ class AnalysisTask(Task):
             )
 
 
+async def _create_pending_ocr_task(
+    nest_id: uuid.UUID,
+    file_id: uuid.UUID,
+) -> uuid.UUID:
+    """
+    Input:
+        - nest_id (uuid.UUID): OCR 태스크가 속한 Nest ID
+        - file_id (uuid.UUID): OCR 대상 File ID
+
+    Output:
+        - uuid.UUID: 생성되거나 재사용된 OcrTask ID
+
+    Exception:
+        - 없음
+
+    Description:
+        - Redis 큐 발행 전 OcrTask를 PENDING 상태로 먼저 생성합니다.
+        - 동일 file_id에 대한 기존 OcrTask가 있으면 PENDING으로 reset합니다.
+        - 없으면 새 행을 생성합니다.
+    """
+    session_factory = _get_task_session_factory()
+    async with session_factory() as session:
+        result = await session.execute(
+            select(OcrTask).where(OcrTask.file_id == file_id)
+        )
+        ocr_task = result.scalar_one_or_none()
+
+        if ocr_task is not None:
+            ocr_task.status = TaskStatusEnum.PENDING
+            ocr_task.celery_task_id = None
+            ocr_task.error_code = None
+        else:
+            ocr_task = OcrTask(
+                nest_id=nest_id,
+                file_id=file_id,
+                status=TaskStatusEnum.PENDING,
+            )
+            session.add(ocr_task)
+
+        await session.commit()
+        return ocr_task.id
+
+
+async def _update_ocr_celery_task_id(
+    ocr_task_id: uuid.UUID,
+    celery_task_id: str,
+) -> None:
+    """
+    Input:
+        - ocr_task_id (uuid.UUID): 업데이트할 OcrTask ID
+        - celery_task_id (str): Redis 큐 발행 후 받은 Celery task ID
+
+    Output:
+        - None
+
+    Exception:
+        - 없음
+
+    Description:
+        - Redis 큐 발행 성공 후 OcrTask에 celery_task_id를 저장합니다.
+    """
+    session_factory = _get_task_session_factory()
+    async with session_factory() as session:
+        result = await session.execute(select(OcrTask).where(OcrTask.id == ocr_task_id))
+        ocr_task = result.scalar_one_or_none()
+        if ocr_task is None:
+            return
+        ocr_task.celery_task_id = celery_task_id
+        await session.commit()
+
+
+async def _mark_ocr_dispatch_failed(ocr_task_id: uuid.UUID) -> None:
+    """
+    Input:
+        - ocr_task_id (uuid.UUID): 실패 처리할 OcrTask ID
+
+    Output:
+        - None
+
+    Exception:
+        - 없음
+
+    Description:
+        - Redis 큐 발행 재시도 모두 실패 시 OcrTask를 DISPATCH_FAILED로 마킹합니다.
+    """
+    session_factory = _get_task_session_factory()
+    async with session_factory() as session:
+        result = await session.execute(select(OcrTask).where(OcrTask.id == ocr_task_id))
+        ocr_task = result.scalar_one_or_none()
+        if ocr_task is None:
+            return
+        ocr_task.status = TaskStatusEnum.FAILED
+        ocr_task.error_code = OcrErrorCodeEnum.DISPATCH_FAILED
+        await session.commit()
+
+
 async def _issue_registry_task_async(issuance_task_id: uuid.UUID) -> None:
     """
     Input:
@@ -333,7 +457,9 @@ async def _issue_registry_task_async(issuance_task_id: uuid.UUID) -> None:
     if processing_context is None:
         return
 
-    address, nest_uuid = processing_context
+    address_road, address_detail, nest_uuid = processing_context
+    # 등기부등본은 호실 단위 → 상세주소 포함하여 IROS 검색
+    address = f"{address_road}, {address_detail}" if address_detail else address_road
 
     with tempfile.TemporaryDirectory() as tmp_dir:
         try:
@@ -416,24 +542,39 @@ async def _issue_registry_task_async(issuance_task_id: uuid.UUID) -> None:
                 s3_key,
             )
 
-            try:
-                celery_app.send_task(
-                    "ocr.process_registry_document",
-                    kwargs={"file_id": str(file_id), "s3_key": s3_key},
-                    queue="ocr",
-                )
-                logger.info(
-                    "OCR task queued: issuance_task_id=%s, file_id=%s, s3_key=%s",
-                    issuance_task_id,
-                    file_id,
-                    s3_key,
-                )
-            except Exception:
-                logger.exception(
-                    "OCR task dispatch failed: issuance_task_id=%s, file_id=%s",
-                    issuance_task_id,
-                    file_id,
-                )
+            ocr_task_id = await _create_pending_ocr_task(nest_uuid, file_id)
+            for attempt in range(3):
+                try:
+                    result = celery_app.send_task(
+                        "ocr.process_registry_document",
+                        kwargs={"file_id": str(file_id), "s3_key": s3_key},
+                        queue="ocr",
+                    )
+                    await _update_ocr_celery_task_id(ocr_task_id, result.id)
+                    logger.info(
+                        "OCR task queued: issuance_task_id=%s, file_id=%s, ocr_task_id=%s",
+                        issuance_task_id,
+                        file_id,
+                        ocr_task_id,
+                    )
+                    break
+                except Exception:
+                    if attempt < 2:
+                        logger.warning(
+                            "OCR task dispatch failed, retrying (%d/2): issuance_task_id=%s, file_id=%s",
+                            attempt + 1,
+                            issuance_task_id,
+                            file_id,
+                        )
+                        await asyncio.sleep(2)
+                    else:
+                        await _mark_ocr_dispatch_failed(ocr_task_id)
+                        logger.exception(
+                            "OCR task dispatch failed after retries: issuance_task_id=%s, file_id=%s, ocr_task_id=%s",
+                            issuance_task_id,
+                            file_id,
+                            ocr_task_id,
+                        )
         finally:
             _quit_bot_safely(bot, issuance_task_id)
 
@@ -459,7 +600,9 @@ async def _issue_ledger_task_async(issuance_task_id: uuid.UUID) -> None:
     if processing_context is None:
         return
 
-    address, nest_uuid = processing_context
+    address_road, _address_detail, nest_uuid = processing_context
+    # 건축물대장은 건물 단위 → 도로명 주소만 사용
+    address = address_road
 
     with tempfile.TemporaryDirectory() as tmp_dir:
         try:

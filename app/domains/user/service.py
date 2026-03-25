@@ -178,9 +178,20 @@ async def update_profile_image(
 
     Description:
         S3 업로드 완료 후 클라이언트로부터 전달받은 profile_url을 DB에 저장합니다.
-        DB 커밋 실패 시 이미 업로드된 S3 오브젝트를 best-effort로 삭제하여 고아 오브젝트를 방지합니다.
+        DB 커밋 실패 시 새로 업로드된 S3 오브젝트를 best-effort로 삭제하여 고아 오브젝트를 방지합니다.
+        DB 커밋 성공 후 기존 프로필 이미지가 있으면 해당 S3 오브젝트를 best-effort로 삭제합니다.
     """
     user = await get_user_profile(db=db, user_id=user_id)
+
+    # 기존 프로필 이미지 S3 키 추출 (교체 후 best-effort 삭제에 사용)
+    old_s3_key: str | None = None
+    if user.profile_url:
+        # profile_url 형식: https://{bucket}.s3.{region}.amazonaws.com/{s3_key}
+        amazonaws_marker = "amazonaws.com/"
+        idx = user.profile_url.find(amazonaws_marker)
+        if idx != -1:
+            old_s3_key = user.profile_url[idx + len(amazonaws_marker) :]
+
     user.profile_url = profile_url
     try:
         await db.commit()
@@ -192,6 +203,15 @@ async def update_profile_image(
                 "S3 고아 오브젝트 삭제 실패 (best-effort) — s3_key=%s", s3_key
             )
         raise
+
+    # DB 커밋 성공 후 기존 S3 오브젝트 best-effort 삭제
+    if old_s3_key:
+        try:
+            delete_object(old_s3_key)
+        except RuntimeError:
+            logger.warning(
+                "기존 프로필 이미지 S3 삭제 실패 (best-effort) — s3_key=%s", old_s3_key
+            )
 
 
 async def _revoke_kakao(access_token: str) -> None:

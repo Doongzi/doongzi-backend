@@ -216,7 +216,7 @@ async def test_update_nickname_too_short(client: AsyncClient) -> None:
         headers=_auth_headers(user.id),
         json={"nickname": "가"},
     )
-    assert response.status_code == status.HTTP_422_UNPROCESSABLE_ENTITY
+    assert response.status_code == status.HTTP_422_UNPROCESSABLE_CONTENT
 
 
 @pytest.mark.asyncio
@@ -236,7 +236,7 @@ async def test_update_nickname_too_long(client: AsyncClient) -> None:
         headers=_auth_headers(user.id),
         json={"nickname": "가" * 21},
     )
-    assert response.status_code == status.HTTP_422_UNPROCESSABLE_ENTITY
+    assert response.status_code == status.HTTP_422_UNPROCESSABLE_CONTENT
 
 
 @pytest.mark.asyncio
@@ -256,7 +256,7 @@ async def test_update_nickname_whitespace_only(client: AsyncClient) -> None:
         headers=_auth_headers(user.id),
         json={"nickname": "   "},
     )
-    assert response.status_code == status.HTTP_422_UNPROCESSABLE_ENTITY
+    assert response.status_code == status.HTTP_422_UNPROCESSABLE_CONTENT
 
 
 # ---------------------------------------------------------------------------
@@ -408,7 +408,7 @@ async def test_update_password_invalid_new_password(client: AsyncClient) -> None
         headers=_auth_headers(user.id),
         json={"current_password": "CurrentPass1!", "new_password": "tooshort"},
     )
-    assert response.status_code == status.HTTP_422_UNPROCESSABLE_ENTITY
+    assert response.status_code == status.HTTP_422_UNPROCESSABLE_CONTENT
 
 
 @pytest.mark.asyncio
@@ -428,7 +428,7 @@ async def test_update_password_missing_special_char(client: AsyncClient) -> None
         headers=_auth_headers(user.id),
         json={"current_password": "CurrentPass1!", "new_password": "NoSpecialChar1"},
     )
-    assert response.status_code == status.HTTP_422_UNPROCESSABLE_ENTITY
+    assert response.status_code == status.HTTP_422_UNPROCESSABLE_CONTENT
 
 
 # ---------------------------------------------------------------------------
@@ -543,7 +543,7 @@ async def test_get_profile_image_presigned_url_invalid_content_type(
         headers=_auth_headers(user.id),
         json={"content_type": "image/gif"},
     )
-    assert response.status_code == status.HTTP_422_UNPROCESSABLE_ENTITY
+    assert response.status_code == status.HTTP_422_UNPROCESSABLE_CONTENT
 
 
 # ---------------------------------------------------------------------------

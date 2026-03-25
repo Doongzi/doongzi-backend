@@ -53,7 +53,6 @@ async def _create_nest(db_session: AsyncSession) -> tuple[User, Nest]:
         deposit=1000,
         rent=50,
         memo=None,
-        image_url=None,
     )
     db_session.add(nest)
     await db_session.commit()
@@ -195,6 +194,7 @@ async def test_get_registry_issue_status_returns_presigned_url(
         "status": "SUCCESS",
         "file_url": "https://example.com/presigned.pdf",
         "error_code": None,
+        "ocr_task_id": None,
     }
     mock_presigned.assert_called_once_with(file_record.s3_url)
 
@@ -225,6 +225,7 @@ async def test_get_ledger_issue_status_returns_failure_info(
         "status": "FAILED",
         "file_url": None,
         "error_code": "UNKNOWN",
+        "ocr_task_id": None,
     }
 
 
