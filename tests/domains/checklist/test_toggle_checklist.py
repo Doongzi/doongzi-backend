@@ -66,7 +66,7 @@ async def test_toggle_checklist_returns_200(client: AsyncClient) -> None:
     item_id = 1
 
     with patch(_SERVICE_PATH, new_callable=AsyncMock) as mock_svc:
-        mock_svc.return_value = (item_id, True)
+        mock_svc.return_value = [(item_id, True)]
         response = await client.patch(
             _url(nest_id, item_id),
             json={"is_checked": True},
@@ -75,8 +75,7 @@ async def test_toggle_checklist_returns_200(client: AsyncClient) -> None:
 
     assert response.status_code == 200
     data = response.json()["data"]
-    assert data["item_id"] == item_id
-    assert data["is_checked"] is True
+    assert data["updated"] == [{"item_id": item_id, "is_checked": True}]
     mock_svc.assert_awaited_once()
 
 
@@ -102,7 +101,7 @@ async def test_toggle_checklist_passes_correct_args_to_service(
     item_id = 5
 
     with patch(_SERVICE_PATH, new_callable=AsyncMock) as mock_svc:
-        mock_svc.return_value = (item_id, False)
+        mock_svc.return_value = [(item_id, False)]
         await client.patch(
             _url(nest_id, item_id),
             json={"is_checked": False},

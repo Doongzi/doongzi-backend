@@ -81,6 +81,7 @@ async def _create_checklist_status(
     nest_id: uuid.UUID,
     title: str = "항목",
     is_checked: bool = False,
+    parent_id: int | None = None,
 ) -> ChecklistStatus:
     """
     Input:
@@ -88,6 +89,7 @@ async def _create_checklist_status(
         nest_id (uuid.UUID): 연결할 둥지 ID
         title (str): 체크리스트 항목 제목 (기본값: "항목")
         is_checked (bool): 체크 여부 (기본값: False)
+        parent_id (int | None): 부모 ChecklistItem ID (기본값: None)
 
     Output:
         ChecklistStatus: 저장된 ChecklistStatus ORM 객체
@@ -103,6 +105,7 @@ async def _create_checklist_status(
         title=title,
         content={"text": title},
         priority=PriorityEnum.REQUIRED,
+        parent_id=parent_id,
     )
     db_session.add(item)
     await db_session.commit()
@@ -172,9 +175,8 @@ async def test_toggle_checklist_integration_check(
     )
 
     assert response.status_code == 200
-    data = response.json()["data"]
-    assert data["item_id"] == status.item_id
-    assert data["is_checked"] is True
+    updated = response.json()["data"]["updated"]
+    assert updated == [{"item_id": status.item_id, "is_checked": True}]
 
     await db_session.refresh(status)
     assert status.is_checked is True
@@ -210,7 +212,8 @@ async def test_toggle_checklist_integration_uncheck(
     )
 
     assert response.status_code == 200
-    assert response.json()["data"]["is_checked"] is False
+    updated = response.json()["data"]["updated"]
+    assert updated == [{"item_id": status.item_id, "is_checked": False}]
 
     await db_session.refresh(status)
     assert status.is_checked is False
@@ -308,6 +311,177 @@ async def test_toggle_checklist_integration_returns_404_for_nonexistent_item(
     )
 
     assert response.status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_toggle_parent_checks_all_children(
+    client_with_db: AsyncClient,
+    db_session: AsyncSession,
+) -> None:
+    """
+    Input:
+        client_with_db (AsyncClient): 실제 DB/Redis가 연동된 HTTP 테스트 클라이언트
+        db_session (AsyncSession): 테스트 롤백용 비동기 DB 세션
+
+    Output:
+        없음
+
+    Exception:
+        AssertionError: 자식 항목이 체크되지 않은 경우
+
+    Description:
+        부모 항목을 체크하면 모든 자식 항목도 함께 체크되는지 확인합니다.
+    """
+    user = await _create_user(db_session)
+    nest = await _create_nest(db_session, user.id)
+
+    parent_status = await _create_checklist_status(db_session, nest.id, title="부모", is_checked=False)
+    child1_status = await _create_checklist_status(db_session, nest.id, title="자식1", is_checked=False, parent_id=parent_status.item_id)
+    child2_status = await _create_checklist_status(db_session, nest.id, title="자식2", is_checked=False, parent_id=parent_status.item_id)
+
+    response = await client_with_db.patch(
+        _url(nest.id, parent_status.item_id),
+        json={"is_checked": True},
+        headers=_auth_headers(user.id),
+    )
+
+    assert response.status_code == 200
+    updated_ids = {item["item_id"] for item in response.json()["data"]["updated"]}
+    assert parent_status.item_id in updated_ids
+    assert child1_status.item_id in updated_ids
+    assert child2_status.item_id in updated_ids
+
+    await db_session.refresh(child1_status)
+    await db_session.refresh(child2_status)
+    assert child1_status.is_checked is True
+    assert child2_status.is_checked is True
+
+
+@pytest.mark.asyncio
+async def test_toggle_parent_unchecks_all_children(
+    client_with_db: AsyncClient,
+    db_session: AsyncSession,
+) -> None:
+    """
+    Input:
+        client_with_db (AsyncClient): 실제 DB/Redis가 연동된 HTTP 테스트 클라이언트
+        db_session (AsyncSession): 테스트 롤백용 비동기 DB 세션
+
+    Output:
+        없음
+
+    Exception:
+        AssertionError: 자식 항목이 미체크되지 않은 경우
+
+    Description:
+        부모 항목을 미체크하면 모든 자식 항목도 함께 미체크되는지 확인합니다.
+    """
+    user = await _create_user(db_session)
+    nest = await _create_nest(db_session, user.id)
+
+    parent_status = await _create_checklist_status(db_session, nest.id, title="부모", is_checked=True)
+    child1_status = await _create_checklist_status(db_session, nest.id, title="자식1", is_checked=True, parent_id=parent_status.item_id)
+    child2_status = await _create_checklist_status(db_session, nest.id, title="자식2", is_checked=True, parent_id=parent_status.item_id)
+
+    response = await client_with_db.patch(
+        _url(nest.id, parent_status.item_id),
+        json={"is_checked": False},
+        headers=_auth_headers(user.id),
+    )
+
+    assert response.status_code == 200
+
+    await db_session.refresh(child1_status)
+    await db_session.refresh(child2_status)
+    assert child1_status.is_checked is False
+    assert child2_status.is_checked is False
+
+
+@pytest.mark.asyncio
+async def test_toggle_last_child_checks_parent(
+    client_with_db: AsyncClient,
+    db_session: AsyncSession,
+) -> None:
+    """
+    Input:
+        client_with_db (AsyncClient): 실제 DB/Redis가 연동된 HTTP 테스트 클라이언트
+        db_session (AsyncSession): 테스트 롤백용 비동기 DB 세션
+
+    Output:
+        없음
+
+    Exception:
+        AssertionError: 부모 항목이 자동 체크되지 않은 경우
+
+    Description:
+        자식 항목을 모두 체크하면 부모 항목도 자동으로 체크되는지 확인합니다.
+    """
+    user = await _create_user(db_session)
+    nest = await _create_nest(db_session, user.id)
+
+    parent_status = await _create_checklist_status(db_session, nest.id, title="부모", is_checked=False)
+    child1_status = await _create_checklist_status(db_session, nest.id, title="자식1", is_checked=True, parent_id=parent_status.item_id)
+    child2_status = await _create_checklist_status(db_session, nest.id, title="자식2", is_checked=False, parent_id=parent_status.item_id)
+
+    # 마지막 미체크 자식을 체크 → 형제 전부 체크 → 부모 자동 체크
+    response = await client_with_db.patch(
+        _url(nest.id, child2_status.item_id),
+        json={"is_checked": True},
+        headers=_auth_headers(user.id),
+    )
+
+    assert response.status_code == 200
+    updated_ids = {item["item_id"] for item in response.json()["data"]["updated"]}
+    assert parent_status.item_id in updated_ids
+
+    await db_session.refresh(parent_status)
+    assert parent_status.is_checked is True
+
+    # child1은 응답에 포함되지 않아야 함 (변경 없음)
+    assert child1_status.item_id not in updated_ids
+
+
+@pytest.mark.asyncio
+async def test_toggle_child_uncheck_unchecks_parent(
+    client_with_db: AsyncClient,
+    db_session: AsyncSession,
+) -> None:
+    """
+    Input:
+        client_with_db (AsyncClient): 실제 DB/Redis가 연동된 HTTP 테스트 클라이언트
+        db_session (AsyncSession): 테스트 롤백용 비동기 DB 세션
+
+    Output:
+        없음
+
+    Exception:
+        AssertionError: 부모 항목이 자동 미체크되지 않은 경우
+
+    Description:
+        전부 체크된 상태에서 자식 항목 하나를 미체크하면 부모도 자동으로 미체크되는지 확인합니다.
+    """
+    user = await _create_user(db_session)
+    nest = await _create_nest(db_session, user.id)
+
+    parent_status = await _create_checklist_status(db_session, nest.id, title="부모", is_checked=True)
+    child1_status = await _create_checklist_status(db_session, nest.id, title="자식1", is_checked=True, parent_id=parent_status.item_id)
+    child2_status = await _create_checklist_status(db_session, nest.id, title="자식2", is_checked=True, parent_id=parent_status.item_id)
+
+    response = await client_with_db.patch(
+        _url(nest.id, child1_status.item_id),
+        json={"is_checked": False},
+        headers=_auth_headers(user.id),
+    )
+
+    assert response.status_code == 200
+    updated_ids = {item["item_id"] for item in response.json()["data"]["updated"]}
+    assert parent_status.item_id in updated_ids
+
+    await db_session.refresh(parent_status)
+    assert parent_status.is_checked is False
+
+    # child2는 변경 없음
+    assert child2_status.item_id not in updated_ids
 
 
 @pytest.mark.asyncio
