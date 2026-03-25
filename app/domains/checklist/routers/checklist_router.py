@@ -9,6 +9,7 @@ from app.db.session import get_db
 from app.domains.checklist.schemas import (
     ChecklistStatusData,
     ChecklistToggleData,
+    ChecklistToggleItem,
     ChecklistToggleRequest,
 )
 from app.domains.checklist.services.checklist_service import get_checklist_for_nest
@@ -74,7 +75,7 @@ async def toggle_checklist(
         user_id (uuid.UUID): JWT access token에서 추출한 현재 사용자 ID
 
     Output:
-        BaseResponse[ChecklistToggleData]: 업데이트된 item_id와 is_checked
+        BaseResponse[ChecklistToggleData]: 변경된 항목 목록 (부모/자식 cascade 포함)
 
     Exception:
         MissingTokenException(401): Authorization 헤더가 없는 경우
@@ -86,8 +87,9 @@ async def toggle_checklist(
 
     Description:
         인증된 사용자가 소유한 둥지의 특정 체크리스트 항목의 완료 여부를 토글합니다.
+        부모 항목 토글 시 자식 전체에, 자식 항목 토글 시 부모에 cascade가 적용됩니다.
     """
-    item_id, is_checked = await toggle_checklist_item_service(
+    changed = await toggle_checklist_item_service(
         db=db,
         nest_id=nestId,
         user_id=user_id,
@@ -95,5 +97,7 @@ async def toggle_checklist(
         is_checked=payload.is_checked,
     )
     return BaseResponse(
-        data=ChecklistToggleData(item_id=item_id, is_checked=is_checked)
+        data=ChecklistToggleData(
+            updated=[ChecklistToggleItem(item_id=i, is_checked=c) for i, c in changed]
+        )
     )

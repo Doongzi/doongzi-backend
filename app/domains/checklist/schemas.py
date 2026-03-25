@@ -60,6 +60,7 @@ class ChecklistItemData(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: int = Field(..., description="체크리스트 항목 ID")
+    parent_id: int | None = Field(None, description="부모 그룹 항목 ID. NULL이면 최상위 항목")
     stage: StageEnum = Field(..., description="단계 (PRE/CONTRACT/POST)")
     title: str = Field(..., description="항목 제목")
     content: dict[str, Any] = Field(..., description="항목 상세 내용")
@@ -95,13 +96,22 @@ class ChecklistToggleRequest(BaseModel):
     is_checked: bool = Field(..., description="체크 여부")
 
 
+class ChecklistToggleItem(BaseModel):
+    """
+    토글로 인해 변경된 단일 항목 스키마입니다.
+    """
+
+    item_id: int = Field(..., description="체크리스트 항목 ID")
+    is_checked: bool = Field(..., description="체크 여부")
+
+
 class ChecklistToggleData(BaseModel):
     """
     체크리스트 항목 토글 응답 스키마입니다.
 
     Description:
         - PATCH /nests/{nestId}/checklist/{itemId} 응답에 사용합니다.
+        - 부모/자식 cascade로 인해 여러 항목이 변경될 수 있어 변경된 항목 전체를 반환합니다.
     """
 
-    item_id: int = Field(..., description="체크리스트 항목 ID")
-    is_checked: bool = Field(..., description="체크 여부")
+    updated: list[ChecklistToggleItem] = Field(..., description="변경된 항목 목록")

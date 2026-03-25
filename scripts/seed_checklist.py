@@ -880,7 +880,26 @@ async def main() -> None:
 
             item_id_by_key[seed.key] = item.id
 
-        # 3. TypeItemMapping 삽입
+        # 3. parent_id 업데이트 (parent_key → parent_id 매핑)
+        for seed in ITEM_SEEDS:
+            if seed.parent_key is None:
+                continue
+            parent_id = item_id_by_key.get(seed.parent_key)
+            if parent_id is None:
+                print(f"  [경고] parent_key '{seed.parent_key}' 를 찾을 수 없음 — {seed.key} 건너뜀")
+                continue
+            child_id = item_id_by_key[seed.key]
+            result = await session.execute(
+                select(ChecklistItem).where(ChecklistItem.id == child_id)
+            )
+            child_item = result.scalar_one()
+            if child_item.parent_id != parent_id:
+                child_item.parent_id = parent_id
+                print(f"  [ChecklistItem] parent_id 설정: {seed.key} → {seed.parent_key}")
+
+        await session.flush()
+
+        # 4. TypeItemMapping 삽입
         #    applies_to=None → 전체 주택 유형에 매핑
         mapping_pairs: list[tuple[int, int]] = []
 

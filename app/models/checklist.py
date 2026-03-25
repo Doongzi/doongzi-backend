@@ -25,6 +25,10 @@ class ChecklistItem(Base, TimestampMixin):
         default=PriorityEnum.REQUIRED,
         server_default=text(f"'{PriorityEnum.REQUIRED.value}'"),
     )
+    # 그룹 부모 항목. NULL이면 최상위 항목
+    parent_id: Mapped[int | None] = mapped_column(
+        ForeignKey("checklist_item.id", ondelete="SET NULL"), nullable=True
+    )
 
 
 class ChecklistStatus(Base, TimestampMixin):
