@@ -55,13 +55,13 @@ async def get_checklist(
 
 
 @router.patch(
-    "/{itemId}",
+    "/{statusId}",
     response_model=BaseResponse[ChecklistToggleData],
     status_code=status.HTTP_200_OK,
 )
 async def toggle_checklist(
     nestId: uuid.UUID,
-    itemId: int,
+    statusId: uuid.UUID,
     payload: ChecklistToggleRequest,
     db: AsyncSession = Depends(get_db),
     user_id: uuid.UUID = Depends(get_current_user_uuid),
@@ -69,7 +69,7 @@ async def toggle_checklist(
     """
     Input:
         nestId (uuid.UUID): 체크리스트 항목이 속한 둥지 ID (경로 파라미터)
-        itemId (int): 토글할 체크리스트 항목 ID, checklist_item.id (경로 파라미터)
+        statusId (uuid.UUID): 토글할 ChecklistStatus ID (경로 파라미터)
         payload (ChecklistToggleRequest): 변경할 체크 여부
         db (AsyncSession): 비동기 데이터베이스 세션
         user_id (uuid.UUID): JWT access token에서 추출한 현재 사용자 ID
@@ -83,7 +83,7 @@ async def toggle_checklist(
         InvalidTokenException(401): 토큰이 유효하지 않거나 UUID 형식이 아닌 경우
         NestNotFoundException(404): 해당 둥지가 존재하지 않는 경우
         NestPermissionException(403): 요청 사용자가 둥지 소유자가 아닌 경우
-        ChecklistStatusNotFoundException(404): 해당 둥지에 itemId에 해당하는 항목이 없는 경우
+        ChecklistStatusNotFoundException(404): 해당 status_id의 ChecklistStatus가 없는 경우
 
     Description:
         인증된 사용자가 소유한 둥지의 특정 체크리스트 항목의 완료 여부를 토글합니다.
@@ -93,7 +93,7 @@ async def toggle_checklist(
         db=db,
         nest_id=nestId,
         user_id=user_id,
-        item_id=itemId,
+        status_id=statusId,
         is_checked=payload.is_checked,
     )
     return BaseResponse(

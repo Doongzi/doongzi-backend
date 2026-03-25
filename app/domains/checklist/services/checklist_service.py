@@ -56,7 +56,7 @@ async def toggle_checklist_item(
     db: AsyncSession,
     nest_id: uuid.UUID,
     user_id: uuid.UUID,
-    item_id: int,
+    status_id: uuid.UUID,
     is_checked: bool,
 ) -> list[tuple[int, bool]]:
     """
@@ -64,7 +64,7 @@ async def toggle_checklist_item(
         db (AsyncSession): 비동기 DB 세션
         nest_id (uuid.UUID): 체크리스트 항목이 속한 둥지 ID
         user_id (uuid.UUID): 요청 사용자 ID
-        item_id (int): 토글할 체크리스트 항목 ID (checklist_item.id)
+        status_id (uuid.UUID): 토글할 ChecklistStatus ID
         is_checked (bool): 변경할 체크 여부
 
     Output:
@@ -73,7 +73,7 @@ async def toggle_checklist_item(
     Exception:
         NestNotFoundException(404): 해당 nest_id의 둥지가 존재하지 않을 경우
         NestPermissionException(403): 요청 사용자가 둥지 소유자가 아닐 경우
-        ChecklistStatusNotFoundException(404): 해당 둥지에 item_id에 해당하는 항목이 없을 경우
+        ChecklistStatusNotFoundException(404): 해당 status_id의 ChecklistStatus가 없을 경우
 
     Description:
         둥지 존재 여부와 소유 권한을 검증한 뒤 is_checked를 업데이트합니다.
@@ -90,13 +90,14 @@ async def toggle_checklist_item(
 
     checklist_status = await db.scalar(
         select(ChecklistStatus).where(
+            ChecklistStatus.id == status_id,
             ChecklistStatus.nest_id == nest_id,
-            ChecklistStatus.item_id == item_id,
         )
     )
     if checklist_status is None:
         raise ChecklistStatusNotFoundException()
 
+    item_id = checklist_status.item_id
     checklist_item = await db.get(ChecklistItem, item_id)
     changed: list[tuple[int, bool]] = []
 

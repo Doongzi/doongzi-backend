@@ -136,8 +136,8 @@ def _auth_headers(user_id: uuid.UUID) -> dict[str, str]:
     return {"Authorization": f"Bearer {token}"}
 
 
-def _url(nest_id: uuid.UUID, item_id: int) -> str:
-    return f"/api/v1/nests/{nest_id}/checklist/{item_id}"
+def _url(nest_id: uuid.UUID, status_id: uuid.UUID) -> str:
+    return f"/api/v1/nests/{nest_id}/checklist/{status_id}"
 
 
 # ---------------------------------------------------------------------------
@@ -169,7 +169,7 @@ async def test_toggle_checklist_integration_check(
     status = await _create_checklist_status(db_session, nest.id, is_checked=False)
 
     response = await client_with_db.patch(
-        _url(nest.id, status.item_id),
+        _url(nest.id, status.id),
         json={"is_checked": True},
         headers=_auth_headers(user.id),
     )
@@ -206,7 +206,7 @@ async def test_toggle_checklist_integration_uncheck(
     status = await _create_checklist_status(db_session, nest.id, is_checked=True)
 
     response = await client_with_db.patch(
-        _url(nest.id, status.item_id),
+        _url(nest.id, status.id),
         json={"is_checked": False},
         headers=_auth_headers(user.id),
     )
@@ -244,7 +244,7 @@ async def test_toggle_checklist_integration_returns_403_for_other_user(
     status = await _create_checklist_status(db_session, nest.id)
 
     response = await client_with_db.patch(
-        _url(nest.id, status.item_id),
+        _url(nest.id, status.id),
         json={"is_checked": True},
         headers=_auth_headers(other.id),
     )
@@ -274,7 +274,7 @@ async def test_toggle_checklist_integration_returns_404_for_nonexistent_nest(
     user = await _create_user(db_session)
 
     response = await client_with_db.patch(
-        _url(uuid.uuid4(), 1),
+        _url(uuid.uuid4(), uuid.uuid4()),
         json={"is_checked": True},
         headers=_auth_headers(user.id),
     )
@@ -305,7 +305,7 @@ async def test_toggle_checklist_integration_returns_404_for_nonexistent_item(
     nest = await _create_nest(db_session, user.id)
 
     response = await client_with_db.patch(
-        _url(nest.id, 999999),
+        _url(nest.id, uuid.uuid4()),
         json={"is_checked": True},
         headers=_auth_headers(user.id),
     )
@@ -354,7 +354,7 @@ async def test_toggle_parent_checks_all_children(
     )
 
     response = await client_with_db.patch(
-        _url(nest.id, parent_status.item_id),
+        _url(nest.id, parent_status.id),
         json={"is_checked": True},
         headers=_auth_headers(user.id),
     )
@@ -412,7 +412,7 @@ async def test_toggle_parent_unchecks_all_children(
     )
 
     response = await client_with_db.patch(
-        _url(nest.id, parent_status.item_id),
+        _url(nest.id, parent_status.id),
         json={"is_checked": False},
         headers=_auth_headers(user.id),
     )
@@ -467,7 +467,7 @@ async def test_toggle_last_child_checks_parent(
 
     # 마지막 미체크 자식을 체크 → 형제 전부 체크 → 부모 자동 체크
     response = await client_with_db.patch(
-        _url(nest.id, child2_status.item_id),
+        _url(nest.id, child2_status.id),
         json={"is_checked": True},
         headers=_auth_headers(user.id),
     )
@@ -524,7 +524,7 @@ async def test_toggle_child_uncheck_unchecks_parent(
     )
 
     response = await client_with_db.patch(
-        _url(nest.id, child1_status.item_id),
+        _url(nest.id, child1_status.id),
         json={"is_checked": False},
         headers=_auth_headers(user.id),
     )
@@ -569,7 +569,7 @@ async def test_toggle_checklist_integration_does_not_affect_other_nest(
 
     # nest_a의 항목만 토글
     await client_with_db.patch(
-        _url(nest_a.id, status_a.item_id),
+        _url(nest_a.id, status_a.id),
         json={"is_checked": True},
         headers=_auth_headers(user.id),
     )
