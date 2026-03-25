@@ -335,9 +335,23 @@ async def test_toggle_parent_checks_all_children(
     user = await _create_user(db_session)
     nest = await _create_nest(db_session, user.id)
 
-    parent_status = await _create_checklist_status(db_session, nest.id, title="부모", is_checked=False)
-    child1_status = await _create_checklist_status(db_session, nest.id, title="자식1", is_checked=False, parent_id=parent_status.item_id)
-    child2_status = await _create_checklist_status(db_session, nest.id, title="자식2", is_checked=False, parent_id=parent_status.item_id)
+    parent_status = await _create_checklist_status(
+        db_session, nest.id, title="부모", is_checked=False
+    )
+    child1_status = await _create_checklist_status(
+        db_session,
+        nest.id,
+        title="자식1",
+        is_checked=False,
+        parent_id=parent_status.item_id,
+    )
+    child2_status = await _create_checklist_status(
+        db_session,
+        nest.id,
+        title="자식2",
+        is_checked=False,
+        parent_id=parent_status.item_id,
+    )
 
     response = await client_with_db.patch(
         _url(nest.id, parent_status.item_id),
@@ -379,9 +393,23 @@ async def test_toggle_parent_unchecks_all_children(
     user = await _create_user(db_session)
     nest = await _create_nest(db_session, user.id)
 
-    parent_status = await _create_checklist_status(db_session, nest.id, title="부모", is_checked=True)
-    child1_status = await _create_checklist_status(db_session, nest.id, title="자식1", is_checked=True, parent_id=parent_status.item_id)
-    child2_status = await _create_checklist_status(db_session, nest.id, title="자식2", is_checked=True, parent_id=parent_status.item_id)
+    parent_status = await _create_checklist_status(
+        db_session, nest.id, title="부모", is_checked=True
+    )
+    child1_status = await _create_checklist_status(
+        db_session,
+        nest.id,
+        title="자식1",
+        is_checked=True,
+        parent_id=parent_status.item_id,
+    )
+    child2_status = await _create_checklist_status(
+        db_session,
+        nest.id,
+        title="자식2",
+        is_checked=True,
+        parent_id=parent_status.item_id,
+    )
 
     response = await client_with_db.patch(
         _url(nest.id, parent_status.item_id),
@@ -419,9 +447,23 @@ async def test_toggle_last_child_checks_parent(
     user = await _create_user(db_session)
     nest = await _create_nest(db_session, user.id)
 
-    parent_status = await _create_checklist_status(db_session, nest.id, title="부모", is_checked=False)
-    child1_status = await _create_checklist_status(db_session, nest.id, title="자식1", is_checked=True, parent_id=parent_status.item_id)
-    child2_status = await _create_checklist_status(db_session, nest.id, title="자식2", is_checked=False, parent_id=parent_status.item_id)
+    parent_status = await _create_checklist_status(
+        db_session, nest.id, title="부모", is_checked=False
+    )
+    child1_status = await _create_checklist_status(
+        db_session,
+        nest.id,
+        title="자식1",
+        is_checked=True,
+        parent_id=parent_status.item_id,
+    )
+    child2_status = await _create_checklist_status(
+        db_session,
+        nest.id,
+        title="자식2",
+        is_checked=False,
+        parent_id=parent_status.item_id,
+    )
 
     # 마지막 미체크 자식을 체크 → 형제 전부 체크 → 부모 자동 체크
     response = await client_with_db.patch(
@@ -463,9 +505,23 @@ async def test_toggle_child_uncheck_unchecks_parent(
     user = await _create_user(db_session)
     nest = await _create_nest(db_session, user.id)
 
-    parent_status = await _create_checklist_status(db_session, nest.id, title="부모", is_checked=True)
-    child1_status = await _create_checklist_status(db_session, nest.id, title="자식1", is_checked=True, parent_id=parent_status.item_id)
-    child2_status = await _create_checklist_status(db_session, nest.id, title="자식2", is_checked=True, parent_id=parent_status.item_id)
+    parent_status = await _create_checklist_status(
+        db_session, nest.id, title="부모", is_checked=True
+    )
+    child1_status = await _create_checklist_status(
+        db_session,
+        nest.id,
+        title="자식1",
+        is_checked=True,
+        parent_id=parent_status.item_id,
+    )
+    child2_status = await _create_checklist_status(
+        db_session,
+        nest.id,
+        title="자식2",
+        is_checked=True,
+        parent_id=parent_status.item_id,
+    )
 
     response = await client_with_db.patch(
         _url(nest.id, child1_status.item_id),
