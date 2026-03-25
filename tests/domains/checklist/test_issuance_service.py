@@ -85,7 +85,7 @@ async def test_request_issuance_registry_success(db_session: AsyncSession) -> No
     assert issuance_task.document_type == DocumentTypeEnum.REGISTRY
     assert issuance_task.celery_task_id == "celery-registry-123"
     mock_send.assert_called_once_with(
-        "checklist.issue_registry_task",
+        "issuance.issue_registry_task",
         args=[str(issuance_task.id)],
     )
 

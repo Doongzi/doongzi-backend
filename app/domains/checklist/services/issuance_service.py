@@ -16,8 +16,8 @@ from app.models.nest import Nest
 logger = logging.getLogger("checklist.issuance.service")
 PENDING_ISSUANCE_TASK_TIMEOUT = timedelta(minutes=5)
 ISSUANCE_TASK_NAMES = {
-    DocumentTypeEnum.REGISTRY: "checklist.issue_registry_task",
-    DocumentTypeEnum.LEDGER: "checklist.issue_ledger_task",
+    DocumentTypeEnum.REGISTRY: "issuance.issue_registry_task",
+    DocumentTypeEnum.LEDGER: "issuance.issue_ledger_task",
 }
 
 
