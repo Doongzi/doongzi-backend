@@ -886,7 +886,9 @@ async def main() -> None:
                 continue
             parent_id = item_id_by_key.get(seed.parent_key)
             if parent_id is None:
-                print(f"  [경고] parent_key '{seed.parent_key}' 를 찾을 수 없음 — {seed.key} 건너뜀")
+                print(
+                    f"  [경고] parent_key '{seed.parent_key}' 를 찾을 수 없음 — {seed.key} 건너뜀"
+                )
                 continue
             child_id = item_id_by_key[seed.key]
             result = await session.execute(
@@ -895,7 +897,9 @@ async def main() -> None:
             child_item = result.scalar_one()
             if child_item.parent_id != parent_id:
                 child_item.parent_id = parent_id
-                print(f"  [ChecklistItem] parent_id 설정: {seed.key} → {seed.parent_key}")
+                print(
+                    f"  [ChecklistItem] parent_id 설정: {seed.key} → {seed.parent_key}"
+                )
 
         await session.flush()
 

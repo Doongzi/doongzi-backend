@@ -60,7 +60,9 @@ class ChecklistItemData(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: int = Field(..., description="체크리스트 항목 ID")
-    parent_id: int | None = Field(None, description="부모 그룹 항목 ID. NULL이면 최상위 항목")
+    parent_id: int | None = Field(
+        None, description="부모 그룹 항목 ID. NULL이면 최상위 항목"
+    )
     stage: StageEnum = Field(..., description="단계 (PRE/CONTRACT/POST)")
     title: str = Field(..., description="항목 제목")
     content: dict[str, Any] = Field(..., description="항목 상세 내용")
