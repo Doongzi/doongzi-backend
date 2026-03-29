@@ -81,6 +81,7 @@ async def _create_checklist_status(
     nest_id: uuid.UUID,
     title: str = "항목",
     is_checked: bool = False,
+    stage: StageEnum = StageEnum.PRE,
 ) -> ChecklistStatus:
     """
     Input:
@@ -88,6 +89,7 @@ async def _create_checklist_status(
         nest_id (uuid.UUID): 연결할 둥지 ID
         title (str): 체크리스트 항목 제목 (기본값: "항목")
         is_checked (bool): 체크 여부 (기본값: False)
+        stage (StageEnum): 체크리스트 항목 단계 (기본값: StageEnum.PRE)
 
     Output:
         ChecklistStatus: 저장된 ChecklistStatus ORM 객체
@@ -99,7 +101,7 @@ async def _create_checklist_status(
         ChecklistItem과 ChecklistStatus를 실제 DB에 삽입합니다.
     """
     item = ChecklistItem(
-        stage=StageEnum.PRE,
+        stage=stage,
         title=title,
         content={"text": title},
         priority=PriorityEnum.REQUIRED,
@@ -291,3 +293,81 @@ async def test_get_checklist_integration_item_fields_match_db(
     assert item["title"] == "실제항목제목"
     assert item["stage"] == StageEnum.PRE.value
     assert item["priority"] == PriorityEnum.REQUIRED.value
+
+
+@pytest.mark.asyncio
+async def test_get_checklist_integration_filters_by_stage(
+    client_with_db: AsyncClient,
+    db_session: AsyncSession,
+) -> None:
+    """
+    Input:
+        client_with_db (AsyncClient): 실제 DB/Redis가 연동된 HTTP 테스트 클라이언트
+        db_session (AsyncSession): 테스트 롤백용 비동기 DB 세션
+
+    Output:
+        없음
+
+    Exception:
+        AssertionError: stage 필터 결과가 예상과 다를 경우
+
+    Description:
+        ?stage=PRE 쿼리 파라미터를 전달하면 PRE 단계 항목만 반환되는지 확인합니다.
+        CONTRACT 항목은 결과에 포함되지 않아야 합니다.
+    """
+    user = await _create_user(db_session)
+    nest = await _create_nest(db_session, user.id)
+    pre_status = await _create_checklist_status(
+        db_session, nest.id, "계약전항목", stage=StageEnum.PRE
+    )
+    await _create_checklist_status(
+        db_session, nest.id, "계약중항목", stage=StageEnum.CONTRACT
+    )
+
+    response = await client_with_db.get(
+        _url(nest.id) + "?stage=PRE",
+        headers=_auth_headers(user.id),
+    )
+
+    assert response.status_code == 200
+    data = response.json()["data"]
+    assert len(data) == 1
+    assert data[0]["item_id"] == pre_status.item_id
+    assert data[0]["item"]["stage"] == StageEnum.PRE.value
+
+
+@pytest.mark.asyncio
+async def test_get_checklist_integration_returns_all_without_stage_filter(
+    client_with_db: AsyncClient,
+    db_session: AsyncSession,
+) -> None:
+    """
+    Input:
+        client_with_db (AsyncClient): 실제 DB/Redis가 연동된 HTTP 테스트 클라이언트
+        db_session (AsyncSession): 테스트 롤백용 비동기 DB 세션
+
+    Output:
+        없음
+
+    Exception:
+        AssertionError: 반환된 항목 수가 DB 삽입 수와 다를 경우
+
+    Description:
+        stage 파라미터 없이 요청하면 모든 단계 항목이 반환되는지 확인합니다.
+    """
+    user = await _create_user(db_session)
+    nest = await _create_nest(db_session, user.id)
+    await _create_checklist_status(
+        db_session, nest.id, "계약전항목", stage=StageEnum.PRE
+    )
+    await _create_checklist_status(
+        db_session, nest.id, "계약중항목", stage=StageEnum.CONTRACT
+    )
+    await _create_checklist_status(
+        db_session, nest.id, "계약후항목", stage=StageEnum.POST
+    )
+
+    response = await client_with_db.get(_url(nest.id), headers=_auth_headers(user.id))
+
+    assert response.status_code == 200
+    assert len(response.json()["data"]) == 3
