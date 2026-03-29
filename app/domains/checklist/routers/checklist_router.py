@@ -1,6 +1,6 @@
 import uuid
 
-from fastapi import APIRouter, Depends, status
+from fastapi import APIRouter, Depends, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.dependencies import get_current_user_uuid
@@ -16,6 +16,7 @@ from app.domains.checklist.services.checklist_service import get_checklist_for_n
 from app.domains.checklist.services.checklist_service import (
     toggle_checklist_item as toggle_checklist_item_service,
 )
+from app.models.enums import StageEnum
 
 router = APIRouter()
 
@@ -27,12 +28,14 @@ router = APIRouter()
 )
 async def get_checklist(
     nestId: uuid.UUID,
+    stage: StageEnum | None = Query(default=None),
     db: AsyncSession = Depends(get_db),
     user_id: uuid.UUID = Depends(get_current_user_uuid),
 ) -> BaseResponse[list[ChecklistStatusData]]:
     """
     Input:
         nestId (uuid.UUID): 체크리스트를 조회할 둥지 ID
+        stage (StageEnum | None): 체크리스트 항목의 stage 필터 (선택적, 쿼리 파라미터)
         db (AsyncSession): 비동기 데이터베이스 세션
         user_id (uuid.UUID): JWT access token에서 추출한 현재 사용자 ID
 
@@ -49,7 +52,9 @@ async def get_checklist(
     Description:
         인증된 사용자가 소유한 둥지의 체크리스트 항목과 진행 상황을 조회합니다.
     """
-    statuses = await get_checklist_for_nest(db=db, nest_id=nestId, user_id=user_id)
+    statuses = await get_checklist_for_nest(
+        db=db, nest_id=nestId, user_id=user_id, stage=stage
+    )
     data = [ChecklistStatusData.model_validate(s) for s in statuses]
     return BaseResponse(data=data)
 
