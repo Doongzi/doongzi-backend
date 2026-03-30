@@ -159,7 +159,7 @@ class TestSafeJeonseClientIntegration:
         )
         query = EnrichedPriceQuery(
             address=address,
-            housing_type=HousingType.ROWHOUSE,
+            housing_type=HousingType.VILLA,
             exclusive_area=60.0,
         )
 

@@ -82,7 +82,7 @@ def villa_query(villa_address) -> EnrichedPriceQuery:
     """테스트용 빌라 쿼리."""
     return EnrichedPriceQuery(
         address=villa_address,
-        housing_type=HousingType.ROWHOUSE,
+        housing_type=HousingType.VILLA,
         exclusive_area=77.79,
     )
 

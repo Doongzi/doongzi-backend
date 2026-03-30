@@ -348,7 +348,7 @@ class TestE2EAddressToPrice:
 
         query = EnrichedPriceQuery(
             address=address,
-            housing_type=HousingType.ROWHOUSE,
+            housing_type=HousingType.VILLA,
             exclusive_area=77.79,
         )
 

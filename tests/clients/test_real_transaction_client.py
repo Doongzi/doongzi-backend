@@ -465,7 +465,7 @@ class TestDoFetch:
         )
         query = EnrichedPriceQuery(
             address=address,
-            housing_type=HousingType.ROWHOUSE,
+            housing_type=HousingType.VILLA,
             exclusive_area=57.0,  # 57.21과 ±3㎡ 내
         )
 
