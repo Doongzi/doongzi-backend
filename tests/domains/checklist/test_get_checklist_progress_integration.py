@@ -217,10 +217,13 @@ async def test_get_checklist_progress_integration_by_stage_values(
 
     assert by_stage["PRE"]["total"] == 2
     assert by_stage["PRE"]["checked"] == 1
+    assert by_stage["PRE"]["progress_percent"] == 50
     assert by_stage["CONTRACT"]["total"] == 1
     assert by_stage["CONTRACT"]["checked"] == 1
+    assert by_stage["CONTRACT"]["progress_percent"] == 100
     assert by_stage["POST"]["total"] == 0
     assert by_stage["POST"]["checked"] == 0
+    assert by_stage["POST"]["progress_percent"] == 0
 
 
 @pytest.mark.asyncio

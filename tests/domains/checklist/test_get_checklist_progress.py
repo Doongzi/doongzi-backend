@@ -71,9 +71,15 @@ def _fake_progress(
         checked=checked,
         progress_percent=progress_percent,
         by_stage=[
-            StageProgressData(stage=StageEnum.PRE, total=15, checked=8),
-            StageProgressData(stage=StageEnum.CONTRACT, total=10, checked=3),
-            StageProgressData(stage=StageEnum.POST, total=5, checked=1),
+            StageProgressData(
+                stage=StageEnum.PRE, total=15, checked=8, progress_percent=53
+            ),
+            StageProgressData(
+                stage=StageEnum.CONTRACT, total=10, checked=3, progress_percent=30
+            ),
+            StageProgressData(
+                stage=StageEnum.POST, total=5, checked=1, progress_percent=20
+            ),
         ],
     )
 

@@ -113,6 +113,11 @@ async def get_checklist_progress(
             stage=s,
             total=stage_map[s].total if s in stage_map else 0,
             checked=stage_map[s].checked if s in stage_map else 0,
+            progress_percent=(
+                round(stage_map[s].checked / stage_map[s].total * 100)
+                if s in stage_map and stage_map[s].total > 0
+                else 0
+            ),
         )
         for s in target_stages
     ]

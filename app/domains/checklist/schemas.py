@@ -130,6 +130,7 @@ class StageProgressData(BaseModel):
     stage: StageEnum = Field(..., description="단계 (PRE/CONTRACT/POST)")
     total: int = Field(..., description="해당 단계 전체 항목 수")
     checked: int = Field(..., description="해당 단계 완료 항목 수")
+    progress_percent: int = Field(..., description="해당 단계 진행률 (0~100)")
 
 
 class ChecklistProgressData(BaseModel):
