@@ -5,6 +5,7 @@ from datetime import datetime, timedelta, timezone
 from sqlalchemy import case, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.celery_app import celery_app
 from app.core.exceptions import InternalServerErrorException
 from app.domains.checklist.exceptions import (
     IssuanceTaskNotFoundException,
@@ -12,16 +13,15 @@ from app.domains.checklist.exceptions import (
 )
 from app.models.ocr import OcrTask
 from app.domains.nest.exceptions import NestNotFoundException, NestPermissionException
-from app.domains.checklist.tasks import issue_ledger_task, issue_registry_task
 from app.models.enums import DocumentTypeEnum, IssuanceErrorCodeEnum, TaskStatusEnum
 from app.models.issuance import IssuanceTask
 from app.models.nest import Nest
 
 logger = logging.getLogger("checklist.issuance.service")
 PENDING_ISSUANCE_TASK_TIMEOUT = timedelta(minutes=5)
-ISSUANCE_TASK_DISPATCHERS = {
-    DocumentTypeEnum.REGISTRY: issue_registry_task,
-    DocumentTypeEnum.LEDGER: issue_ledger_task,
+ISSUANCE_TASK_NAMES = {
+    DocumentTypeEnum.REGISTRY: "issuance.issue_registry_task",
+    DocumentTypeEnum.LEDGER: "issuance.issue_ledger_task",
 }
 
 
@@ -175,7 +175,10 @@ async def request_issuance(
     await db.refresh(issuance_task)
 
     try:
-        celery_result = ISSUANCE_TASK_DISPATCHERS[doc_type].delay(str(issuance_task.id))
+        celery_result = celery_app.send_task(
+            ISSUANCE_TASK_NAMES[doc_type],
+            args=[str(issuance_task.id)],
+        )
     except Exception as exc:
         issuance_task.status = TaskStatusEnum.FAILED
         issuance_task.error_code = IssuanceErrorCodeEnum.DISPATCH_FAILED
