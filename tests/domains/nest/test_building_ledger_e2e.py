@@ -239,7 +239,7 @@ RESIDENTIAL_ADDRESSES: list[AddressCase] = [
     # ── 단독주택 ──
     AddressCase(
         address="서울특별시 마포구 합정동 398-20",
-        expected=PropertyTypeEnum.MULTI_FAMILY,
+        expected=PropertyTypeEnum.DAGAGU,
         label="합정동 (단독주택/다가구용)",
     ),
     # ── 공동주택이지만 CSV에서 다가구로 분류된 것들 ──
@@ -307,12 +307,12 @@ ADDITIONAL_ADDRESSES: list[AddressCase] = [
     # ── 다가구주택 ──
     AddressCase(
         address="서울특별시 관악구 당곡2길 42-10",
-        expected=PropertyTypeEnum.MULTI_FAMILY,
+        expected=PropertyTypeEnum.DAGAGU,
         label="봉천동 (단독주택/다가구4가구)",
     ),
     AddressCase(
         address="서울특별시 마포구 성미산로13길 25",
-        expected=PropertyTypeEnum.MULTI_FAMILY,
+        expected=PropertyTypeEnum.DAGAGU,
         label="성산동 (단독주택/다가구7가구)",
     ),
     # ── 주소가 예상과 다른 건물을 가리킨 케이스 ──
