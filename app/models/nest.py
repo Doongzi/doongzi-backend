@@ -15,6 +15,7 @@ if TYPE_CHECKING:
     from .analysis import File, LLMReport
     from .issuance import IssuanceTask
     from .ocr import OcrTask
+    from .notification import Notification
 
 
 class PropertyType(Base):
@@ -65,6 +66,7 @@ class Nest(Base, TimestampMixin):
     )
     files: Mapped[list["File"]] = relationship(back_populates="nest")
     reports: Mapped[list["LLMReport"]] = relationship(back_populates="nest")
+    notifications: Mapped[list["Notification"]] = relationship(back_populates="nest")
     # 특정 둥지의 주택 유형 정보 (단방향)
     property_type: Mapped["PropertyType"] = relationship()
 

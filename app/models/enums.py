@@ -84,6 +84,10 @@ class IssuanceErrorCodeEnum(KoreanEnum):
     UNKNOWN = ("UNKNOWN", "알 수 없는 오류")
 
 
+class NotificationReferenceTypeEnum(KoreanEnum):
+    ISSUANCE = ("ISSUANCE", "문서 발급")
+
+
 class OcrErrorCodeEnum(KoreanEnum):
     DISPATCH_FAILED = ("DISPATCH_FAILED", "OCR 태스크 전송 실패")
     OCR_FAILED = ("OCR_FAILED", "OCR 처리 실패")
