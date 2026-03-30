@@ -82,15 +82,17 @@ def _ensure_stub_modules():
         class HousingType(str, Enum):
             APARTMENT = "apartment"
             OFFICETEL = "officetel"
-            SENIOR_WELFARE = "senior_welfare"
-            ROWHOUSE = "rowhouse"
-            MULTI_FAMILY = "multi_family"
+            VILLA = "villa"
             DETACHED = "detached"
-            MULTI_UNIT = "multi_unit"
+            DAGAGU = "dagagu"
 
             @property
             def is_detached_like(self) -> bool:
-                return self in (HousingType.DETACHED, HousingType.MULTI_UNIT)
+                return self in (HousingType.DETACHED, HousingType.DAGAGU)
+
+            @property
+            def is_villa(self) -> bool:
+                return self == HousingType.VILLA
 
         mod.PriceSource = PriceSource
         mod.HousingType = HousingType
