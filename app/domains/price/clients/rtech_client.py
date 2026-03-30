@@ -526,10 +526,14 @@ class RtechClient(BaseClient):
                 amt_dt = price_range.get("amt_dt")
 
         # 산술평균 계산: (상한가 + 하한가) / 2
+        average_price_raw = None
+        price_source = None
+        
         try:
             if lower_price is not None and upper_price is not None:
                 average_price_raw = (float(lower_price) + float(upper_price)) / 2
                 price = int(average_price_raw * 10_000)
+                price_source = "average"
                 logger.debug(
                     "[RTECH] 산술평균: lower=%s, upper=%s, avg=%.2f, price=%d",
                     lower_price,
@@ -540,11 +544,13 @@ class RtechClient(BaseClient):
             elif lower_price is not None:
                 # 상한가 없으면 하한가만 사용
                 price = int(float(lower_price) * 10_000)
+                price_source = "lower_only"
                 logger.debug("[RTECH] 상한가 없음, 하한가 사용: %s", lower_price)
             else:
                 # 하한가도 없으면 OUT_PRICE 사용
                 raw_price = best_match.get("OUT_PRICE", 0)
                 price = int(raw_price) * 10_000
+                price_source = "out_price"
                 logger.debug("[RTECH] 시세범위 없음, OUT_PRICE 사용: %s", raw_price)
         except (ValueError, TypeError) as e:
             raise DataParsingError("rtech", "가격 파싱 실패") from e
@@ -558,13 +564,10 @@ class RtechClient(BaseClient):
                 "pyong": best_match.get("PRIV_AREA"),
                 "lower_price": lower_price,
                 "upper_price": upper_price,
-                "average_price": (
-                    (float(lower_price) + float(upper_price)) / 2
-                    if lower_price is not None and upper_price is not None
-                    else None
-                ),
+                "average_price": average_price_raw,
                 "out_price": best_match.get("OUT_PRICE"),
                 "amt_dt": amt_dt,
                 "price_type": "average",
+                "price_source": price_source,
             },
         }
