@@ -89,6 +89,11 @@ async def get_checklist_progress(
     if nest.user_id != user_id:
         raise NestPermissionException()
 
+    # 자식 항목을 가진 부모 항목 제외: parent_id로 참조되는 항목은 집계 대상에서 제외
+    parent_ids_subq = select(ChecklistItem.parent_id).where(
+        ChecklistItem.parent_id.isnot(None)
+    )
+
     stmt = (
         select(
             ChecklistItem.stage,
@@ -97,6 +102,7 @@ async def get_checklist_progress(
         )
         .join(ChecklistItem, ChecklistStatus.item_id == ChecklistItem.id)
         .where(ChecklistStatus.nest_id == nest_id)
+        .where(ChecklistItem.id.not_in(parent_ids_subq))
         .group_by(ChecklistItem.stage)
     )
 

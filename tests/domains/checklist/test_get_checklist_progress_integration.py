@@ -82,6 +82,7 @@ async def _create_checklist_status(
     stage: StageEnum,
     is_checked: bool = False,
     title: str = "항목",
+    parent_id: int | None = None,
 ) -> ChecklistStatus:
     """
     Input:
@@ -90,6 +91,7 @@ async def _create_checklist_status(
         stage (StageEnum): 체크리스트 항목 단계
         is_checked (bool): 체크 여부 (기본값: False)
         title (str): 체크리스트 항목 제목 (기본값: "항목")
+        parent_id (int | None): 부모 항목 ID (기본값: None)
 
     Output:
         ChecklistStatus: 저장된 ChecklistStatus ORM 객체
@@ -105,6 +107,7 @@ async def _create_checklist_status(
         title=title,
         content={"text": title},
         priority=PriorityEnum.REQUIRED,
+        parent_id=parent_id,
     )
     db_session.add(item)
     await db_session.commit()
@@ -385,3 +388,61 @@ async def test_get_checklist_progress_integration_returns_404_for_nonexistent_ne
     )
 
     assert response.status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_get_checklist_progress_integration_excludes_parent_items(
+    client_with_db: AsyncClient,
+    db_session: AsyncSession,
+) -> None:
+    """
+    Input:
+        client_with_db (AsyncClient): 실제 DB/Redis가 연동된 HTTP 테스트 클라이언트
+        db_session (AsyncSession): 테스트 롤백용 비동기 DB 세션
+
+    Output:
+        없음
+
+    Exception:
+        AssertionError: 부모 항목이 집계에 포함되는 경우
+
+    Description:
+        자식 항목을 가진 부모 항목은 집계에서 제외되고,
+        자식 항목만 total에 포함되는지 확인합니다.
+        부모 1개(checked) + 자식 2개(1 checked, 1 unchecked) 구성 시
+        total=2, checked=1이어야 합니다.
+    """
+    user = await _create_user(db_session)
+    nest = await _create_nest(db_session, user.id)
+
+    # 부모 항목 (자식이 있으므로 집계 제외 대상)
+    parent_status = await _create_checklist_status(
+        db_session, nest.id, StageEnum.PRE, is_checked=True, title="부모 항목"
+    )
+    parent_item_id = parent_status.item_id
+
+    # 자식 항목 2개
+    await _create_checklist_status(
+        db_session,
+        nest.id,
+        StageEnum.PRE,
+        is_checked=True,
+        title="자식 항목 1",
+        parent_id=parent_item_id,
+    )
+    await _create_checklist_status(
+        db_session,
+        nest.id,
+        StageEnum.PRE,
+        is_checked=False,
+        title="자식 항목 2",
+        parent_id=parent_item_id,
+    )
+
+    response = await client_with_db.get(_url(nest.id), headers=_auth_headers(user.id))
+
+    assert response.status_code == 200
+    data = response.json()["data"]
+    assert data["total"] == 2
+    assert data["checked"] == 1
+    assert data["progress_percent"] == 50
