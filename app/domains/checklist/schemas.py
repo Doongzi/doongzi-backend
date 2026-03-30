@@ -117,3 +117,32 @@ class ChecklistToggleData(BaseModel):
     """
 
     updated: list[ChecklistToggleItem] = Field(..., description="변경된 항목 목록")
+
+
+class StageProgressData(BaseModel):
+    """
+    단계별 진행률 스키마입니다.
+
+    Description:
+        - GET /nests/{nestId}/checklist/progress 응답의 by_stage 배열 요소에 사용합니다.
+    """
+
+    stage: StageEnum = Field(..., description="단계 (PRE/CONTRACT/POST)")
+    total: int = Field(..., description="해당 단계 전체 항목 수")
+    checked: int = Field(..., description="해당 단계 완료 항목 수")
+    progress_percent: int = Field(..., description="해당 단계 진행률 (0~100)")
+
+
+class ChecklistProgressData(BaseModel):
+    """
+    진행률 대시보드 응답 스키마입니다.
+
+    Description:
+        - GET /nests/{nestId}/checklist/progress 응답에 사용합니다.
+        - stage 쿼리 파라미터가 없으면 전체 단계 집계, 있으면 해당 단계만 집계합니다.
+    """
+
+    total: int = Field(..., description="전체 항목 수")
+    checked: int = Field(..., description="완료 항목 수")
+    progress_percent: int = Field(..., description="전체 진행률 (0~100)")
+    by_stage: list[StageProgressData] = Field(..., description="단계별 진행률")

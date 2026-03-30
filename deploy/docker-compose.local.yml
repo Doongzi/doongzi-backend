@@ -97,7 +97,7 @@ services:
     volumes:
       - ../:/app
       - venv_data:/app/.venv
-    command: uv run --no-dev celery -A app.core.celery_app worker --loglevel=info
+    command: uv run --no-dev celery -A app.core.celery_app worker -Q celery --loglevel=info
     networks:
       - appnet
     environment:
