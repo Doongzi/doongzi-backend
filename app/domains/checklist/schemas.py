@@ -24,13 +24,28 @@ class IssuanceStatusData(BaseModel):
 
     Description:
         - GET /nests/{nestId}/analysis/{docType}/issue/{taskId} 응답에 사용합니다.
-        - SUCCESS 시 file_url이 채워집니다.
+        - SUCCESS 시 file_url, ocr_task_id가 채워집니다.
         - FAILED 시 error_code가 채워집니다.
     """
 
     task_id: uuid.UUID
     status: TaskStatusEnum
     file_url: str | None = None
+    error_code: str | None = None
+    ocr_task_id: uuid.UUID | None = None
+
+
+class OcrStatusData(BaseModel):
+    """
+    OCR 상태 조회 응답 스키마입니다.
+
+    Description:
+        - GET /nests/{nestId}/analysis/registry/ocr/{taskId} 응답에 사용합니다.
+        - FAILED 시 error_code가 채워집니다.
+    """
+
+    task_id: uuid.UUID
+    status: TaskStatusEnum
     error_code: str | None = None
 
 
@@ -45,6 +60,9 @@ class ChecklistItemData(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: int = Field(..., description="체크리스트 항목 ID")
+    parent_id: int | None = Field(
+        None, description="부모 그룹 항목 ID. NULL이면 최상위 항목"
+    )
     stage: StageEnum = Field(..., description="단계 (PRE/CONTRACT/POST)")
     title: str = Field(..., description="항목 제목")
     content: dict[str, Any] = Field(..., description="항목 상세 내용")
@@ -67,3 +85,35 @@ class ChecklistStatusData(BaseModel):
     item_id: int = Field(..., description="체크리스트 항목 ID")
     is_checked: bool = Field(..., description="체크 여부")
     item: ChecklistItemData = Field(..., description="체크리스트 항목 정보")
+
+
+class ChecklistToggleRequest(BaseModel):
+    """
+    체크리스트 항목 토글 요청 스키마입니다.
+
+    Description:
+        - PATCH /nests/{nestId}/checklist/{itemId} 요청에 사용합니다.
+    """
+
+    is_checked: bool = Field(..., description="체크 여부")
+
+
+class ChecklistToggleItem(BaseModel):
+    """
+    토글로 인해 변경된 단일 항목 스키마입니다.
+    """
+
+    item_id: int = Field(..., description="체크리스트 항목 ID")
+    is_checked: bool = Field(..., description="체크 여부")
+
+
+class ChecklistToggleData(BaseModel):
+    """
+    체크리스트 항목 토글 응답 스키마입니다.
+
+    Description:
+        - PATCH /nests/{nestId}/checklist/{itemId} 응답에 사용합니다.
+        - 부모/자식 cascade로 인해 여러 항목이 변경될 수 있어 변경된 항목 전체를 반환합니다.
+    """
+
+    updated: list[ChecklistToggleItem] = Field(..., description="변경된 항목 목록")

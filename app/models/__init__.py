@@ -11,6 +11,7 @@ from .enums import (
     EmailPurposeEnum,
     TaskStatusEnum,
     IssuanceErrorCodeEnum,
+    OcrErrorCodeEnum,
 )
 
 from .user import User, Issue
@@ -19,6 +20,7 @@ from .checklist import ChecklistItem, ChecklistStatus
 from .analysis import File, LLMReport
 from .price import TradePrice, UnderwaterRiskReport
 from .issuance import IssuanceTask
+from .ocr import OcrTask
 
 __all__ = [
     "Base",
@@ -34,6 +36,7 @@ __all__ = [
     "EmailPurposeEnum",
     "TaskStatusEnum",
     "IssuanceErrorCodeEnum",
+    "OcrErrorCodeEnum",
     # Models
     "User",
     "Issue",
@@ -47,4 +50,5 @@ __all__ = [
     "TradePrice",
     "UnderwaterRiskReport",
     "IssuanceTask",
+    "OcrTask",
 ]
