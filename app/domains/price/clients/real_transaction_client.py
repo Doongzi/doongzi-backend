@@ -42,11 +42,9 @@ _HEALTH_CHECK_SIGUNGU = "11680"
 _HOUSING_TYPE_ENDPOINT: dict[HousingType, str] = {
     HousingType.APARTMENT: "apartment",
     HousingType.OFFICETEL: "officetel",
-    HousingType.SENIOR_WELFARE: "apartment",
-    HousingType.ROWHOUSE: "rowhouse",
-    HousingType.MULTI_FAMILY: "rowhouse",
+    HousingType.VILLA: "rowhouse",
     HousingType.DETACHED: "detached",
-    HousingType.MULTI_UNIT: "detached",
+    HousingType.DAGAGU: "detached",
 }
 
 
