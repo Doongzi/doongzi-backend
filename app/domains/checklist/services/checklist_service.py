@@ -19,12 +19,14 @@ async def get_checklist_for_nest(
     db: AsyncSession,
     nest_id: uuid.UUID,
     user_id: uuid.UUID,
+    stage: StageEnum | None = None,
 ) -> list[ChecklistStatus]:
     """
     Input:
         db (AsyncSession): 비동기 DB 세션
         nest_id (uuid.UUID): 체크리스트를 조회할 둥지 ID
         user_id (uuid.UUID): 요청 사용자 ID
+        stage (StageEnum | None): 체크리스트 항목의 stage 필터 (선택적)
 
     Output:
         list[ChecklistStatus]: 해당 둥지의 ChecklistStatus 목록 (item 관계 포함)
@@ -36,21 +38,27 @@ async def get_checklist_for_nest(
     Description:
         둥지 존재 여부와 소유 권한을 검증한 뒤,
         해당 둥지의 모든 ChecklistStatus를 item 정보와 함께 반환합니다.
+        stage 필터가 제공된 경우, 해당 stage에 속하는 ChecklistItem의 ChecklistStatus만 반환합니다.
     """
+
     nest = await db.scalar(select(Nest).where(Nest.id == nest_id))
     if not nest:
         raise NestNotFoundException()
     if nest.user_id != user_id:
         raise NestPermissionException()
 
-    statuses = (
-        await db.scalars(
-            select(ChecklistStatus)
-            .where(ChecklistStatus.nest_id == nest_id)
-            .options(selectinload(ChecklistStatus.item))
-            .order_by(ChecklistStatus.item_id)
-        )
-    ).all()
+    stmt = (
+        select(ChecklistStatus)
+        .where(ChecklistStatus.nest_id == nest_id)
+        .options(selectinload(ChecklistStatus.item))
+        .order_by(ChecklistStatus.item_id)
+    )
+
+    if stage is not None:
+        stmt = stmt.join(ChecklistItem, ChecklistStatus.item_id == ChecklistItem.id)
+        stmt = stmt.where(ChecklistItem.stage == stage)
+
+    statuses = (await db.scalars(stmt)).all()
     return list(statuses)
 
 

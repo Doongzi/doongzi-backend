@@ -203,3 +203,83 @@ async def test_get_checklist_returns_401_without_token(client: AsyncClient) -> N
 
     assert response.status_code == 401
     assert response.json()["data"] is None
+
+
+@pytest.mark.asyncio
+async def test_get_checklist_passes_stage_to_service(client: AsyncClient) -> None:
+    """
+    Input:
+        client (AsyncClient): Redis 의존성이 교체된 HTTP 테스트 클라이언트
+
+    Output:
+        없음
+
+    Exception:
+        AssertionError: 서비스 호출 시 stage 인자가 예상과 다를 경우
+
+    Description:
+        ?stage=PRE 쿼리 파라미터가 서비스에 올바르게 전달되는지 확인합니다.
+    """
+    nest_id = uuid.uuid4()
+
+    with patch(_SERVICE_PATH, new_callable=AsyncMock) as mock_svc:
+        mock_svc.return_value = []
+        await client.get(
+            _url(nest_id) + "?stage=PRE",
+            headers=_auth_headers(),
+        )
+
+    _, kwargs = mock_svc.await_args
+    assert kwargs["stage"] == StageEnum.PRE
+
+
+@pytest.mark.asyncio
+async def test_get_checklist_passes_none_stage_when_omitted(
+    client: AsyncClient,
+) -> None:
+    """
+    Input:
+        client (AsyncClient): Redis 의존성이 교체된 HTTP 테스트 클라이언트
+
+    Output:
+        없음
+
+    Exception:
+        AssertionError: stage 인자가 None이 아닌 경우
+
+    Description:
+        stage 쿼리 파라미터를 생략하면 서비스에 stage=None이 전달되는지 확인합니다.
+    """
+    nest_id = uuid.uuid4()
+
+    with patch(_SERVICE_PATH, new_callable=AsyncMock) as mock_svc:
+        mock_svc.return_value = []
+        await client.get(_url(nest_id), headers=_auth_headers())
+
+    _, kwargs = mock_svc.await_args
+    assert kwargs["stage"] is None
+
+
+@pytest.mark.asyncio
+async def test_get_checklist_returns_422_for_invalid_stage(
+    client: AsyncClient,
+) -> None:
+    """
+    Input:
+        client (AsyncClient): Redis 의존성이 교체된 HTTP 테스트 클라이언트
+
+    Output:
+        없음
+
+    Exception:
+        AssertionError: 응답 코드가 422가 아닌 경우
+
+    Description:
+        유효하지 않은 stage 값을 전달하면 422를 반환하는지 확인합니다.
+    """
+    response = await client.get(
+        _url(uuid.uuid4()) + "?stage=INVALID",
+        headers=_auth_headers(),
+    )
+
+    assert response.status_code == 422
