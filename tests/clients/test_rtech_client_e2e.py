@@ -336,21 +336,21 @@ class TestE2EAddressToRtechPrice:
             expected_price = int(expected_average * 10_000)
             assert price_info["price"] == expected_price, "최종 가격이 산술평균과 일치해야 함"
             assert price_source == "average", "가격 출처가 'average'여야 함"
-            print("\n✅ 산술평균 로직 검증 성공!")
+            print("\n[PASS] 산술평균 로직 검증 성공!")
         elif lower_price is not None:
             # 하한가만 있으면 하한가 사용
             assert average_price is None, "상한가 없으면 산술평균은 None이어야 함"
             expected_price = int(float(lower_price) * 10_000)
             assert price_info["price"] == expected_price, "하한가만 사용해야 함"
             assert price_source == "lower_only", "가격 출처가 'lower_only'여야 함"
-            print("\n⚠️  상한가 없음 - 하한가만 사용")
+            print("\n[WARN] 상한가 없음 - 하한가만 사용")
         else:
             # 둘 다 없으면 OUT_PRICE 사용
             assert average_price is None, "시세범위 없으면 산술평균은 None이어야 함"
             expected_price = int(out_price * 10_000)
             assert price_info["price"] == expected_price, "OUT_PRICE를 사용해야 함"
             assert price_source == "out_price", "가격 출처가 'out_price'여야 함"
-            print("\n⚠️  시세범위 없음 - OUT_PRICE 사용")
+            print("\n[WARN] 시세범위 없음 - OUT_PRICE 사용")
 
         print("\n" + "=" * 60)
         print("산술평균 E2E 테스트 완료!")
