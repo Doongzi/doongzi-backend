@@ -5,11 +5,13 @@
   1. PropertyType       - 주택 유형 5종
   2. ChecklistItem      - 마스터 체크리스트 항목 (CSV: references/checklist_items.csv)
   3. TypeItemMapping    - PropertyType × ChecklistItem N:N 연결 테이블
+  4. ChecklistStatus    - ChecklistStatus가 없는 기존 둥지 초기화
 
 멱등성:
   - PropertyType   : code 기준 upsert
   - ChecklistItem  : title + stage 기준으로 이미 존재하면 건너뜀
   - TypeItemMapping: type_id + item_id 기준으로 이미 존재하면 건너뜀
+  - ChecklistStatus: 이미 존재하는 둥지는 건너뜀
 
 실행:
   uv run python -m scripts.seed_checklist
@@ -20,9 +22,9 @@ from dataclasses import dataclass, field
 from sqlalchemy import select, tuple_
 
 from app.db.session import async_session_factory
-from app.models.checklist import ChecklistItem
+from app.models.checklist import ChecklistItem, ChecklistStatus
 from app.models.enums import PriorityEnum, PropertyTypeEnum, StageEnum
-from app.models.nest import PropertyType, TypeItemMapping
+from app.models.nest import Nest, PropertyType, TypeItemMapping
 
 # ---------------------------------------------------------------------------
 # PropertyType 시드
@@ -938,10 +940,46 @@ async def main() -> None:
 
         await session.commit()
 
+        # 5. 기존 둥지 중 ChecklistStatus가 없는 둥지 초기화
+        nests = (await session.scalars(select(Nest))).all()
+        checklist_init_count = 0
+        for nest in nests:
+            existing_status = await session.scalar(
+                select(ChecklistStatus)
+                .where(ChecklistStatus.nest_id == nest.id)
+                .limit(1)
+            )
+            if existing_status is not None:
+                continue
+
+            nest_mappings = (
+                await session.scalars(
+                    select(TypeItemMapping).where(
+                        TypeItemMapping.type_id == nest.type_id
+                    )
+                )
+            ).all()
+            if not nest_mappings:
+                print(f"  [경고] 둥지 {nest.id} — TypeItemMapping 없음, 건너뜀")
+                continue
+
+            session.add_all(
+                [
+                    ChecklistStatus(
+                        nest_id=nest.id, item_id=m.item_id, is_checked=False
+                    )
+                    for m in nest_mappings
+                ]
+            )
+            checklist_init_count += 1
+
+        await session.commit()
+
         print("\n시드 완료")
         print(f"  ChecklistItem 총 항목 수 : {len(ITEM_SEEDS)}개")
         print(f"  TypeItemMapping 신규 생성: {new_count}건")
         print(f"  TypeItemMapping 총 매핑 수: {len(mapping_pairs)}건")
+        print(f"  ChecklistStatus 초기화 둥지: {checklist_init_count}개")
 
 
 if __name__ == "__main__":
