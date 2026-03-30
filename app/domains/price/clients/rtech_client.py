@@ -415,3 +415,156 @@ class RtechClient(BaseClient):
             raw_data=price_info.get("raw", {}),
             retrieved_at=datetime.now(UTC),
         )
+
+    async def fetch_price_average(self, query: EnrichedPriceQuery) -> PriceResult | None:
+        """산술평균 시세를 조회한다.
+
+        (상한가 + 하한가) / 2 를 반환한다.
+        최저층(1~2층)이 아닌 경우에 적용된다.
+
+        Args:
+            query: 시세 조회 쿼리
+
+        Returns:
+            PriceResult (price = 산술평균) 또는 None
+        """
+        await self._ensure_session()
+
+        addr_key = self._extract_address_key(query.address)
+        if not addr_key["reg_code"] or not addr_key["eub_code"]:
+            logger.info("[RTECH] 법정동코드 누락: %s", query.address.bjdong_code)
+            return None
+
+        apt_list = await self._get_apt_list(addr_key["reg_code"], addr_key["eub_code"])
+        if not apt_list:
+            logger.info(
+                "[RTECH] 아파트 리스트 없음: reg=%s, eub=%s",
+                addr_key["reg_code"],
+                addr_key["eub_code"],
+            )
+            return None
+
+        apt_info = self._find_apt_by_name(apt_list, addr_key["building_name"])
+        if not apt_info:
+            logger.info(
+                "[RTECH] 건물명 매칭 실패: %s (후보: %d개)",
+                addr_key["building_name"],
+                len(apt_list),
+            )
+            return None
+
+        category = self._get_category_code(query.housing_type)
+        price_info = await self._get_price_with_average(
+            apt_seq=apt_info["SEQ"],
+            exclusive_area=query.exclusive_area,
+            category=category,
+        )
+        if not price_info:
+            return None
+
+        return PriceResult(
+            source=self.source_name,
+            price=price_info["price"],
+            price_type="부동산원시세_산술평균",
+            raw_data=price_info.get("raw", {}),
+            retrieved_at=datetime.now(UTC),
+        )
+
+    async def _get_price_with_average(
+        self,
+        apt_seq: int | str,
+        exclusive_area: float,
+        category: str = RTECH_CATEGORY_APARTMENT,
+        trade_code: str = RTECH_TRADE_CODE_SALE,
+    ) -> dict | None:
+        """아파트 시세를 조회하고 산술평균(상한가+하한가)/2를 반환한다."""
+        # Step 1: 면적별 시세 리스트 조회 → pyongSeq 획득
+        try:
+            resp = await self.http_client.post(
+                f"{self.BASE_URL}/land/getAreaPriceList.do",
+                data={
+                    "aptSeq": str(apt_seq),
+                    "tradeType": RTECH_TRADE_TYPE_PRICE,
+                    "artPart": category,
+                    "tradeCode": trade_code,
+                    "areaCode": RTECH_AREA_CODE_ALL,
+                    "areaFlag": RTECH_AREA_FLAG_DEFAULT,
+                },
+                timeout=self.timeout,
+            )
+            resp.raise_for_status()
+            price_list = resp.json()
+        except httpx.HTTPError as e:
+            logger.warning("[RTECH] 시세 조회 실패: %s", e)
+            return None
+
+        if not price_list:
+            logger.info("[RTECH] 시세 데이터 없음: aptSeq=%s", apt_seq)
+            return None
+
+        # 전용면적 가장 근접한 항목 선택
+        best_match = self._find_closest_area(price_list, exclusive_area)
+        if not best_match:
+            return None
+
+        pyong_seq = best_match.get("PYONG_SEQ")
+
+        # Step 2: 하한가/상한가 조회 (maktPrc API)
+        lower_price = None
+        upper_price = None
+        amt_dt = None
+        if pyong_seq:
+            price_range = await self._get_price_range(
+                apt_seq=apt_seq,
+                pyong_seq=pyong_seq,
+                category=category,
+                trade_code=trade_code,
+            )
+            if price_range:
+                lower_price = price_range.get("lower_price")
+                upper_price = price_range.get("upper_price")
+                amt_dt = price_range.get("amt_dt")
+
+        # 산술평균 계산: (상한가 + 하한가) / 2
+        try:
+            if lower_price is not None and upper_price is not None:
+                average_price_raw = (float(lower_price) + float(upper_price)) / 2
+                price = int(average_price_raw * 10_000)
+                logger.debug(
+                    "[RTECH] 산술평균: lower=%s, upper=%s, avg=%.2f, price=%d",
+                    lower_price,
+                    upper_price,
+                    average_price_raw,
+                    price,
+                )
+            elif lower_price is not None:
+                # 상한가 없으면 하한가만 사용
+                price = int(float(lower_price) * 10_000)
+                logger.debug("[RTECH] 상한가 없음, 하한가 사용: %s", lower_price)
+            else:
+                # 하한가도 없으면 OUT_PRICE 사용
+                raw_price = best_match.get("OUT_PRICE", 0)
+                price = int(raw_price) * 10_000
+                logger.debug("[RTECH] 시세범위 없음, OUT_PRICE 사용: %s", raw_price)
+        except (ValueError, TypeError) as e:
+            raise DataParsingError("rtech", "가격 파싱 실패") from e
+
+        return {
+            "price": price,
+            "raw": {
+                "apt_seq": apt_seq,
+                "pyong_seq": pyong_seq,
+                "exclusive_area": best_match.get("PYONG"),
+                "pyong": best_match.get("PRIV_AREA"),
+                "lower_price": lower_price,
+                "upper_price": upper_price,
+                "average_price": (
+                    (float(lower_price) + float(upper_price)) / 2
+                    if lower_price is not None and upper_price is not None
+                    else None
+                ),
+                "out_price": best_match.get("OUT_PRICE"),
+                "amt_dt": amt_dt,
+                "price_type": "average",
+            },
+        }
