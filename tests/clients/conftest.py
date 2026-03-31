@@ -134,6 +134,17 @@ def _ensure_stub_modules():
             exclusive_area: float = 84.0
             dong: str | None = None
             ho: str | None = None
+            floor: int | None = None
+            completion_date: datetime | None = None
+            deposit: int | None = None
+
+            def is_lowest_floor(self) -> bool:
+                if self.floor is None:
+                    return False
+                return self.floor <= 2
+
+            def is_within_one_year_of_completion(self) -> bool:
+                return False
 
         @dataclass
         class PriceResult:
@@ -143,8 +154,20 @@ def _ensure_stub_modules():
             raw_data: dict = field(default_factory=dict)
             retrieved_at: datetime = field(default_factory=lambda: datetime.now(UTC))
 
+        @dataclass
+        class PriceServiceResult:
+            source: str = ""
+            price: int = 0
+            price_type: str = ""
+            rank: int = 0
+            raw_data: dict = field(default_factory=dict)
+            cached: bool = False
+            requires_manual_input: bool = False
+            retrieved_at: datetime = field(default_factory=lambda: datetime.now(UTC))
+
         mod.EnrichedPriceQuery = EnrichedPriceQuery
         mod.PriceResult = PriceResult
+        mod.PriceServiceResult = PriceServiceResult
         sys.modules[f"{PRICE_PKG}.schemas"] = mod
 
     # ── constants ──
