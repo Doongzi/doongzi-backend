@@ -614,7 +614,7 @@ def _create_client(
     Returns:
         BaseClient 인스턴스 또는 None (미등록 소스)
     """
-    # API 키가 필요한 클라이언트는 직접 생성
+    # API 키가 필요하거나 특별한 초기화가 필요한 클라이언트는 직접 생성
     if source == PriceSource.REAL_TRANSACTION:
         from app.domains.price.clients.real_transaction_client import (
             RealTransactionClient,
@@ -627,6 +627,26 @@ def _create_client(
         from app.domains.price.clients.presale_client import PresaleClient
 
         return PresaleClient(http_client, api_key=settings.KHUG_PRESALE_API_KEY)
+
+    if source == PriceSource.RTECH:
+        from app.domains.price.clients.rtech_client import RtechClient
+
+        return RtechClient(http_client)
+
+    if source == PriceSource.REALTYPRICE:
+        from app.domains.price.clients.realtyprice_client_api import RealtyPriceClient
+
+        return RealtyPriceClient(http_client)
+
+    if source == PriceSource.SAFE_JEONSE:
+        from app.domains.price.clients.safe_jeonse_client import SafeJeonseClient
+
+        return SafeJeonseClient(http_client)
+
+    if source == PriceSource.HOMETAX:
+        from app.domains.price.clients.hometax_client import HometaxClient
+
+        return HometaxClient(http_client)
 
     # 그 외 클라이언트는 ClientFactory 사용
     clients = ClientFactory.create_clients([source], http_client)
