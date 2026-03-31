@@ -84,15 +84,29 @@ class RtechClient(BaseClient):
         }
 
     async def _ensure_session(self) -> None:
-        """R-Tech 세션을 초기화한다."""
+        """R-Tech 세션을 초기화한다.
+        
+        R-Tech API는 세션 쿠키가 필요하며, 첫 요청 직후에는
+        세션이 아직 안정화되지 않을 수 있어 약간의 지연이 필요하다.
+        """
         if self._session_initialized:
             return
 
         try:
-            await self.http_client.get(
+            # 세션 초기화 요청
+            resp = await self.http_client.get(
                 f"{self.BASE_URL}/land/landMap.do",
                 timeout=self.timeout,
             )
+            resp.raise_for_status()
+            
+            # 세션 안정화를 위한 추가 요청 (메인 페이지)
+            # R-Tech는 세션 쿠키 설정 후 첫 번째 API 요청이 실패할 수 있음
+            await self.http_client.get(
+                f"{self.BASE_URL}/Main.do",
+                timeout=self.timeout,
+            )
+            
             self._session_initialized = True
             logger.debug("[RTECH] 세션 초기화 완료")
         except httpx.HTTPError as e:
@@ -105,7 +119,29 @@ class RtechClient(BaseClient):
         2. 법정동코드로 아파트 리스트 조회
         3. 건물명으로 단지 매칭
         4. 시세 조회 (전용면적 기준)
+        
+        Note: R-Tech API는 세션이 안정화되기 전 첫 요청이 실패할 수 있어
+        실패 시 세션을 리셋하고 한 번 재시도한다.
         """
+        max_attempts = 2
+        
+        for attempt in range(1, max_attempts + 1):
+            logger.debug("[RTECH] 시세 조회 시도 %d/%d", attempt, max_attempts)
+            result = await self._do_fetch_once(query)
+            if result is not None:
+                logger.debug("[RTECH] 시세 조회 성공 (attempt=%d)", attempt)
+                return result
+            
+            # 첫 번째 시도 실패 시 세션 리셋 후 재시도
+            if attempt < max_attempts:
+                logger.debug("[RTECH] 첫 시도 실패, 세션 리셋 후 재시도")
+                self._session_initialized = False
+        
+        logger.debug("[RTECH] 모든 시도 실패")
+        return None
+    
+    async def _do_fetch_once(self, query: EnrichedPriceQuery) -> PriceResult | None:
+        """R-Tech 시세 조회 (단일 시도)."""
         await self._ensure_session()
 
         addr_key = self._extract_address_key(query.address)
@@ -140,6 +176,20 @@ class RtechClient(BaseClient):
             exclusive_area=query.exclusive_area,
             category=category,
         )
+
+        # 오피스텔인데 시세가 없으면 아파트 카테고리로 fallback 조회
+        # (R-Tech에서 오피스텔이 아파트로 등록된 경우가 있음)
+        if not price_info and query.housing_type == HousingType.OFFICETEL:
+            logger.debug(
+                "[RTECH] 오피스텔 시세 없음, 아파트 카테고리로 fallback: aptSeq=%s",
+                apt_info["SEQ"],
+            )
+            price_info = await self._get_price(
+                apt_seq=apt_info["SEQ"],
+                exclusive_area=query.exclusive_area,
+                category=RTECH_CATEGORY_APARTMENT,
+            )
+
         if not price_info:
             return None
 
@@ -160,7 +210,14 @@ class RtechClient(BaseClient):
                 timeout=self.timeout,
             )
             resp.raise_for_status()
-            return resp.json()
+            data = resp.json()
+            logger.debug(
+                "[RTECH] 아파트 리스트 조회: reg=%s, eub=%s, 결과=%d건",
+                reg_code,
+                eub_code,
+                len(data) if isinstance(data, list) else 0,
+            )
+            return data if isinstance(data, list) else []
         except httpx.HTTPError as e:
             logger.warning("[RTECH] 아파트 리스트 조회 실패: %s", e)
             return []
@@ -459,6 +516,19 @@ class RtechClient(BaseClient):
             exclusive_area=query.exclusive_area,
             category=category,
         )
+
+        # 오피스텔인데 시세가 없으면 아파트 카테고리로 fallback 조회
+        if not price_info and query.housing_type == HousingType.OFFICETEL:
+            logger.debug(
+                "[RTECH] 오피스텔 산술평균 시세 없음, 아파트 카테고리로 fallback: aptSeq=%s",
+                apt_info["SEQ"],
+            )
+            price_info = await self._get_price_with_average(
+                apt_seq=apt_info["SEQ"],
+                exclusive_area=query.exclusive_area,
+                category=RTECH_CATEGORY_APARTMENT,
+            )
+
         if not price_info:
             return None
 
