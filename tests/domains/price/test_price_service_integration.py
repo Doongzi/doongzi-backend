@@ -9,7 +9,8 @@ E2E 방식:
 테스트 건물:
 - 아파트: 쌍용자이 (충청남도 천안시 서북구 월봉1길 15)
 - 오피스텔: 어진재 (서울특별시 동대문구 회기로 14)
-- 연립다세대: 기주빌라 (서울특별시 성북구 고려대로12길 65-4)
+- 연립다세대(연립): 기주빌라 (서울특별시 성북구 고려대로12길 65-4) 302호
+- 연립다세대(다세대): 정현아트빌 (서울특별시 은평구 증산로19길 8-6) 402호
 - 단독주택: 어반뷰타운하우스 (경기도 화성시 동탄구 금반1길 34)
 - 다가구: 부산광역시 동래구 동래로53번길 35
 
@@ -189,6 +190,23 @@ async def dagagu_address(juso_api_keys) -> ResolvedAddress:
         return address
 
 
+@pytest_asyncio.fixture
+async def dasedae_address(juso_api_keys) -> ResolvedAddress:
+    """다세대: 정현아트빌 (서울특별시 은평구 증산로19길 8-6)."""
+    search_key, coord_key = juso_api_keys
+    async with httpx.AsyncClient() as http:
+        juso = JusoClient(http, search_key, coord_key)
+        address = await juso.resolve(
+            keyword="서울특별시 은평구 증산로19길 8-6",
+            include_coord=True,  # SafeJeonse는 좌표 기반 조회 필요
+        )
+        print(f"\n[Fixture] 다세대 주소 resolve: {address.road_address}")
+        print(f"  건물명: {address.building_name}")
+        print(f"  법정동코드: {address.bjdong_code}")
+        print(f"  좌표: lat={address.lat}, lng={address.lng}")
+        return address
+
+
 # ────────────────────────────────────────────────────────────────
 # 주택유형별 Query Fixture
 # ────────────────────────────────────────────────────────────────
@@ -266,6 +284,21 @@ def dagagu_query(dagagu_address) -> EnrichedPriceQuery:
         floor=None,
         completion_date=None,
         deposit=250_000_000,
+    )
+
+
+@pytest.fixture
+def dasedae_query(dasedae_address) -> EnrichedPriceQuery:
+    """다세대 쿼리: 정현아트빌 402호, 전용 65㎡."""
+    return EnrichedPriceQuery(
+        address=dasedae_address,
+        housing_type=HousingType.VILLA,  # 다세대도 VILLA 타입
+        exclusive_area=65.0,
+        dong=None,
+        ho="402",
+        floor=4,
+        completion_date=None,
+        deposit=200_000_000,
     )
 
 
@@ -684,18 +717,48 @@ class TestHousingTypeVariations:
     async def test_villa_waterfall(
         self, http_client: httpx.AsyncClient, villa_query: EnrichedPriceQuery
     ):
-        """연립다세대 시세 조회 - 기주빌라.
-        
+        """연립다세대(연립) 시세 조회 - 기주빌라.
+
         Waterfall: REALTYPRICE(1, x140%) -> SAFE_JEONSE(2) -> REAL_TRANSACTION(3) -> FALLBACK(4)
         """
         print(f"\n{'='*60}")
-        print(f"[연립다세대 시세 조회] 기주빌라")
+        print(f"[연립다세대-연립 시세 조회] 기주빌라")
         print(f"{'='*60}")
         print(f"  주소: {villa_query.address.road_address}")
         print(f"  건물명: {villa_query.address.building_name}")
         print(f"  전용면적: {villa_query.exclusive_area}m2")
-        
+
         result = await _fetch_from_api_waterfall(http_client, villa_query)
+
+        print(f"\n  ──────────────────────────────────────")
+        print(f"  [결과]")
+        if result is not None:
+            assert result.rank in [1, 2, 3, 4]
+            status = "자동 조회 성공" if result.rank < 4 else "수동 확인 필요 (Fallback)"
+            print(f"  상태: {status}")
+            print(f"  시세: {result.price:,}원 ({result.price/100_000_000:.2f}억)")
+            print(f"  출처: {result.source} (Rank {result.rank})")
+            print(f"  유형: {result.price_type}")
+        else:
+            print(f"  상태: 시세 조회 실패")
+        print(f"{'='*60}")
+
+    @pytest.mark.asyncio
+    async def test_dasedae_waterfall(
+        self, http_client: httpx.AsyncClient, dasedae_query: EnrichedPriceQuery
+    ):
+        """연립다세대(다세대) 시세 조회 - 정현아트빌.
+
+        Waterfall: REALTYPRICE(1, x140%) -> SAFE_JEONSE(2) -> REAL_TRANSACTION(3) -> FALLBACK(4)
+        """
+        print(f"\n{'='*60}")
+        print(f"[연립다세대-다세대 시세 조회] 정현아트빌")
+        print(f"{'='*60}")
+        print(f"  주소: {dasedae_query.address.road_address}")
+        print(f"  건물명: {dasedae_query.address.building_name}")
+        print(f"  전용면적: {dasedae_query.exclusive_area}m2")
+
+        result = await _fetch_from_api_waterfall(http_client, dasedae_query)
 
         print(f"\n  ──────────────────────────────────────")
         print(f"  [결과]")
