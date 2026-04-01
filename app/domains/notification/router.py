@@ -8,7 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.dependencies import get_current_user_uuid
 from app.core.exceptions import InvalidTokenException
-from app.core.redis import get_pubsub_redis, get_redis
+from app.core.redis import get_cache_redis, get_pubsub_redis
 from app.core.schemas import BaseResponse
 from app.db.session import get_db
 from app.domains.notification.schemas import (
@@ -95,7 +95,7 @@ async def delete_notification_endpoint(
 )
 async def issue_stream_ticket(
     user_id: uuid.UUID = Depends(get_current_user_uuid),
-    redis: Redis = Depends(get_redis),
+    redis: Redis = Depends(get_cache_redis),
 ) -> BaseResponse[StreamTicketData]:
     """
     SSE 연결 전에 사용할 stream ticket을 발급합니다.
@@ -115,7 +115,7 @@ async def stream_notifications(
         ...,
         description="`POST /stream-ticket`으로 발급받고 TTL 동안 사용할 수 있는 stream ticket",
     ),
-    cache_redis: Redis = Depends(get_redis),
+    cache_redis: Redis = Depends(get_cache_redis),
     pubsub_redis: Redis = Depends(get_pubsub_redis),
 ) -> StreamingResponse:
     """

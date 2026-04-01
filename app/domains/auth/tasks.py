@@ -5,7 +5,7 @@ from email.mime.multipart import MIMEMultipart
 from celery import shared_task, Task
 
 from app.core.config import get_settings
-from app.core.redis import get_redis_sync_client
+from app.core.redis import get_cache_sync_client
 from app.models import EmailPurposeEnum
 
 
@@ -41,7 +41,7 @@ class AuthTask(Task):
             email = args[0]
 
         if email:
-            redis = get_redis_sync_client()
+            redis = get_cache_sync_client()
 
             verify_key = f"auth:email_verify:{email}"
             reset_key = f"auth:password_reset:{email}"

@@ -8,7 +8,7 @@ import pytest_asyncio
 from fastapi import status
 from httpx import ASGITransport, AsyncClient
 
-from app.core.redis import get_redis
+from app.core.redis import get_cache_redis
 from app.core.security import create_access_token
 from app.db.session import get_db
 from app.domains.notification import router as notification_router
@@ -385,7 +385,7 @@ async def test_issue_stream_ticket_success(client: AsyncClient):
     async def _override():
         yield mock_redis
 
-    app.dependency_overrides[get_redis] = _override
+    app.dependency_overrides[get_cache_redis] = _override
 
     resp = await client.post(NOTIFICATION_URL + "/stream-ticket", headers=headers)
 
@@ -426,7 +426,7 @@ async def test_stream_invalid_ticket(client: AsyncClient):
     async def _override():
         yield mock_redis
 
-    app.dependency_overrides[get_redis] = _override
+    app.dependency_overrides[get_cache_redis] = _override
 
     resp = await client.get(
         NOTIFICATION_URL + "/stream", params={"ticket": str(uuid.uuid4())}

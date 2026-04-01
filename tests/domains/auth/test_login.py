@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 from app.main import app
 from app.db.session import get_db
-from app.core.redis import get_redis
+from app.core.redis import get_cache_redis
 from app.core.security import get_password_hash, create_refresh_token
 from app.models.enums import ProviderEnum
 
@@ -122,7 +122,7 @@ async def test_login_success_with_nest(client: AsyncClient) -> None:
     user = _FakeUser()
     redis_override, mock_redis = _redis_override()
     app.dependency_overrides[get_db] = _db_override_for_login(user=user, has_nest=True)
-    app.dependency_overrides[get_redis] = redis_override
+    app.dependency_overrides[get_cache_redis] = redis_override
 
     response = await client.post("/api/v1/auth/login", json=VALID_PAYLOAD)
 
@@ -159,7 +159,7 @@ async def test_login_success_without_nest(client: AsyncClient) -> None:
     user = _FakeUser()
     redis_override, _ = _redis_override()
     app.dependency_overrides[get_db] = _db_override_for_login(user=user, has_nest=False)
-    app.dependency_overrides[get_redis] = redis_override
+    app.dependency_overrides[get_cache_redis] = redis_override
 
     response = await client.post("/api/v1/auth/login", json=VALID_PAYLOAD)
 
@@ -269,7 +269,7 @@ async def test_token_refresh_success(client: AsyncClient) -> None:
 
     # Redis 화이트리스트에 토큰이 저장되어 있는 상태 모킹
     redis_override, mock_redis = _redis_override(stored_token=refresh_token)
-    app.dependency_overrides[get_redis] = redis_override
+    app.dependency_overrides[get_cache_redis] = redis_override
 
     response = await client.post(
         "/api/v1/auth/token/refresh", json={"refresh_token": refresh_token}
@@ -311,7 +311,7 @@ async def test_token_refresh_not_in_whitelist(client: AsyncClient) -> None:
 
     # Redis에 저장된 토큰 없음 (로그아웃 또는 만료 상태) → Lua 스크립트가 0 반환
     redis_override, _ = _redis_override(eval_result=0)
-    app.dependency_overrides[get_redis] = redis_override
+    app.dependency_overrides[get_cache_redis] = redis_override
 
     response = await client.post(
         "/api/v1/auth/token/refresh", json={"refresh_token": refresh_token}

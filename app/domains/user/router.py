@@ -4,7 +4,7 @@ from fastapi import APIRouter, Body, Depends, status
 from redis.asyncio import Redis
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.redis import get_redis
+from app.core.redis import get_cache_redis
 from app.core.schemas import BaseResponse
 from app.core.dependencies import get_current_user_uuid
 from app.db.session import get_db
@@ -209,7 +209,7 @@ async def withdraw_user(
     payload: WithdrawalRequest = Body(default_factory=WithdrawalRequest),
     user_id: uuid.UUID = Depends(get_current_user_uuid),
     db: AsyncSession = Depends(get_db),
-    redis: Redis = Depends(get_redis),
+    redis: Redis = Depends(get_cache_redis),
 ) -> BaseResponse[None]:
     """
     회원 탈퇴 API입니다.

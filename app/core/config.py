@@ -181,7 +181,7 @@ class Settings(BaseSettings):
 
     @computed_field
     @property
-    def redis_broker_url(self) -> str:
+    def redis_celery_broker_url(self) -> str:
         """
         Celery 브로커용 Redis URL 문자열을 생성합니다.
 
@@ -204,7 +204,7 @@ class Settings(BaseSettings):
 
     @computed_field
     @property
-    def redis_backend_url(self) -> str:
+    def redis_celery_backend_url(self) -> str:
         """
         Celery 결과 저장용 Redis URL 문자열을 생성합니다.
 

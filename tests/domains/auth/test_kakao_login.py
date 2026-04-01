@@ -8,7 +8,7 @@ import jwt
 
 from app.main import app
 from app.db.session import get_db
-from app.core.redis import get_redis
+from app.core.redis import get_cache_redis
 from app.models.enums import ProviderEnum
 
 
@@ -216,7 +216,7 @@ async def test_kakao_login_new_user_without_nest(client: AsyncClient) -> None:
     db_override, _, _ = _db_override_for_new_kakao_user(has_nest=False)
     redis_override, _ = _redis_override()
     app.dependency_overrides[get_db] = db_override
-    app.dependency_overrides[get_redis] = redis_override
+    app.dependency_overrides[get_cache_redis] = redis_override
 
     idinfo = _kakao_idinfo()
     jwks_patch, decode_patch = _patch_kakao_jwt(idinfo)
@@ -250,7 +250,7 @@ async def test_kakao_login_existing_user_with_nest(client: AsyncClient) -> None:
     app.dependency_overrides[get_db] = _db_override_for_kakao_login(
         user=existing_user, has_nest=True
     )
-    app.dependency_overrides[get_redis] = redis_override
+    app.dependency_overrides[get_cache_redis] = redis_override
 
     idinfo = _kakao_idinfo()
     jwks_patch, decode_patch = _patch_kakao_jwt(idinfo)
@@ -282,7 +282,7 @@ async def test_kakao_login_existing_user_without_nest(client: AsyncClient) -> No
     app.dependency_overrides[get_db] = _db_override_for_kakao_login(
         user=existing_user, has_nest=False
     )
-    app.dependency_overrides[get_redis] = redis_override
+    app.dependency_overrides[get_cache_redis] = redis_override
 
     idinfo = _kakao_idinfo()
     jwks_patch, decode_patch = _patch_kakao_jwt(idinfo)
@@ -409,7 +409,7 @@ async def test_kakao_login_social_id_saved(client: AsyncClient) -> None:
     db_override, mock_db, _ = _db_override_for_new_kakao_user(has_nest=False)
     redis_override, _ = _redis_override()
     app.dependency_overrides[get_db] = db_override
-    app.dependency_overrides[get_redis] = redis_override
+    app.dependency_overrides[get_cache_redis] = redis_override
 
     expected_sub = "kakao-sub-unique-99999"
     idinfo = _kakao_idinfo(sub=expected_sub)
@@ -443,7 +443,7 @@ async def test_kakao_login_nickname_saved(client: AsyncClient) -> None:
     db_override, mock_db, _ = _db_override_for_new_kakao_user(has_nest=False)
     redis_override, _ = _redis_override()
     app.dependency_overrides[get_db] = db_override
-    app.dependency_overrides[get_redis] = redis_override
+    app.dependency_overrides[get_cache_redis] = redis_override
 
     expected_nickname = "테스트닉네임"
     idinfo = _kakao_idinfo(nickname=expected_nickname)
@@ -481,7 +481,7 @@ async def test_kakao_login_profile_url_updated(client: AsyncClient) -> None:
     app.dependency_overrides[get_db] = _db_override_for_kakao_login(
         user=existing_user, has_nest=False
     )
-    app.dependency_overrides[get_redis] = redis_override
+    app.dependency_overrides[get_cache_redis] = redis_override
 
     new_picture = "https://new-profile.com/new.jpg"
     idinfo = _kakao_idinfo(picture=new_picture)
@@ -514,7 +514,7 @@ async def test_kakao_login_refresh_token_stored(client: AsyncClient) -> None:
     app.dependency_overrides[get_db] = _db_override_for_kakao_login(
         user=existing_user, has_nest=False
     )
-    app.dependency_overrides[get_redis] = redis_override
+    app.dependency_overrides[get_cache_redis] = redis_override
 
     idinfo = _kakao_idinfo()
     jwks_patch, decode_patch = _patch_kakao_jwt(idinfo)

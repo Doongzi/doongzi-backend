@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 from app.main import app
 from app.db.session import get_db
-from app.core.redis import get_redis
+from app.core.redis import get_cache_redis
 from app.core.security import get_password_hash
 from app.models.enums import ProviderEnum
 
@@ -112,7 +112,7 @@ async def test_password_reset_success(client: AsyncClient) -> None:
     user = _FakeUser()
     redis_override, mock_redis = _redis_override(eval_result=1)
     app.dependency_overrides[get_db] = _db_override(user=user)
-    app.dependency_overrides[get_redis] = redis_override
+    app.dependency_overrides[get_cache_redis] = redis_override
 
     response = await client.post("/api/v1/auth/password/reset", json=VALID_PAYLOAD)
 
@@ -149,7 +149,7 @@ async def test_password_reset_token_not_found(client: AsyncClient) -> None:
         Redis에 토큰이 존재하지 않을 때 404 Not Found를 반환하는지 확인합니다.
     """
     redis_override, _ = _redis_override(eval_result=0)  # 키 없음 → 404
-    app.dependency_overrides[get_redis] = redis_override
+    app.dependency_overrides[get_cache_redis] = redis_override
 
     response = await client.post("/api/v1/auth/password/reset", json=VALID_PAYLOAD)
 
@@ -172,7 +172,7 @@ async def test_password_reset_token_mismatch(client: AsyncClient) -> None:
         Redis에 저장된 토큰과 요청 토큰이 일치하지 않을 때 401 Unauthorized를 반환하는지 확인합니다.
     """
     redis_override, _ = _redis_override(eval_result=-1)  # 토큰 불일치 → 401
-    app.dependency_overrides[get_redis] = redis_override
+    app.dependency_overrides[get_cache_redis] = redis_override
 
     response = await client.post("/api/v1/auth/password/reset", json=VALID_PAYLOAD)
 
