@@ -148,11 +148,12 @@ async def villa_address(juso_api_keys) -> ResolvedAddress:
         juso = JusoClient(http, search_key, coord_key)
         address = await juso.resolve(
             keyword="서울특별시 성북구 고려대로12길 65-4",
-            include_coord=False,
+            include_coord=True,  # SafeJeonse는 좌표 기반 조회 필요
         )
         print(f"\n[Fixture] 연립다세대 주소 resolve: {address.road_address}")
         print(f"  건물명: {address.building_name}")
         print(f"  법정동코드: {address.bjdong_code}")
+        print(f"  좌표: lat={address.lat}, lng={address.lng}")
         return address
 
 
