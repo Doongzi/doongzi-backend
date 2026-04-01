@@ -617,7 +617,7 @@ class RealtyPriceClient(BaseClient):
 
         Description:
             - hpiSearchListApi.search 엔드포인트를 사용한다.
-            - 현재 연도 조회 실패 시 전년도로 Fallback한다.
+            - year는 빈값, from_year/to_year로 연도 범위 지정.
         """
         pnu = self._parse_pnu(query.address.pnu_code)
         current_year = datetime.now(UTC).year
@@ -628,11 +628,15 @@ class RealtyPriceClient(BaseClient):
             "san": pnu["san"],
             "bun1": pnu["bun1"],
             "bun2": pnu["bun2"],
-            "year": str(current_year),
+            "year": "",  # 빈 값 필수
+            "from_year": "2005",
+            "to_year": str(current_year),
             "gbn": "1",
             "road_code": "",
+            "p_initialword": "",
             "build_bun1": "",
             "build_bun2": "",
+            "dong_gbn": "",
             "page_no": "1",
             "tabGbn": "Text",
         }
@@ -641,20 +645,16 @@ class RealtyPriceClient(BaseClient):
         items = self._extract_list(data)
 
         if not items:
-            # Fallback: 전년도
-            params["year"] = str(current_year - 1)
-            data = await self._get_json("hpiSearchListApi.search", params)
-            items = self._extract_list(data)
-
-        if not items:
             logger.info(
                 "[REALTYPRICE] 개별단독주택 공시가격 없음: PNU=%s",
                 query.address.pnu_code,
             )
             return None
 
+        # 최신 데이터 (첫 번째 항목)
         item = items[0]
-        price = self._parse_price_value(item.get("hprice", ""))
+        # API 응답 필드: hprice_w (원 단위 문자열)
+        price = self._parse_price_value(item.get("hprice_w") or item.get("hprice", ""))
         if price is None:
             return None
 
@@ -662,7 +662,7 @@ class RealtyPriceClient(BaseClient):
             source=self.source_name,
             price=price,
             price_type="개별단독주택공시가격",
-            raw_data={"pnu": query.address.pnu_code, "year": int(params["year"])},
+            raw_data={"pnu": query.address.pnu_code, "year": current_year},
             retrieved_at=datetime.now(UTC),
         )
 
