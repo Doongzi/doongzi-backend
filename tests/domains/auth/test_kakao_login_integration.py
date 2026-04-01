@@ -8,7 +8,7 @@ from httpx import AsyncClient
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.enums import ProviderEnum, PropertyTypeEnum
+from app.models.enums import ContractTypeEnum, ProviderEnum, PropertyTypeEnum
 from app.models.nest import Nest, PropertyType
 from app.models.user import User
 
@@ -168,6 +168,9 @@ async def _create_nest(db_session: AsyncSession, user_id) -> Nest:
         user_id=user_id,
         type_id=property_type.id,
         address_road="서울특별시 강남구 테헤란로 1",
+        contract_type=ContractTypeEnum.WOLSE,
+        deposit=50000000,
+        rent=500000,
         name="테스트 둥지",
     )
     db_session.add(nest)

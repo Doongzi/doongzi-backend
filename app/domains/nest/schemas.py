@@ -4,7 +4,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from app.models.enums import PropertyTypeEnum
+from app.models.enums import ContractTypeEnum, PropertyTypeEnum
 
 
 class DaumPostcodeAddressPayload(BaseModel):
@@ -93,8 +93,9 @@ class NestCreateRequest(BaseModel):
     floor_no: int | None = Field(
         default=None, description="층 번호 (양수=지상, 음수=지하). 주소 검증에서 추출."
     )
-    deposit: int | None = Field(default=None, ge=0, description="보증금")
-    rent: int | None = Field(default=None, ge=0, description="월세")
+    contract_type: ContractTypeEnum = Field(..., description="계약 유형")
+    deposit: int = Field(..., ge=0, description="보증금")
+    rent: int = Field(..., ge=0, description="월세")
     memo: str | None = Field(default=None, description="메모")
 
 
@@ -109,6 +110,9 @@ class NestUpdateRequest(BaseModel):
     property_type: PropertyTypeEnum | None = Field(
         default=None, description="주택 유형 (수동 교정용)"
     )
+    contract_type: ContractTypeEnum | None = Field(
+        default=None, description="계약 유형"
+    )
     deposit: int | None = Field(default=None, ge=0, description="보증금")
     rent: int | None = Field(default=None, ge=0, description="월세")
     memo: str | None = Field(default=None, description="메모")
@@ -121,11 +125,12 @@ class NestData(BaseModel):
     user_id: uuid.UUID
     type_id: int
     property_type: PropertyTypeEnum | None = None
+    contract_type: ContractTypeEnum
     address_road: str
     address_detail: str | None
     name: str
-    deposit: int | None
-    rent: int | None
+    deposit: int
+    rent: int
     memo: str | None
     created_at: datetime
     updated_at: datetime | None

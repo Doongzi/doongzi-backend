@@ -15,7 +15,7 @@ from app.domains.nest.exceptions import (
     NestTypeItemNotFoundException,
 )
 from app.main import app
-from app.models.enums import PropertyTypeEnum
+from app.models.enums import ContractTypeEnum, PropertyTypeEnum
 
 _UNSET = object()  # scalar_one=None과 "미지정"을 구분하기 위한 센티넬
 
@@ -67,6 +67,7 @@ class _FakeNest:
         self.address_road = "서울특별시 강남구 테헤란로 123"
         self.address_detail = "101동 201호"
         self.name = "테스트 둥지"
+        self.contract_type = ContractTypeEnum.WOLSE
         self.deposit = 50000000
         self.rent = 500000
         self.memo = "테스트"
@@ -462,6 +463,7 @@ async def test_create_nest_success(client: AsyncClient):
                 "name": "새 둥지",
                 "address_road": "서울특별시 강남구 테헤란로 123",
                 "address_detail": "101동 201호",
+                "contract_type": "WOLSE",
                 "deposit": 50000000,
                 "rent": 500000,
             },
@@ -471,6 +473,7 @@ async def test_create_nest_success(client: AsyncClient):
     data = resp.json()["data"]
     assert data["name"] == "새 둥지"
     assert data["property_type"] == "APARTMENT"
+    assert data["contract_type"] == "WOLSE"
     assert data["address_road"] == "서울특별시 강남구 테헤란로 123"
     assert data["deposit"] == 50000000
     mock_db.commit.assert_awaited_once()
@@ -495,6 +498,9 @@ async def test_create_nest_building_ledger_failure(client: AsyncClient):
             json={
                 "name": "새 둥지",
                 "address_road": "서울특별시 강남구 테헤란로 123",
+                "contract_type": "JEONSE",
+                "deposit": 100000000,
+                "rent": 0,
             },
         )
 
@@ -527,6 +533,9 @@ async def test_create_nest_checklist_not_found(client: AsyncClient):
             json={
                 "name": "새 둥지",
                 "address_road": "서울특별시 강남구 테헤란로 123",
+                "contract_type": "JEONSE",
+                "deposit": 100000000,
+                "rent": 0,
             },
         )
 

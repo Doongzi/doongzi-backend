@@ -11,7 +11,7 @@ from app.domains.nest.exceptions import (
 )
 from app.domains.nest.service import initialize_checklist_for_nest
 from app.models.checklist import ChecklistItem
-from app.models.enums import PriorityEnum, PropertyTypeEnum, ProviderEnum, StageEnum
+from app.models.enums import ContractTypeEnum, PriorityEnum, PropertyTypeEnum, ProviderEnum, StageEnum
 from app.models.nest import Nest, PropertyType, TypeItemMapping
 from app.models.user import User
 
@@ -141,6 +141,9 @@ async def _create_nest(db: AsyncSession, user_id: uuid.UUID, type_id: int) -> Ne
         user_id=user_id,
         type_id=type_id,
         address_road="서울특별시 강남구 테헤란로 1",
+        contract_type=ContractTypeEnum.WOLSE,
+        deposit=50000000,
+        rent=500000,
         name="테스트 둥지",
     )
     db.add(nest)

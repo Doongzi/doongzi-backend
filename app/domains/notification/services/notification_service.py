@@ -149,9 +149,7 @@ async def build_notification_event_stream(
     try:
         yield ": ping\n\n"
         while True:
-            msg = await pubsub.get_message(
-                ignore_subscribe_messages=True, timeout=25.0
-            )
+            msg = await pubsub.get_message(ignore_subscribe_messages=True, timeout=25.0)
             if msg and msg["type"] == "message":
                 yield f"data: {msg['data']}\n\n"
             else:
