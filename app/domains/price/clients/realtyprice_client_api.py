@@ -196,26 +196,321 @@ class RealtyPriceClient(BaseClient):
         """공동주택 공시가격을 조회한다.
 
         Input:
-            query (EnrichedPriceQuery): 주소, 전용면적 정보 포함
+            query (EnrichedPriceQuery): 주소, 전용면적, 동/호 정보 포함
 
         Output:
             PriceResult | None: 공시가격 결과, 없으면 None
 
-        Exception:
-            없음 (내부에서 처리)
-
         Description:
-            - townPriceListPastYearMap.search는 전체 연도 이력을 한 번에 반환한다.
-            - 최신 연도 중 exclusive_area에 가장 가까운 항목을 매칭한다.
+            1. 지번으로 아파트 검색 → apt_code, notice_date 획득
+            2. 동 목록 조회 → dong_code 매칭
+            3. 호 목록 조회 → ho_code 매칭
+            4. townPriceListPastYearMap.search로 공시가격 조회
         """
+        # Step 1: 지번으로 아파트 검색
+        apt_info = await self._search_apartment_by_jibun(query.address)
+        if not apt_info:
+            logger.info(
+                "[REALTYPRICE] 아파트 검색 실패: bjdong=%s, bonbun=%s",
+                query.address.bjdong_code,
+                query.address.bonbun,
+            )
+            return None
+
+        apt_code = apt_info["apt_code"]
+        notice_date = apt_info["notice_date"]
+
+        # Step 2: 동 코드 매칭
+        dong_code = await self._match_dong_code(
+            apt_code=apt_code,
+            notice_date=notice_date,
+            dong=query.dong,
+            address=query.address,
+        )
+
+        # Step 3: 호 코드 매칭
+        ho_code = await self._match_ho_code(
+            apt_code=apt_code,
+            dong_code=dong_code,
+            notice_date=notice_date,
+            ho=query.ho,
+            address=query.address,
+        )
+
+        if not ho_code:
+            logger.info(
+                "[REALTYPRICE] 호 코드 매칭 실패: apt_code=%s, ho=%s",
+                apt_code,
+                query.ho,
+            )
+            return None
+
+        # Step 4: 공시가격 조회
+        return await self._fetch_price_with_codes(
+            apt_code=apt_code,
+            dong_code=dong_code,
+            ho_code=ho_code,
+            notice_date=notice_date,
+            exclusive_area=query.exclusive_area,
+            pnu_code=query.address.pnu_code,
+        )
+
+    async def _search_apartment_by_jibun(
+        self,
+        address,
+    ) -> dict | None:
+        """지번으로 아파트를 검색하여 apt_code를 획득한다.
+
+        Input:
+            address: ResolvedAddress (bjdong_code, bonbun, bubun 포함)
+
+        Output:
+            dict | None: {"apt_code": str, "notice_date": str} 또는 None
+        """
+        bjdong_code = address.bjdong_code or ""
+        if len(bjdong_code) < 10:
+            return None
+
+        reg = bjdong_code[:5]  # 시군구코드
+        eub = bjdong_code[5:10]  # 읍면동코드
+        bun1 = address.bonbun or "0"
+        bun2 = address.bubun or "0"
+
         current_year = datetime.now(UTC).year
 
         params = {
-            "apt_code": getattr(query.address, "apt_code", "") or "",
-            "dong_code": getattr(query.address, "dong_code", "") or "",
-            "ho_code": getattr(query.address, "ho_code", "") or "",
+            "gbn": "1",  # 지번 검색 모드
             "year": str(current_year),
             "notice_date": "",
+            "notice_date_year": "",
+            "gbnApt": "",  # 빈값 = 아파트 검색
+            "road_reg": reg,
+            "road": "",
+            "initialword": "",
+            "build_bun1": "",
+            "build_bun2": "",
+            "reg": reg,
+            "eub": eub,
+            "apt_name": "",
+            "bun1": bun1,
+            "bun2": bun2,
+            "apt_code": "",
+            "dong_code": "",
+            "ho_code": "",
+            "past_yn": "1",
+            "init_gbn": "N",
+            "searchGbnRoad": "1",
+            "searchGbnBunji": "1",
+            "searchGbnBunjiYear": "",
+        }
+
+        try:
+            data = await self._get_json("searchApt.search", params)
+            items = self._extract_list(data)
+
+            if not items:
+                return None
+
+            first = items[0]
+            apt_code = first.get("code")
+            notice_date = first.get("notice_date", "")
+
+            if not apt_code:
+                return None
+
+            logger.debug(
+                "[REALTYPRICE] 아파트 검색 성공: apt_code=%s, notice_date=%s",
+                apt_code,
+                notice_date,
+            )
+            return {"apt_code": str(apt_code), "notice_date": notice_date}
+
+        except httpx.HTTPError as e:
+            logger.warning("[REALTYPRICE] 아파트 검색 HTTP 오류: %s", e)
+            return None
+
+    async def _match_dong_code(
+        self,
+        apt_code: str,
+        notice_date: str,
+        dong: str | None,
+        address,
+    ) -> str:
+        """동 코드를 매칭한다.
+
+        Input:
+            apt_code: 아파트 코드
+            notice_date: 공시기준일
+            dong: 사용자 입력 동 (예: "101", "A동")
+            address: ResolvedAddress
+
+        Output:
+            str: dong_code (기본값 "1")
+        """
+        bjdong_code = address.bjdong_code or ""
+        reg = bjdong_code[:5] if len(bjdong_code) >= 5 else ""
+        eub = bjdong_code[5:10] if len(bjdong_code) >= 10 else ""
+
+        current_year = datetime.now(UTC).year
+
+        params = {
+            "gbn": "1",
+            "year": str(current_year),
+            "notice_date": notice_date,
+            "notice_date_year": "",
+            "gbnApt": "DONG",
+            "road_reg": reg,
+            "road": "",
+            "initialword": "",
+            "build_bun1": "",
+            "build_bun2": "",
+            "reg": reg,
+            "eub": eub,
+            "apt_name": "",
+            "bun1": address.bonbun or "0",
+            "bun2": address.bubun or "0",
+            "apt_code": apt_code,
+            "dong_code": "",
+            "ho_code": "",
+            "past_yn": "1",
+            "init_gbn": "N",
+            "searchGbnRoad": "1",
+            "searchGbnBunji": "1",
+            "searchGbnBunjiYear": "",
+        }
+
+        try:
+            data = await self._get_json("searchApt.search", params)
+            items = self._extract_list(data)
+
+            if not items:
+                return "1"  # 단일 동 건물
+
+            # dong 파라미터가 없으면 첫 번째 동 사용
+            if not dong:
+                return str(items[0].get("code", "1"))
+
+            # dong과 일치하는 항목 찾기
+            for item in items:
+                name = item.get("name", "")
+                if dong in name or name in dong:
+                    return str(item.get("code", "1"))
+
+            # 매칭 실패 시 첫 번째 동
+            return str(items[0].get("code", "1"))
+
+        except httpx.HTTPError:
+            return "1"
+
+    async def _match_ho_code(
+        self,
+        apt_code: str,
+        dong_code: str,
+        notice_date: str,
+        ho: str | None,
+        address,
+    ) -> str | None:
+        """호 코드를 매칭한다.
+
+        Input:
+            apt_code: 아파트 코드
+            dong_code: 동 코드
+            notice_date: 공시기준일
+            ho: 사용자 입력 호 (예: "302", "101호")
+            address: ResolvedAddress
+
+        Output:
+            str | None: ho_code 또는 None (매칭 실패)
+        """
+        bjdong_code = address.bjdong_code or ""
+        reg = bjdong_code[:5] if len(bjdong_code) >= 5 else ""
+        eub = bjdong_code[5:10] if len(bjdong_code) >= 10 else ""
+
+        current_year = datetime.now(UTC).year
+
+        params = {
+            "gbn": "1",
+            "year": str(current_year),
+            "notice_date": notice_date,
+            "notice_date_year": "",
+            "gbnApt": "HO",
+            "road_reg": reg,
+            "road": "",
+            "initialword": "",
+            "build_bun1": "",
+            "build_bun2": "",
+            "reg": reg,
+            "eub": eub,
+            "apt_name": "",
+            "bun1": address.bonbun or "0",
+            "bun2": address.bubun or "0",
+            "apt_code": apt_code,
+            "dong_code": dong_code,
+            "ho_code": "",
+            "past_yn": "1",
+            "init_gbn": "N",
+            "searchGbnRoad": "1",
+            "searchGbnBunji": "1",
+            "searchGbnBunjiYear": "",
+        }
+
+        try:
+            data = await self._get_json("searchApt.search", params)
+            items = self._extract_list(data)
+
+            if not items:
+                logger.info("[REALTYPRICE] 호 목록 없음: apt_code=%s", apt_code)
+                return None
+
+            # ho 파라미터가 없으면 첫 번째 호 사용
+            if not ho:
+                return str(items[0].get("code"))
+
+            # 숫자만 추출하여 비교
+            ho_normalized = re.sub(r"[^\d]", "", ho)
+
+            for item in items:
+                name = item.get("name", "")
+                name_normalized = re.sub(r"[^\d]", "", name)
+
+                # 정확히 일치
+                if ho_normalized == name_normalized:
+                    return str(item.get("code"))
+
+                # 부분 일치 (302 == 302, 302호 == 302)
+                if ho_normalized in name_normalized or name_normalized in ho_normalized:
+                    return str(item.get("code"))
+
+            # 매칭 실패
+            logger.info(
+                "[REALTYPRICE] 호 매칭 실패: ho=%s, 후보=%s",
+                ho,
+                [item.get("name") for item in items[:5]],
+            )
+            return None
+
+        except httpx.HTTPError as e:
+            logger.warning("[REALTYPRICE] 호 목록 조회 실패: %s", e)
+            return None
+
+    async def _fetch_price_with_codes(
+        self,
+        apt_code: str,
+        dong_code: str,
+        ho_code: str,
+        notice_date: str,
+        exclusive_area: float,
+        pnu_code: str,
+    ) -> PriceResult | None:
+        """apt_code, dong_code, ho_code로 공시가격을 조회한다."""
+        current_year = datetime.now(UTC).year
+
+        params = {
+            "apt_code": apt_code,
+            "dong_code": dong_code,
+            "ho_code": ho_code,
+            "year": str(current_year),
+            "notice_date": notice_date,
             "gbn": "0",
             "page_no": "1",
             "tabGbn": "Text",
@@ -225,16 +520,16 @@ class RealtyPriceClient(BaseClient):
         items = self._extract_list(data)
 
         # 최신 연도부터 매칭 시도
-        price = self._match_apartment_price(items, query.exclusive_area, current_year)
+        price = self._match_apartment_price(items, exclusive_area, current_year)
         if price is None:
             price = self._match_apartment_price(
-                items, query.exclusive_area, current_year - 1
+                items, exclusive_area, current_year - 1
             )
 
         if price is None:
             logger.info(
-                "[REALTYPRICE] 공동주택 공시가격 결과 없음: PNU=%s",
-                query.address.pnu_code,
+                "[REALTYPRICE] 공동주택 공시가격 결과 없음: apt_code=%s",
+                apt_code,
             )
             return None
 
@@ -242,7 +537,13 @@ class RealtyPriceClient(BaseClient):
             source=self.source_name,
             price=price,
             price_type="공동주택공시가격",
-            raw_data={"pnu": query.address.pnu_code, "year": current_year},
+            raw_data={
+                "pnu": pnu_code,
+                "apt_code": apt_code,
+                "dong_code": dong_code,
+                "ho_code": ho_code,
+                "year": current_year,
+            },
             retrieved_at=datetime.now(UTC),
         )
 
