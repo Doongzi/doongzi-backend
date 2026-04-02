@@ -18,6 +18,7 @@ from app.core.security import get_password_hash
 from app.db.session import async_session_factory
 from app.models.analysis import File
 from app.models.enums import (
+    ContractTypeEnum,
     DocumentTypeEnum,
     PropertyTypeEnum,
     ProviderEnum,
@@ -88,6 +89,9 @@ async def main() -> None:
                 user_id=user.id,
                 type_id=property_type.id,
                 address_road=SEED_NEST_ADDRESS,
+                contract_type=ContractTypeEnum.WOLSE,
+                deposit=50000000,
+                rent=500000,
                 name=SEED_NEST_NAME,
             )
             session.add(nest)

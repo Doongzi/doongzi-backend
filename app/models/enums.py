@@ -35,6 +35,12 @@ class PriorityEnum(KoreanEnum):
     OPTIONAL = ("OPTIONAL", "선택")
 
 
+class ContractTypeEnum(KoreanEnum):
+    JEONSE = ("JEONSE", "전세")
+    WOLSE = ("WOLSE", "월세")
+    BANJEONSE = ("BANJEONSE", "반전세")
+
+
 class PropertyTypeEnum(KoreanEnum):
     APARTMENT = ("APARTMENT", "아파트")
     OFFICETEL = ("OFFICETEL", "오피스텔")

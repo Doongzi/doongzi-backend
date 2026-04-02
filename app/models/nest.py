@@ -5,7 +5,7 @@ from sqlalchemy import String, Text, ForeignKey, Enum, text
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
-from .enums import PropertyTypeEnum
+from .enums import ContractTypeEnum, PropertyTypeEnum
 from .base import TimestampMixin, Base
 
 # 순환 참조를 방지하기 위해 린터가 타입을 검사할 때만 임포트합니다.
@@ -49,8 +49,11 @@ class Nest(Base, TimestampMixin):
     address_road: Mapped[str] = mapped_column(String(255))
     address_detail: Mapped[str | None] = mapped_column(String(255))
     name: Mapped[str] = mapped_column(String(100))
-    deposit: Mapped[int | None] = mapped_column()
-    rent: Mapped[int | None] = mapped_column()
+    contract_type: Mapped[ContractTypeEnum] = mapped_column(
+        Enum(ContractTypeEnum, native_enum=False, length=20)
+    )
+    deposit: Mapped[int] = mapped_column()
+    rent: Mapped[int] = mapped_column()
     memo: Mapped[str | None] = mapped_column(Text)
 
     # 특정 둥지에 속한 사용자 정보, 체크리스트 진행 상황 정보, 파일 정보, AI 보고서 정보 (양방향)

@@ -10,6 +10,7 @@ from sqlalchemy.orm import selectinload
 from app.core.config import get_settings
 from app.domains.nest.exceptions import (
     NestChecklistAlreadyInitializedException,
+    NestInvalidStateException,
     NestNotFoundException,
     NestPermissionException,
     NestTypeItemNotFoundException,
@@ -125,6 +126,7 @@ def _to_nest_data(nest: Nest) -> NestData:
         user_id=nest.user_id,
         type_id=nest.type_id,
         property_type=nest.property_type.code if nest.property_type else None,
+        contract_type=nest.contract_type,
         address_road=nest.address_road,
         address_detail=nest.address_detail,
         name=nest.name,
@@ -290,6 +292,7 @@ async def create_nest(
         name=payload.name,
         address_road=payload.address_road,
         address_detail=payload.address_detail,
+        contract_type=payload.contract_type,
         deposit=payload.deposit,
         rent=payload.rent,
         memo=payload.memo,
@@ -344,10 +347,12 @@ async def update_nest(
         NestNotFoundException(404): 둥지가 존재하지 않는 경우
         NestPermissionException(403): 소유권이 없는 경우
         PropertyTypeNotFoundException(404): 유효하지 않은 주택유형 코드
+        NestInvalidStateException(400): 수정 후 필수 필드(contract_type/deposit/rent)가 유효하지 않은 경우
 
     Description:
         인증된 사용자가 소유한 둥지의 정보를 수정합니다.
         property_type 변경 시 PropertyType 테이블에서 type_id를 재조회합니다.
+        수정 후 최종 상태가 contract_type 존재, deposit >= 0, rent >= 0을 만족하는지 검증합니다.
     """
     result = await db.execute(
         select(Nest).options(selectinload(Nest.property_type)).where(Nest.id == nest_id)
@@ -368,6 +373,17 @@ async def update_nest(
 
     for field, value in update_data.items():
         setattr(nest, field, value)
+
+    # 최종 상태 검증: contract_type/deposit/rent 필수 + 음수 불가
+    errors: list[str] = []
+    if nest.contract_type is None:
+        errors.append("contract_type은 필수입니다.")
+    if nest.deposit is None or nest.deposit < 0:
+        errors.append("deposit은 0 이상이어야 합니다.")
+    if nest.rent is None or nest.rent < 0:
+        errors.append("rent는 0 이상이어야 합니다.")
+    if errors:
+        raise NestInvalidStateException(detail=" ".join(errors))
 
     await db.commit()
     await db.refresh(nest, attribute_names=["property_type"])

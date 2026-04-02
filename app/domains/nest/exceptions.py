@@ -26,6 +26,16 @@ class NestAddressDetailValidationException(BadRequestException):
         super().__init__(detail=detail)
 
 
+class NestInvalidStateException(BadRequestException):
+    """
+    둥지 수정 후 최종 상태가 유효하지 않을 때 발생합니다.
+    (contract_type, deposit, rent 필수값 누락 또는 음수)
+    """
+
+    def __init__(self, detail: str = "둥지 상태가 유효하지 않습니다."):
+        super().__init__(detail=detail)
+
+
 # ==== 403 Forbidden ====
 class NestPermissionException(ForbiddenException):
     """대상 둥지에 대한 권한이 없는 경우 발생합니다."""
