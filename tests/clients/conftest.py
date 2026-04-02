@@ -10,7 +10,7 @@ from __future__ import annotations
 import json
 import sys
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from enum import Enum
 from pathlib import Path
 from types import ModuleType
@@ -149,7 +149,10 @@ def _ensure_stub_modules():
                 return self.floor <= 2
 
             def is_within_one_year_of_completion(self) -> bool:
-                return False
+                if self.completion_date is None:
+                    return False
+                one_year_ago = datetime.now(UTC) - timedelta(days=365)
+                return self.completion_date > one_year_ago
 
         @dataclass
         class PriceResult:
