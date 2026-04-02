@@ -522,9 +522,7 @@ class RealtyPriceClient(BaseClient):
         # 최신 연도부터 매칭 시도
         price = self._match_apartment_price(items, exclusive_area, current_year)
         if price is None:
-            price = self._match_apartment_price(
-                items, exclusive_area, current_year - 1
-            )
+            price = self._match_apartment_price(items, exclusive_area, current_year - 1)
 
         if price is None:
             logger.info(

@@ -320,7 +320,9 @@ class TestE2EAddressToRtechPrice:
         print(f"  하한가: {lower_price} 만원")
         print(f"  상한가: {upper_price} 만원")
         print(f"  OUT_PRICE: {out_price}")
-        print(f"  산술평균: {average_price} 만원" if average_price else "  산술평균: N/A")
+        print(
+            f"  산술평균: {average_price} 만원" if average_price else "  산술평균: N/A"
+        )
         print(f"  가격 산출 방식: {price_source}")
         print(
             f"  최종 시세: {price_info['price']:,}원 ({price_info['price'] / 100_000_000:.2f}억)"
@@ -334,7 +336,9 @@ class TestE2EAddressToRtechPrice:
             expected_average = (float(lower_price) + float(upper_price)) / 2
             assert average_price == expected_average, "산술평균 계산이 정확해야 함"
             expected_price = int(expected_average * 10_000)
-            assert price_info["price"] == expected_price, "최종 가격이 산술평균과 일치해야 함"
+            assert price_info["price"] == expected_price, (
+                "최종 가격이 산술평균과 일치해야 함"
+            )
             assert price_source == "average", "가격 출처가 'average'여야 함"
             print("\n[PASS] 산술평균 로직 검증 성공!")
         elif lower_price is not None:

@@ -17,16 +17,17 @@ import pytest
 
 from app.domains.price.address import ResolvedAddress
 from app.domains.price.enums import HousingType, PriceSource
-from app.domains.price.schemas import EnrichedPriceQuery, PriceResult, PriceServiceResult
+from app.domains.price.schemas import (
+    EnrichedPriceQuery,
+    PriceResult,
+    PriceServiceResult,
+)
 from app.domains.price.service import (
-    CACHE_VALID_DAYS,
-    RankConfig,
     get_price,
     get_rank_description,
     get_waterfall_ranks,
     _get_cached_price,
     _fetch_from_api_waterfall,
-    _fetch_with_price_type,
 )
 
 
@@ -266,11 +267,12 @@ class TestFetchFromApiWaterfall:
             raw_data={"test": True},
         )
 
-        with patch(
-            "app.domains.price.service._create_client"
-        ) as mock_create_client, patch(
-            "app.domains.price.service._fetch_with_price_type",
-            return_value=mock_price_result,
+        with (
+            patch("app.domains.price.service._create_client") as mock_create_client,
+            patch(
+                "app.domains.price.service._fetch_with_price_type",
+                return_value=mock_price_result,
+            ),
         ):
             mock_client = MagicMock()
             mock_create_client.return_value = mock_client
@@ -304,11 +306,12 @@ class TestFetchFromApiWaterfall:
                 raw_data={},
             )
 
-        with patch(
-            "app.domains.price.service._create_client"
-        ) as mock_create_client, patch(
-            "app.domains.price.service._fetch_with_price_type",
-            side_effect=mock_fetch_with_price_type,
+        with (
+            patch("app.domains.price.service._create_client") as mock_create_client,
+            patch(
+                "app.domains.price.service._fetch_with_price_type",
+                side_effect=mock_fetch_with_price_type,
+            ),
         ):
             mock_client = MagicMock()
             mock_create_client.return_value = mock_client
@@ -328,11 +331,10 @@ class TestFetchFromApiWaterfall:
         self, hoegi_apartment_query, mock_http_client
     ):
         """모든 Rank 실패 시 Fallback 반환."""
-        with patch(
-            "app.domains.price.service._create_client", return_value=None
-        ), patch(
-            "app.domains.price.service._create_fallback_result"
-        ) as mock_fallback:
+        with (
+            patch("app.domains.price.service._create_client", return_value=None),
+            patch("app.domains.price.service._create_fallback_result") as mock_fallback,
+        ):
             mock_fallback.return_value = PriceServiceResult(
                 source="fallback_manual",
                 price=0,
@@ -366,14 +368,14 @@ class TestFetchFromApiWaterfall:
             ranks_checked.append(rank_config.rank)
             return None
 
-        with patch(
-            "app.domains.price.service._create_client"
-        ) as mock_create_client, patch(
-            "app.domains.price.service._fetch_with_price_type",
-            side_effect=mock_fetch_with_price_type,
-        ), patch(
-            "app.domains.price.service._create_fallback_result"
-        ) as mock_fallback:
+        with (
+            patch("app.domains.price.service._create_client") as mock_create_client,
+            patch(
+                "app.domains.price.service._fetch_with_price_type",
+                side_effect=mock_fetch_with_price_type,
+            ),
+            patch("app.domains.price.service._create_fallback_result") as mock_fallback,
+        ):
             mock_client = MagicMock()
             mock_create_client.return_value = mock_client
             mock_fallback.return_value = PriceServiceResult(
@@ -502,11 +504,12 @@ class TestGetPrice:
             cached=False,
         )
 
-        with patch(
-            "app.domains.price.service._get_cached_price", return_value=None
-        ), patch(
-            "app.domains.price.service._fetch_from_api_waterfall",
-            return_value=api_result,
+        with (
+            patch("app.domains.price.service._get_cached_price", return_value=None),
+            patch(
+                "app.domains.price.service._fetch_from_api_waterfall",
+                return_value=api_result,
+            ),
         ):
             result = await get_price(mock_db, mock_http_client, hoegi_apartment_query)
 
@@ -528,11 +531,12 @@ class TestGetPrice:
             cached=False,
         )
 
-        with patch(
-            "app.domains.price.service._get_cached_price"
-        ) as mock_cache, patch(
-            "app.domains.price.service._fetch_from_api_waterfall",
-            return_value=api_result,
+        with (
+            patch("app.domains.price.service._get_cached_price") as mock_cache,
+            patch(
+                "app.domains.price.service._fetch_from_api_waterfall",
+                return_value=api_result,
+            ),
         ):
             result = await get_price(
                 mock_db, mock_http_client, hoegi_apartment_query, skip_cache=True
@@ -549,10 +553,11 @@ class TestGetPrice:
         """캐시 미스 + API 전부 실패 시 None 반환."""
         mock_db = AsyncMock()
 
-        with patch(
-            "app.domains.price.service._get_cached_price", return_value=None
-        ), patch(
-            "app.domains.price.service._fetch_from_api_waterfall", return_value=None
+        with (
+            patch("app.domains.price.service._get_cached_price", return_value=None),
+            patch(
+                "app.domains.price.service._fetch_from_api_waterfall", return_value=None
+            ),
         ):
             result = await get_price(mock_db, mock_http_client, hoegi_apartment_query)
 

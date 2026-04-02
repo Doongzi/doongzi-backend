@@ -21,7 +21,7 @@ DB 캐시 확인 → 외부 API 조회 (Waterfall) → DB 저장을 조율한다
   Rank 1: 개별단독주택가격의 140%
   Rank 2: 1년 이내 매매 실거래가
   Rank 3: 토지공시지가 + 건물시가표준액 (140%)
-  
+
   # TODO 1년 이내 매매 실거래가가 등기부등본 내 매매 내역과 같다는 전제하에, API 연동했는데, 추후 등기부등본 OCR 고도화해서, 매매 내역이 일치하는지 검증하는 로직을 추가해볼 수도 있을 것 같음.(매매 내역이 일치하지 않으면 실거래가 Rank는 건너뛰고 다음 Rank로 넘어감)
 
   # TODO 실제 fallback 로직에서는 유선 확인이 필요하므로 0원을 반환하고 수동 입력이 필요함을 표시한다.
@@ -44,7 +44,11 @@ from app.core.config import get_settings
 from app.domains.price.clients import ClientFactory
 from app.domains.price.clients.base_client import BaseClient
 from app.domains.price.enums import HousingType, PriceSource
-from app.domains.price.schemas import EnrichedPriceQuery, PriceResult, PriceServiceResult
+from app.domains.price.schemas import (
+    EnrichedPriceQuery,
+    PriceResult,
+    PriceServiceResult,
+)
 from app.models.price import TradePrice
 
 if TYPE_CHECKING:
@@ -145,7 +149,6 @@ def _get_waterfall_ranks_group_a_apartment() -> list[RankConfig]:
             is_fallback=True,
         ),
     ]
-
 
 
 def _get_waterfall_ranks_group_a_officetel() -> list[RankConfig]:

@@ -17,13 +17,16 @@ from pathlib import Path
 
 import httpx
 import pytest
-import pytest_asyncio
 
 from app.domains.price.address import ResolvedAddress
 from app.domains.price.clients.juso_client import JusoClient
 from app.domains.price.enums import HousingType, PriceSource
-from app.domains.price.schemas import EnrichedPriceQuery, PriceResult
-from app.domains.price.service import get_waterfall_ranks, OFFICIAL_PRICE_MULTIPLIER, HOMETAX_PRICE_MULTIPLIER
+from app.domains.price.schemas import EnrichedPriceQuery
+from app.domains.price.service import (
+    get_waterfall_ranks,
+    OFFICIAL_PRICE_MULTIPLIER,
+    HOMETAX_PRICE_MULTIPLIER,
+)
 
 
 # ────────────────────────────────────────────────────────────────
@@ -58,7 +61,13 @@ def load_juso_api_keys() -> tuple[str, str]:
 
     env_paths = [
         PROJECT_ROOT / ".env.local",
-        PROJECT_ROOT / "app" / "domains" / "checklist" / "utils" / "price" / ".env.local",
+        PROJECT_ROOT
+        / "app"
+        / "domains"
+        / "checklist"
+        / "utils"
+        / "price"
+        / ".env.local",
     ]
 
     for env_path in env_paths:
@@ -132,7 +141,11 @@ async def fetch_from_realtyprice(
         result = await client.fetch_price(query)
 
         if result:
-            adjusted = int(result.price * OFFICIAL_PRICE_MULTIPLIER) if apply_multiplier else result.price
+            adjusted = (
+                int(result.price * OFFICIAL_PRICE_MULTIPLIER)
+                if apply_multiplier
+                else result.price
+            )
             return SourceResult(
                 source=PriceSource.REALTYPRICE,
                 success=True,
@@ -326,7 +339,7 @@ async def fetch_land_price(
                 success=True,
                 price=result.price,
                 adjusted_price=result.price,
-                price_type=f"토지공시지가 (㎡당)",
+                price_type="토지공시지가 (㎡당)",
                 raw_data=result.raw_data,
             )
         return SourceResult(
@@ -364,7 +377,9 @@ async def fetch_all_sources(
         results.append(await fetch_from_rtech(http_client, query))
 
     # 2. REALTYPRICE (공동주택 공시가격)
-    results.append(await fetch_from_realtyprice(http_client, query, apply_multiplier=True))
+    results.append(
+        await fetch_from_realtyprice(http_client, query, apply_multiplier=True)
+    )
 
     # 3. HOMETAX (오피스텔만)
     if housing_type == HousingType.OFFICETEL:
@@ -394,9 +409,9 @@ def print_results_table(
     """조회 결과를 테이블 형식으로 출력한다."""
     addr = query.address
 
-    print(f"\n{'='*100}")
-    print(f"[전체 소스 조회 결과]")
-    print(f"{'='*100}")
+    print(f"\n{'=' * 100}")
+    print("[전체 소스 조회 결과]")
+    print(f"{'=' * 100}")
     print(f"  주소: {addr.road_address}")
     print(f"  건물명: {addr.building_name}")
     print(f"  주택유형: {query.housing_type.value}")
@@ -404,12 +419,14 @@ def print_results_table(
     if query.floor:
         print(f"  층수: {query.floor}층")
     print(f"  동/호: {query.dong or '-'}동 {query.ho or '-'}호")
-    print(f"{'='*100}")
+    print(f"{'=' * 100}")
     print()
 
     # 테이블 헤더
-    print(f"  {'Rank':<6} {'소스':<18} {'상태':<8} {'원가격':>18} {'적용가격':>18} {'비고':<25}")
-    print(f"  {'-'*6} {'-'*18} {'-'*8} {'-'*18} {'-'*18} {'-'*25}")
+    print(
+        f"  {'Rank':<6} {'소스':<18} {'상태':<8} {'원가격':>18} {'적용가격':>18} {'비고':<25}"
+    )
+    print(f"  {'-' * 6} {'-' * 18} {'-' * 8} {'-' * 18} {'-' * 18} {'-' * 25}")
 
     # Waterfall ranks 가져오기
     ranks = get_waterfall_ranks(query.housing_type)
@@ -439,34 +456,46 @@ def print_results_table(
         if len(note) > 23:
             note = note[:20] + "..."
 
-        print(f"  {str(rank):<6} {source_name:<18} {status:<8} {raw_price:>18} {adj_price:>18} {note:<25}")
+        print(
+            f"  {str(rank):<6} {source_name:<18} {status:<8} {raw_price:>18} {adj_price:>18} {note:<25}"
+        )
 
     print()
 
     # 요약
     success_count = sum(1 for r in results if r.success)
-    print(f"  ─────────────────────────────────────────────────────────────────────────────────────────────")
+    print(
+        "  ─────────────────────────────────────────────────────────────────────────────────────────────"
+    )
     print(f"  총 {len(results)}개 소스 중 {success_count}개 조회 성공")
 
     # 최저가/최고가 (성공한 것 중, fallback 제외)
-    successful = [r for r in results if r.success and r.adjusted_price and r.source != PriceSource.FALLBACK_MANUAL]
+    successful = [
+        r
+        for r in results
+        if r.success and r.adjusted_price and r.source != PriceSource.FALLBACK_MANUAL
+    ]
     if successful:
         min_result = min(successful, key=lambda r: r.adjusted_price)
         max_result = max(successful, key=lambda r: r.adjusted_price)
-        print(f"  최저가: {min_result.adjusted_price:,}원 ({min_result.adjusted_price/100_000_000:.2f}억) - {min_result.source.value}")
-        print(f"  최고가: {max_result.adjusted_price:,}원 ({max_result.adjusted_price/100_000_000:.2f}억) - {max_result.source.value}")
+        print(
+            f"  최저가: {min_result.adjusted_price:,}원 ({min_result.adjusted_price / 100_000_000:.2f}억) - {min_result.source.value}"
+        )
+        print(
+            f"  최고가: {max_result.adjusted_price:,}원 ({max_result.adjusted_price / 100_000_000:.2f}억) - {max_result.source.value}"
+        )
 
         if len(successful) >= 2:
             prices = [r.adjusted_price for r in successful]
             avg_price = sum(prices) // len(prices)
             variance = max_result.adjusted_price - min_result.adjusted_price
             variance_pct = (variance / avg_price) * 100 if avg_price else 0
-            print(f"  평균가: {avg_price:,}원 ({avg_price/100_000_000:.2f}억)")
+            print(f"  평균가: {avg_price:,}원 ({avg_price / 100_000_000:.2f}억)")
             print(f"  편차: {variance:,}원 ({variance_pct:.1f}%)")
             if variance_pct > 50:
                 print(f"  ⚠️  경고: 소스 간 가격 편차가 {variance_pct:.1f}%로 큽니다.")
 
-    print(f"{'='*100}")
+    print(f"{'=' * 100}")
 
 
 # ────────────────────────────────────────────────────────────────

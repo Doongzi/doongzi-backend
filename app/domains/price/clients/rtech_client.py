@@ -85,7 +85,7 @@ class RtechClient(BaseClient):
 
     async def _ensure_session(self) -> None:
         """R-Tech 세션을 초기화한다.
-        
+
         R-Tech API는 세션 쿠키가 필요하며, 첫 요청 직후에는
         세션이 아직 안정화되지 않을 수 있어 약간의 지연이 필요하다.
         """
@@ -99,14 +99,14 @@ class RtechClient(BaseClient):
                 timeout=self.timeout,
             )
             resp.raise_for_status()
-            
+
             # 세션 안정화를 위한 추가 요청 (메인 페이지)
             # R-Tech는 세션 쿠키 설정 후 첫 번째 API 요청이 실패할 수 있음
             await self.http_client.get(
                 f"{self.BASE_URL}/Main.do",
                 timeout=self.timeout,
             )
-            
+
             self._session_initialized = True
             logger.debug("[RTECH] 세션 초기화 완료")
         except httpx.HTTPError as e:
@@ -119,27 +119,27 @@ class RtechClient(BaseClient):
         2. 법정동코드로 아파트 리스트 조회
         3. 건물명으로 단지 매칭
         4. 시세 조회 (전용면적 기준)
-        
+
         Note: R-Tech API는 세션이 안정화되기 전 첫 요청이 실패할 수 있어
         실패 시 세션을 리셋하고 한 번 재시도한다.
         """
         max_attempts = 2
-        
+
         for attempt in range(1, max_attempts + 1):
             logger.debug("[RTECH] 시세 조회 시도 %d/%d", attempt, max_attempts)
             result = await self._do_fetch_once(query)
             if result is not None:
                 logger.debug("[RTECH] 시세 조회 성공 (attempt=%d)", attempt)
                 return result
-            
+
             # 첫 번째 시도 실패 시 세션 리셋 후 재시도
             if attempt < max_attempts:
                 logger.debug("[RTECH] 첫 시도 실패, 세션 리셋 후 재시도")
                 self._session_initialized = False
-        
+
         logger.debug("[RTECH] 모든 시도 실패")
         return None
-    
+
     async def _do_fetch_once(self, query: EnrichedPriceQuery) -> PriceResult | None:
         """R-Tech 시세 조회 (단일 시도)."""
         await self._ensure_session()
@@ -473,7 +473,9 @@ class RtechClient(BaseClient):
             retrieved_at=datetime.now(UTC),
         )
 
-    async def fetch_price_average(self, query: EnrichedPriceQuery) -> PriceResult | None:
+    async def fetch_price_average(
+        self, query: EnrichedPriceQuery
+    ) -> PriceResult | None:
         """산술평균 시세를 조회한다.
 
         (상한가 + 하한가) / 2 를 반환한다.
@@ -598,7 +600,7 @@ class RtechClient(BaseClient):
         # 산술평균 계산: (상한가 + 하한가) / 2
         average_price_raw = None
         price_source = None
-        
+
         try:
             if lower_price is not None and upper_price is not None:
                 average_price_raw = (float(lower_price) + float(upper_price)) / 2

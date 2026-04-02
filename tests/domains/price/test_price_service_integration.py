@@ -61,7 +61,13 @@ def load_juso_api_keys() -> tuple[str, str]:
 
     env_paths = [
         PROJECT_ROOT / ".env.local",
-        PROJECT_ROOT / "app" / "domains" / "checklist" / "utils" / "price" / ".env.local",
+        PROJECT_ROOT
+        / "app"
+        / "domains"
+        / "checklist"
+        / "utils"
+        / "price"
+        / ".env.local",
     ]
 
     for env_path in env_paths:
@@ -308,7 +314,9 @@ def dasedae_query(dasedae_address) -> EnrichedPriceQuery:
 
 
 @pytest_asyncio.fixture
-async def clean_apartment_trade_price(db_session: AsyncSession, apartment_address: ResolvedAddress):
+async def clean_apartment_trade_price(
+    db_session: AsyncSession, apartment_address: ResolvedAddress
+):
     """테스트 전후 아파트 주소의 TradePrice 데이터 정리."""
     await db_session.execute(
         delete(TradePrice).where(TradePrice.pnu_code == apartment_address.pnu_code)
@@ -439,7 +447,7 @@ class TestFetchFromApiWaterfallIntegration:
     """실제 외부 API를 사용한 Waterfall 조회 테스트.
 
     주의: 네트워크 필요, 실행 시간 길 수 있음.
-    
+
     Rank 우선순위 (숫자가 낮을수록 우선):
     - Rank 1: 최우선 (RTECH/공시가격)
     - Rank 2~5: 대안 소스
@@ -451,67 +459,71 @@ class TestFetchFromApiWaterfallIntegration:
         self, http_client: httpx.AsyncClient, apartment_query: EnrichedPriceQuery
     ):
         """아파트 시세 Waterfall 조회 (실제 API) - 쌍용자이.
-        
+
         Waterfall: RTECH(1) -> REALTYPRICE(2) -> SAFE_JEONSE(3) -> REAL_TRANSACTION(4) -> PRESALE(5) -> FALLBACK(6)
         """
-        print(f"\n{'='*60}")
-        print(f"[아파트 시세 조회] 쌍용자이아파트")
-        print(f"{'='*60}")
+        print(f"\n{'=' * 60}")
+        print("[아파트 시세 조회] 쌍용자이아파트")
+        print(f"{'=' * 60}")
         print(f"  주소: {apartment_query.address.road_address}")
         print(f"  건물명: {apartment_query.address.building_name}")
         print(f"  법정동코드: {apartment_query.address.bjdong_code}")
         print(f"  전용면적: {apartment_query.exclusive_area}m2")
         print(f"  층수: {apartment_query.floor}층")
-        
+
         result = await _fetch_from_api_waterfall(http_client, apartment_query)
 
-        print(f"\n  ──────────────────────────────────────")
-        print(f"  [결과]")
+        print("\n  ──────────────────────────────────────")
+        print("  [결과]")
         if result is not None:
             assert result.rank >= 1
             assert result.price >= 0
             assert result.source in [s.value for s in PriceSource]
-            
-            status = "자동 조회 성공" if result.rank < 6 else "수동 확인 필요 (Fallback)"
+
+            status = (
+                "자동 조회 성공" if result.rank < 6 else "수동 확인 필요 (Fallback)"
+            )
             print(f"  상태: {status}")
-            print(f"  시세: {result.price:,}원 ({result.price/100_000_000:.2f}억)")
+            print(f"  시세: {result.price:,}원 ({result.price / 100_000_000:.2f}억)")
             print(f"  출처: {result.source} (Rank {result.rank})")
             print(f"  유형: {result.price_type}")
         else:
-            print(f"  상태: 시세 조회 실패 (모든 소스 실패)")
-        print(f"{'='*60}")
+            print("  상태: 시세 조회 실패 (모든 소스 실패)")
+        print(f"{'=' * 60}")
 
     @pytest.mark.asyncio
     async def test_villa_waterfall_real_api(
         self, http_client: httpx.AsyncClient, villa_query: EnrichedPriceQuery
     ):
         """연립다세대 시세 Waterfall 조회 (실제 API) - 기주빌라.
-        
+
         Waterfall: REALTYPRICE(1, x140%) -> SAFE_JEONSE(2) -> REAL_TRANSACTION(3) -> FALLBACK(4)
         """
-        print(f"\n{'='*60}")
-        print(f"[연립다세대 시세 조회] 기주빌라")
-        print(f"{'='*60}")
+        print(f"\n{'=' * 60}")
+        print("[연립다세대 시세 조회] 기주빌라")
+        print(f"{'=' * 60}")
         print(f"  주소: {villa_query.address.road_address}")
         print(f"  건물명: {villa_query.address.building_name}")
         print(f"  전용면적: {villa_query.exclusive_area}m2")
-        
+
         result = await _fetch_from_api_waterfall(http_client, villa_query)
 
-        print(f"\n  ──────────────────────────────────────")
-        print(f"  [결과]")
+        print("\n  ──────────────────────────────────────")
+        print("  [결과]")
         if result is not None:
             assert result.rank >= 1
             assert result.price >= 0
-            
-            status = "자동 조회 성공" if result.rank < 4 else "수동 확인 필요 (Fallback)"
+
+            status = (
+                "자동 조회 성공" if result.rank < 4 else "수동 확인 필요 (Fallback)"
+            )
             print(f"  상태: {status}")
-            print(f"  시세: {result.price:,}원 ({result.price/100_000_000:.2f}억)")
+            print(f"  시세: {result.price:,}원 ({result.price / 100_000_000:.2f}억)")
             print(f"  출처: {result.source} (Rank {result.rank})")
             print(f"  유형: {result.price_type}")
         else:
-            print(f"  상태: 시세 조회 실패")
-        print(f"{'='*60}")
+            print("  상태: 시세 조회 실패")
+        print(f"{'=' * 60}")
 
     @pytest.mark.asyncio
     async def test_waterfall_rank_order(
@@ -525,7 +537,9 @@ class TestFetchFromApiWaterfallIntegration:
 
         if result is not None:
             expected_ranks = get_waterfall_ranks(HousingType.APARTMENT)
-            expected_rank_numbers = [r.rank for r in expected_ranks if not r.is_fallback]
+            expected_rank_numbers = [
+                r.rank for r in expected_ranks if not r.is_fallback
+            ]
 
             # 반환된 rank가 정의된 순서 내에 있어야 함
             assert result.rank in expected_rank_numbers or result.rank == 6  # Fallback
@@ -540,7 +554,7 @@ class TestFetchFromApiWaterfallIntegration:
 @pytest.mark.integration
 class TestGetPriceIntegration:
     """실제 DB와 API를 사용한 전체 시세 조회 테스트.
-    
+
     get_price() 함수의 전체 흐름을 테스트:
     1. DB 캐시 확인
     2. 캐시 미스시 Waterfall API 조회
@@ -555,22 +569,22 @@ class TestGetPriceIntegration:
         clean_apartment_trade_price,
     ):
         """캐시 미스 -> API 조회 전체 흐름."""
-        print(f"\n{'='*60}")
-        print(f"[전체 흐름 테스트] 캐시 미스 -> API 조회")
-        print(f"{'='*60}")
-        
+        print(f"\n{'=' * 60}")
+        print("[전체 흐름 테스트] 캐시 미스 -> API 조회")
+        print(f"{'=' * 60}")
+
         result = await get_price(db_session, http_client, apartment_query)
 
-        print(f"  [결과]")
+        print("  [결과]")
         if result is not None:
             assert result.cached is False
             assert result.rank >= 1
-            print(f"  시세: {result.price:,}원 ({result.price/100_000_000:.2f}억)")
+            print(f"  시세: {result.price:,}원 ({result.price / 100_000_000:.2f}억)")
             print(f"  출처: {result.source} (Rank {result.rank})")
             print(f"  캐시: {'예' if result.cached else '아니오'}")
         else:
-            print(f"  상태: 모든 소스 조회 실패")
-        print(f"{'='*60}")
+            print("  상태: 모든 소스 조회 실패")
+        print(f"{'=' * 60}")
 
     @pytest.mark.asyncio
     async def test_full_flow_cache_hit(
@@ -581,10 +595,10 @@ class TestGetPriceIntegration:
         clean_apartment_trade_price,
     ):
         """캐시 적중 흐름."""
-        print(f"\n{'='*60}")
-        print(f"[전체 흐름 테스트] 캐시 적중")
-        print(f"{'='*60}")
-        
+        print(f"\n{'=' * 60}")
+        print("[전체 흐름 테스트] 캐시 적중")
+        print(f"{'=' * 60}")
+
         # Given: DB에 캐시 데이터 삽입
         addr = apartment_query.address
         trade_price = TradePrice(
@@ -610,14 +624,14 @@ class TestGetPriceIntegration:
 
         result = await get_price(db_session, http_client, apartment_query)
 
-        print(f"  [결과]")
+        print("  [결과]")
         assert result is not None
         assert result.cached is True
         assert result.price == 450_000_000
-        print(f"  시세: {result.price:,}원 ({result.price/100_000_000:.2f}억)")
+        print(f"  시세: {result.price:,}원 ({result.price / 100_000_000:.2f}억)")
         print(f"  출처: {result.source}")
-        print(f"  캐시: 예 (DB에서 조회)")
-        print(f"{'='*60}")
+        print("  캐시: 예 (DB에서 조회)")
+        print(f"{'=' * 60}")
 
     @pytest.mark.asyncio
     async def test_skip_cache_forces_api_call(
@@ -628,10 +642,10 @@ class TestGetPriceIntegration:
         clean_apartment_trade_price,
     ):
         """skip_cache=True면 캐시 무시하고 API 호출."""
-        print(f"\n{'='*60}")
-        print(f"[전체 흐름 테스트] skip_cache=True")
-        print(f"{'='*60}")
-        
+        print(f"\n{'=' * 60}")
+        print("[전체 흐름 테스트] skip_cache=True")
+        print(f"{'=' * 60}")
+
         # Given: DB에 캐시 데이터 삽입
         addr = apartment_query.address
         trade_price = TradePrice(
@@ -657,13 +671,13 @@ class TestGetPriceIntegration:
             db_session, http_client, apartment_query, skip_cache=True
         )
 
-        print(f"  [결과]")
+        print("  [결과]")
         if result is not None:
             assert result.cached is False
-            print(f"  시세: {result.price:,}원 ({result.price/100_000_000:.2f}억)")
+            print(f"  시세: {result.price:,}원 ({result.price / 100_000_000:.2f}억)")
             print(f"  출처: {result.source} (Rank {result.rank})")
-            print(f"  캐시: 아니오 (skip_cache로 강제 API 조회)")
-        print(f"{'='*60}")
+            print("  캐시: 아니오 (skip_cache로 강제 API 조회)")
+        print(f"{'=' * 60}")
 
 
 # ────────────────────────────────────────────────────────────────
@@ -674,9 +688,9 @@ class TestGetPriceIntegration:
 @pytest.mark.integration
 class TestHousingTypeVariations:
     """다양한 주택유형에 대한 시세 조회 테스트.
-    
+
     각 주택유형별로 실제 건물 주소를 사용하여 테스트.
-    
+
     Rank 우선순위 (숫자가 낮을수록 우선):
     - 아파트/오피스텔: RTECH(1) -> REALTYPRICE(2) -> SAFE_JEONSE(3) -> REAL_TRANSACTION(4) -> PRESALE(5) -> FALLBACK(6)
     - 연립다세대: REALTYPRICE(1) -> SAFE_JEONSE(2) -> REAL_TRANSACTION(3) -> FALLBACK(4)
@@ -688,30 +702,32 @@ class TestHousingTypeVariations:
         self, http_client: httpx.AsyncClient, officetel_query: EnrichedPriceQuery
     ):
         """오피스텔 시세 조회 - 어진재.
-        
+
         Waterfall: RTECH(1) -> HOMETAX(2) -> SAFE_JEONSE(3) -> REAL_TRANSACTION(4) -> PRESALE(5) -> FALLBACK(6)
         """
-        print(f"\n{'='*60}")
-        print(f"[오피스텔 시세 조회] 어진재")
-        print(f"{'='*60}")
+        print(f"\n{'=' * 60}")
+        print("[오피스텔 시세 조회] 어진재")
+        print(f"{'=' * 60}")
         print(f"  주소: {officetel_query.address.road_address}")
         print(f"  건물명: {officetel_query.address.building_name}")
         print(f"  전용면적: {officetel_query.exclusive_area}m2")
-        
+
         result = await _fetch_from_api_waterfall(http_client, officetel_query)
 
-        print(f"\n  ──────────────────────────────────────")
-        print(f"  [결과]")
+        print("\n  ──────────────────────────────────────")
+        print("  [결과]")
         if result is not None:
             assert result.rank in [1, 2, 3, 4, 5, 6]
-            status = "자동 조회 성공" if result.rank < 6 else "수동 확인 필요 (Fallback)"
+            status = (
+                "자동 조회 성공" if result.rank < 6 else "수동 확인 필요 (Fallback)"
+            )
             print(f"  상태: {status}")
-            print(f"  시세: {result.price:,}원 ({result.price/100_000_000:.2f}억)")
+            print(f"  시세: {result.price:,}원 ({result.price / 100_000_000:.2f}억)")
             print(f"  출처: {result.source} (Rank {result.rank})")
             print(f"  유형: {result.price_type}")
         else:
-            print(f"  상태: 시세 조회 실패")
-        print(f"{'='*60}")
+            print("  상태: 시세 조회 실패")
+        print(f"{'=' * 60}")
 
     @pytest.mark.asyncio
     async def test_villa_waterfall(
@@ -721,27 +737,29 @@ class TestHousingTypeVariations:
 
         Waterfall: REALTYPRICE(1, x140%) -> SAFE_JEONSE(2) -> REAL_TRANSACTION(3) -> FALLBACK(4)
         """
-        print(f"\n{'='*60}")
-        print(f"[연립다세대-연립 시세 조회] 기주빌라")
-        print(f"{'='*60}")
+        print(f"\n{'=' * 60}")
+        print("[연립다세대-연립 시세 조회] 기주빌라")
+        print(f"{'=' * 60}")
         print(f"  주소: {villa_query.address.road_address}")
         print(f"  건물명: {villa_query.address.building_name}")
         print(f"  전용면적: {villa_query.exclusive_area}m2")
 
         result = await _fetch_from_api_waterfall(http_client, villa_query)
 
-        print(f"\n  ──────────────────────────────────────")
-        print(f"  [결과]")
+        print("\n  ──────────────────────────────────────")
+        print("  [결과]")
         if result is not None:
             assert result.rank in [1, 2, 3, 4]
-            status = "자동 조회 성공" if result.rank < 4 else "수동 확인 필요 (Fallback)"
+            status = (
+                "자동 조회 성공" if result.rank < 4 else "수동 확인 필요 (Fallback)"
+            )
             print(f"  상태: {status}")
-            print(f"  시세: {result.price:,}원 ({result.price/100_000_000:.2f}억)")
+            print(f"  시세: {result.price:,}원 ({result.price / 100_000_000:.2f}억)")
             print(f"  출처: {result.source} (Rank {result.rank})")
             print(f"  유형: {result.price_type}")
         else:
-            print(f"  상태: 시세 조회 실패")
-        print(f"{'='*60}")
+            print("  상태: 시세 조회 실패")
+        print(f"{'=' * 60}")
 
     @pytest.mark.asyncio
     async def test_dasedae_waterfall(
@@ -751,87 +769,93 @@ class TestHousingTypeVariations:
 
         Waterfall: REALTYPRICE(1, x140%) -> SAFE_JEONSE(2) -> REAL_TRANSACTION(3) -> FALLBACK(4)
         """
-        print(f"\n{'='*60}")
-        print(f"[연립다세대-다세대 시세 조회] 정현아트빌")
-        print(f"{'='*60}")
+        print(f"\n{'=' * 60}")
+        print("[연립다세대-다세대 시세 조회] 정현아트빌")
+        print(f"{'=' * 60}")
         print(f"  주소: {dasedae_query.address.road_address}")
         print(f"  건물명: {dasedae_query.address.building_name}")
         print(f"  전용면적: {dasedae_query.exclusive_area}m2")
 
         result = await _fetch_from_api_waterfall(http_client, dasedae_query)
 
-        print(f"\n  ──────────────────────────────────────")
-        print(f"  [결과]")
+        print("\n  ──────────────────────────────────────")
+        print("  [결과]")
         if result is not None:
             assert result.rank in [1, 2, 3, 4]
-            status = "자동 조회 성공" if result.rank < 4 else "수동 확인 필요 (Fallback)"
+            status = (
+                "자동 조회 성공" if result.rank < 4 else "수동 확인 필요 (Fallback)"
+            )
             print(f"  상태: {status}")
-            print(f"  시세: {result.price:,}원 ({result.price/100_000_000:.2f}억)")
+            print(f"  시세: {result.price:,}원 ({result.price / 100_000_000:.2f}억)")
             print(f"  출처: {result.source} (Rank {result.rank})")
             print(f"  유형: {result.price_type}")
         else:
-            print(f"  상태: 시세 조회 실패")
-        print(f"{'='*60}")
+            print("  상태: 시세 조회 실패")
+        print(f"{'=' * 60}")
 
     @pytest.mark.asyncio
     async def test_detached_waterfall(
         self, http_client: httpx.AsyncClient, detached_query: EnrichedPriceQuery
     ):
         """단독주택 시세 조회 - 어반뷰타운하우스.
-        
+
         Waterfall: REALTYPRICE(1, x140%) -> REAL_TRANSACTION(2) -> FALLBACK(3)
         """
-        print(f"\n{'='*60}")
-        print(f"[단독주택 시세 조회] 어반뷰타운하우스")
-        print(f"{'='*60}")
+        print(f"\n{'=' * 60}")
+        print("[단독주택 시세 조회] 어반뷰타운하우스")
+        print(f"{'=' * 60}")
         print(f"  주소: {detached_query.address.road_address}")
         print(f"  건물명: {detached_query.address.building_name}")
         print(f"  전용면적: {detached_query.exclusive_area}m2")
-        
+
         result = await _fetch_from_api_waterfall(http_client, detached_query)
 
-        print(f"\n  ──────────────────────────────────────")
-        print(f"  [결과]")
+        print("\n  ──────────────────────────────────────")
+        print("  [결과]")
         if result is not None:
             assert result.rank in [1, 2, 3]
-            status = "자동 조회 성공" if result.rank < 3 else "수동 확인 필요 (Fallback)"
+            status = (
+                "자동 조회 성공" if result.rank < 3 else "수동 확인 필요 (Fallback)"
+            )
             print(f"  상태: {status}")
-            print(f"  시세: {result.price:,}원 ({result.price/100_000_000:.2f}억)")
+            print(f"  시세: {result.price:,}원 ({result.price / 100_000_000:.2f}억)")
             print(f"  출처: {result.source} (Rank {result.rank})")
             print(f"  유형: {result.price_type}")
         else:
-            print(f"  상태: 시세 조회 실패")
-        print(f"{'='*60}")
+            print("  상태: 시세 조회 실패")
+        print(f"{'=' * 60}")
 
     @pytest.mark.asyncio
     async def test_dagagu_waterfall(
         self, http_client: httpx.AsyncClient, dagagu_query: EnrichedPriceQuery
     ):
         """다가구주택 시세 조회 - 부산 동래구.
-        
+
         Waterfall: REALTYPRICE(1, x140%) -> REAL_TRANSACTION(2) -> FALLBACK(3)
         """
-        print(f"\n{'='*60}")
-        print(f"[다가구 시세 조회] 부산 동래구")
-        print(f"{'='*60}")
+        print(f"\n{'=' * 60}")
+        print("[다가구 시세 조회] 부산 동래구")
+        print(f"{'=' * 60}")
         print(f"  주소: {dagagu_query.address.road_address}")
         print(f"  건물명: {dagagu_query.address.building_name}")
         print(f"  전용면적: {dagagu_query.exclusive_area}m2")
-        
+
         result = await _fetch_from_api_waterfall(http_client, dagagu_query)
 
-        print(f"\n  ──────────────────────────────────────")
-        print(f"  [결과]")
+        print("\n  ──────────────────────────────────────")
+        print("  [결과]")
         if result is not None:
             assert result.rank in [1, 2, 3]
-            status = "자동 조회 성공" if result.rank < 3 else "수동 확인 필요 (Fallback)"
+            status = (
+                "자동 조회 성공" if result.rank < 3 else "수동 확인 필요 (Fallback)"
+            )
             print(f"  상태: {status}")
-            print(f"  시세: {result.price:,}원 ({result.price/100_000_000:.2f}억)")
+            print(f"  시세: {result.price:,}원 ({result.price / 100_000_000:.2f}억)")
             print(f"  출처: {result.source} (Rank {result.rank})")
             print(f"  유형: {result.price_type}")
         else:
-            print(f"  상태: 시세 조회 실패")
-        print(f"{'='*60}")
+            print("  상태: 시세 조회 실패")
+        print(f"{'=' * 60}")
 
 
 # ────────────────────────────────────────────────────────────────
@@ -842,7 +866,7 @@ class TestHousingTypeVariations:
 @pytest.mark.integration
 class TestFloorVariations:
     """층수에 따른 시세 분기 테스트 - 쌍용자이 아파트.
-    
+
     아파트 RTECH 시세:
     - 최저층(1~2층): 하한가만 사용
     - 일반층(3층 이상): (하한가 + 상한가) / 2 산술평균 사용
@@ -862,20 +886,22 @@ class TestFloorVariations:
             floor=2,  # 최저층
         )
 
-        print(f"\n{'='*60}")
-        print(f"[층수별 시세 - 최저층] 쌍용자이 2층")
-        print(f"{'='*60}")
-        
+        print(f"\n{'=' * 60}")
+        print("[층수별 시세 - 최저층] 쌍용자이 2층")
+        print(f"{'=' * 60}")
+
         result = await _fetch_from_api_waterfall(http_client, query)
 
-        print(f"  [결과]")
+        print("  [결과]")
         if result is not None and result.source == "rtech":
-            print(f"  시세(하한가): {result.price:,}원 ({result.price/100_000_000:.2f}억)")
+            print(
+                f"  시세(하한가): {result.price:,}원 ({result.price / 100_000_000:.2f}억)"
+            )
             print(f"  출처: {result.source} (Rank {result.rank})")
         elif result is not None:
             print(f"  시세: {result.price:,}원")
             print(f"  출처: {result.source} (Rank {result.rank})")
-        print(f"{'='*60}")
+        print(f"{'=' * 60}")
 
     @pytest.mark.asyncio
     async def test_normal_floor_price(
@@ -891,20 +917,22 @@ class TestFloorVariations:
             floor=10,  # 일반층
         )
 
-        print(f"\n{'='*60}")
-        print(f"[층수별 시세 - 일반층] 쌍용자이 10층")
-        print(f"{'='*60}")
-        
+        print(f"\n{'=' * 60}")
+        print("[층수별 시세 - 일반층] 쌍용자이 10층")
+        print(f"{'=' * 60}")
+
         result = await _fetch_from_api_waterfall(http_client, query)
 
-        print(f"  [결과]")
+        print("  [결과]")
         if result is not None and result.source == "rtech":
-            print(f"  시세(산술평균): {result.price:,}원 ({result.price/100_000_000:.2f}억)")
+            print(
+                f"  시세(산술평균): {result.price:,}원 ({result.price / 100_000_000:.2f}억)"
+            )
             print(f"  출처: {result.source} (Rank {result.rank})")
         elif result is not None:
             print(f"  시세: {result.price:,}원")
             print(f"  출처: {result.source} (Rank {result.rank})")
-        print(f"{'='*60}")
+        print(f"{'=' * 60}")
 
     @pytest.mark.asyncio
     async def test_floor_price_comparison(
@@ -932,26 +960,30 @@ class TestFloorVariations:
             floor=10,
         )
 
-        print(f"\n{'='*60}")
-        print(f"[층수별 가격 비교] 쌍용자이 1층 vs 10층")
-        print(f"{'='*60}")
-        
+        print(f"\n{'=' * 60}")
+        print("[층수별 가격 비교] 쌍용자이 1층 vs 10층")
+        print(f"{'=' * 60}")
+
         lowest_result = await _fetch_from_api_waterfall(http_client, lowest_query)
         normal_result = await _fetch_from_api_waterfall(http_client, normal_query)
 
-        print(f"  [결과]")
+        print("  [결과]")
         if (
             lowest_result is not None
             and normal_result is not None
             and lowest_result.source == "rtech"
             and normal_result.source == "rtech"
         ):
-            print(f"  최저층(1층) 하한가: {lowest_result.price:,}원 ({lowest_result.price/100_000_000:.2f}억)")
-            print(f"  일반층(10층) 산술평균: {normal_result.price:,}원 ({normal_result.price/100_000_000:.2f}억)")
+            print(
+                f"  최저층(1층) 하한가: {lowest_result.price:,}원 ({lowest_result.price / 100_000_000:.2f}억)"
+            )
+            print(
+                f"  일반층(10층) 산술평균: {normal_result.price:,}원 ({normal_result.price / 100_000_000:.2f}억)"
+            )
             diff = normal_result.price - lowest_result.price
-            print(f"  차액: {diff:,}원 ({diff/10_000:.0f}만원)")
+            print(f"  차액: {diff:,}원 ({diff / 10_000:.0f}만원)")
             # 산술평균 >= 하한가 검증 (동일 소스에서만)
             assert normal_result.price >= lowest_result.price
         else:
-            print(f"  층수별 가격 비교 불가 (rtech 소스 조회 실패)")
-        print(f"{'='*60}")
+            print("  층수별 가격 비교 불가 (rtech 소스 조회 실패)")
+        print(f"{'=' * 60}")
