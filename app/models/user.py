@@ -12,6 +12,7 @@ from .base import TimestampMixin, Base
 # Nest 모델과의 순환 참조를 방지하기 위한 설정
 if TYPE_CHECKING:
     from .nest import Nest
+    from .notification import Notification
 
 
 class User(Base, TimestampMixin):
@@ -42,6 +43,9 @@ class User(Base, TimestampMixin):
         back_populates="user", cascade="all, delete-orphan"
     )
     issues: Mapped[list["Issue"]] = relationship(
+        back_populates="user", cascade="all, delete-orphan"
+    )
+    notifications: Mapped[list["Notification"]] = relationship(
         back_populates="user", cascade="all, delete-orphan"
     )
 

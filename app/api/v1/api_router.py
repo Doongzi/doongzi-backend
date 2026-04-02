@@ -6,6 +6,7 @@ from app.domains.nest.router import router as nest_router
 from app.domains.checklist.routers.checklist_router import router as checklist_router
 from app.domains.checklist.routers.analysis_router import router as analysis_router
 from app.domains.checklist.routers.report_router import router as report_router
+from app.domains.notification.router import router as notification_router
 
 api_router = APIRouter()
 
@@ -25,4 +26,9 @@ api_router.include_router(
 )
 api_router.include_router(
     report_router, prefix="/nests/{nestId}/reports", tags=["Report"]
+)
+
+# Notifications
+api_router.include_router(
+    notification_router, prefix="/notifications", tags=["Notifications"]
 )

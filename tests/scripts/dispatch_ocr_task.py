@@ -114,32 +114,34 @@ async def main() -> None:
         )
         session.add(ocr_task)
         await session.flush()
+        ocr_task_id = ocr_task.id
+        file_id = file_record.id
+        await session.commit()
+        print(f"OcrTask 생성: ocr_task_id={ocr_task_id}")
 
         # 6. Redis 큐 발행
         try:
             result = celery_app.send_task(
                 "ocr.process_registry_document",
-                kwargs={"file_id": str(file_record.id), "s3_key": S3_KEY},
+                kwargs={
+                    "file_id": str(file_id),
+                    "s3_key": S3_KEY,
+                    "ocr_task_id": str(ocr_task_id),
+                },
                 queue="ocr",
             )
-            ocr_task.celery_task_id = result.id
             print(f"Redis 큐 발행 완료: celery_task_id={result.id}")
         except Exception as e:
             print(f"Redis 큐 발행 실패: {e}")
-            await session.rollback()
             return
-
-        await session.commit()
 
         print()
         print("=== OCR 작업 발행 완료 ===")
-        print(f"ocr_task_id : {ocr_task.id}")
-        print(f"status      : {ocr_task.status}")
+        print(f"ocr_task_id : {ocr_task_id}")
+        print("status      : PENDING")
         print()
 
         # 7. 폴링
-        ocr_task_id = ocr_task.id
-        file_id = file_record.id
         elapsed = 0
         print(
             f"워커 처리 대기 중... (최대 {POLL_TIMEOUT_SEC}초, {POLL_INTERVAL_SEC}초 간격)"

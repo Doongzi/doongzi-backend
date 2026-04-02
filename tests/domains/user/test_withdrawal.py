@@ -8,7 +8,7 @@ import pytest_asyncio
 from fastapi import status
 from httpx import AsyncClient, ASGITransport
 
-from app.core.redis import get_redis
+from app.core.redis import get_cache_redis
 from app.core.security import create_access_token, get_password_hash
 from app.db.session import get_db
 from app.main import app
@@ -236,7 +236,7 @@ async def test_withdrawal_success_local(client: AsyncClient) -> None:
     redis_override, mock_redis = _redis_override()
 
     app.dependency_overrides[get_db] = db_override
-    app.dependency_overrides[get_redis] = redis_override
+    app.dependency_overrides[get_cache_redis] = redis_override
 
     access_token = create_access_token({"sub": str(user.id)})
     response = await client.delete(
@@ -278,7 +278,7 @@ async def test_withdrawal_success_kakao(client: AsyncClient) -> None:
     redis_override, _ = _redis_override()
 
     app.dependency_overrides[get_db] = db_override
-    app.dependency_overrides[get_redis] = redis_override
+    app.dependency_overrides[get_cache_redis] = redis_override
 
     access_token = create_access_token({"sub": str(user.id)})
     kakao_access_token = "kakao-access-token-abc"
@@ -327,7 +327,7 @@ async def test_withdrawal_success_naver(client: AsyncClient) -> None:
     redis_override, _ = _redis_override()
 
     app.dependency_overrides[get_db] = db_override
-    app.dependency_overrides[get_redis] = redis_override
+    app.dependency_overrides[get_cache_redis] = redis_override
 
     access_token = create_access_token({"sub": str(user.id)})
     naver_access_token = "naver-access-token-xyz"
@@ -376,7 +376,7 @@ async def test_withdrawal_success_google(client: AsyncClient) -> None:
     redis_override, _ = _redis_override()
 
     app.dependency_overrides[get_db] = db_override
-    app.dependency_overrides[get_redis] = redis_override
+    app.dependency_overrides[get_cache_redis] = redis_override
 
     access_token = create_access_token({"sub": str(user.id)})
 
@@ -439,7 +439,7 @@ async def test_withdrawal_already_withdrawn(client: AsyncClient) -> None:
     redis_override, _ = _redis_override()
 
     app.dependency_overrides[get_db] = db_override
-    app.dependency_overrides[get_redis] = redis_override
+    app.dependency_overrides[get_cache_redis] = redis_override
 
     access_token = create_access_token({"sub": str(user.id)})
     response = await client.delete(
@@ -480,7 +480,7 @@ async def test_withdrawal_kakao_without_access_token_still_succeeds(
     redis_override, _ = _redis_override()
 
     app.dependency_overrides[get_db] = db_override
-    app.dependency_overrides[get_redis] = redis_override
+    app.dependency_overrides[get_cache_redis] = redis_override
 
     access_token = create_access_token({"sub": str(user.id)})
 
@@ -519,7 +519,7 @@ async def test_withdrawal_oauth_revoke_failure_still_succeeds(
     redis_override, _ = _redis_override()
 
     app.dependency_overrides[get_db] = db_override
-    app.dependency_overrides[get_redis] = redis_override
+    app.dependency_overrides[get_cache_redis] = redis_override
 
     access_token = create_access_token({"sub": str(user.id)})
 
@@ -605,7 +605,7 @@ async def test_login_blocked_for_withdrawn_kakao_user(client: AsyncClient) -> No
         user=withdrawn_user
     )
     redis_override, _ = _redis_override()
-    app.dependency_overrides[get_redis] = redis_override
+    app.dependency_overrides[get_cache_redis] = redis_override
 
     fake_idinfo = {
         "email": withdrawn_user.email,
@@ -656,7 +656,7 @@ async def test_login_blocked_for_withdrawn_naver_user(client: AsyncClient) -> No
         user=withdrawn_user
     )
     redis_override, _ = _redis_override()
-    app.dependency_overrides[get_redis] = redis_override
+    app.dependency_overrides[get_cache_redis] = redis_override
 
     mock_response = MagicMock()
     mock_response.status_code = 200

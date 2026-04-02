@@ -12,7 +12,7 @@ from sqlalchemy.pool import NullPool
 
 from app.main import app
 from app.core.config import get_settings
-from app.core.redis import get_redis
+from app.core.redis import get_cache_redis
 from app.db.session import get_db
 
 settings = get_settings()
@@ -95,7 +95,7 @@ async def client(redis: Redis) -> AsyncGenerator[AsyncClient, None]:
           테스트용 클라이언트로 교체합니다.
     """
     # 앱 내부에서 사용하는 Redis 의존성을 테스트용 피스처로 대체
-    app.dependency_overrides[get_redis] = lambda: redis
+    app.dependency_overrides[get_cache_redis] = lambda: redis
 
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as ac:
@@ -119,12 +119,12 @@ async def client_with_db(redis, db_session):
         없음
 
     Description:
-        - get_db, get_redis 의존성을 실제 DB/Redis로 교체하여 모킹 없는 엔드투엔드 테스트를 지원합니다.
+        - get_db, get_cache_redis 의존성을 실제 DB/Redis로 교체하여 모킹 없는 엔드투엔드 테스트를 지원합니다.
         - DB 세션은 db_session 픽스처가 관리하므로 테스트 종료 시 자동 롤백됩니다.
     """
     # get_db 의존성을 Rollback 되는 테스트 세션으로 교체!
     app.dependency_overrides[get_db] = lambda: db_session
-    app.dependency_overrides[get_redis] = lambda: redis
+    app.dependency_overrides[get_cache_redis] = lambda: redis
 
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as ac:

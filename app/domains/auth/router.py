@@ -3,7 +3,7 @@ from redis.asyncio import Redis
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.session import get_db
-from app.core.redis import get_redis
+from app.core.redis import get_cache_redis
 from app.core.schemas import BaseResponse
 from app.core.dependencies import get_current_user_id
 from app.domains.auth.schemas import (
@@ -47,7 +47,7 @@ router = APIRouter()
 async def send_email(
     request: EmailSendRequest,
     db: AsyncSession = Depends(get_db),
-    redis: Redis = Depends(get_redis),
+    redis: Redis = Depends(get_cache_redis),
 ) -> BaseResponse[EmailSendData]:
     """
     Input:
@@ -81,7 +81,7 @@ async def send_email(
 )
 async def verify_email(
     request: EmailVerifyRequest,
-    redis: Redis = Depends(get_redis),
+    redis: Redis = Depends(get_cache_redis),
 ) -> BaseResponse[None]:
     """
     Input:
@@ -134,7 +134,7 @@ async def get_random_nickname(
 async def signup(
     request: SignUpRequest,
     db: AsyncSession = Depends(get_db),
-    redis: Redis = Depends(get_redis),
+    redis: Redis = Depends(get_cache_redis),
 ) -> BaseResponse[LoginData]:
     """
     Input:
@@ -175,7 +175,7 @@ async def signup(
 async def login(
     request: LoginRequest,
     db: AsyncSession = Depends(get_db),
-    redis: Redis = Depends(get_redis),
+    redis: Redis = Depends(get_cache_redis),
 ) -> BaseResponse[LoginData]:
     """
     Input:
@@ -216,7 +216,7 @@ async def social_login(
     provider: ProviderEnum,
     request: SocialLoginRequest,
     db: AsyncSession = Depends(get_db),
-    redis: Redis = Depends(get_redis),
+    redis: Redis = Depends(get_cache_redis),
 ) -> BaseResponse[LoginData]:
     """
     Input:
@@ -267,7 +267,7 @@ async def social_login(
 )
 async def refresh_token(
     request: TokenRefreshRequest,
-    redis: Redis = Depends(get_redis),
+    redis: Redis = Depends(get_cache_redis),
 ) -> BaseResponse[TokenRefreshData]:
     """
     Input:
@@ -301,7 +301,7 @@ async def refresh_token(
     status_code=status.HTTP_200_OK,
 )
 async def logout(
-    redis: Redis = Depends(get_redis),
+    redis: Redis = Depends(get_cache_redis),
     user_id: str = Depends(get_current_user_id),
 ) -> BaseResponse[None]:
     """
@@ -331,7 +331,7 @@ async def logout(
 async def reset_password(
     request: PasswordResetRequest,
     db: AsyncSession = Depends(get_db),
-    redis: Redis = Depends(get_redis),
+    redis: Redis = Depends(get_cache_redis),
 ) -> BaseResponse[None]:
     """
     Input:

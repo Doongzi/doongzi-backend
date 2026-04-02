@@ -181,7 +181,7 @@ class Settings(BaseSettings):
 
     @computed_field
     @property
-    def redis_broker_url(self) -> str:
+    def redis_celery_broker_url(self) -> str:
         """
         Celery 브로커용 Redis URL 문자열을 생성합니다.
 
@@ -204,7 +204,7 @@ class Settings(BaseSettings):
 
     @computed_field
     @property
-    def redis_backend_url(self) -> str:
+    def redis_celery_backend_url(self) -> str:
         """
         Celery 결과 저장용 Redis URL 문자열을 생성합니다.
 
@@ -247,6 +247,29 @@ class Settings(BaseSettings):
         """
         scheme = "rediss" if self.REDIS_TLS else "redis"
         return f"{scheme}://{self.REDIS_HOST}:{self.REDIS_PORT}/2"
+
+    @computed_field
+    @property
+    def redis_pubsub_url(self) -> str:
+        """
+        알림 pub/sub 전용 Redis URL 문자열을 생성합니다.
+
+        Input:
+            없음
+
+        Output:
+            str: 알림 pub/sub 전용 Redis URL (DB 3번 사용)
+
+        Exception:
+            없음
+
+        Description:
+            - 실시간 알림 SSE를 위한 Redis pub/sub 전용 DB 3번 접속 주소를 생성합니다.
+            - 캐시(DB 2)와 커넥션 풀을 분리하여 알림 채널 리소스를 보장합니다.
+            - REDIS_TLS=True이면 rediss://(TLS), False이면 redis:// 사용.
+        """
+        scheme = "rediss" if self.REDIS_TLS else "redis"
+        return f"{scheme}://{self.REDIS_HOST}:{self.REDIS_PORT}/3"
 
     # .env 파일에서 설정을 읽어올 수 있도록 Pydantic 설정
     model_config = SettingsConfigDict(

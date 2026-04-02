@@ -8,7 +8,7 @@ import pytest_asyncio
 from fastapi import status
 from httpx import ASGITransport, AsyncClient
 
-from app.core.redis import get_redis
+from app.core.redis import get_cache_redis
 from app.core.security import create_access_token
 from app.db.session import get_db
 from app.main import app
@@ -92,7 +92,7 @@ def _redis_override():
     Input: 없음
 
     Output:
-        callable: get_redis 오버라이드 함수
+        callable: get_cache_redis 오버라이드 함수
 
     Exception: 없음
     """
@@ -130,7 +130,7 @@ async def test_get_my_profile_success(client: AsyncClient) -> None:
     user = _FakeUser()
     db_override, _ = _db_override(user)
     app.dependency_overrides[get_db] = db_override
-    app.dependency_overrides[get_redis] = _redis_override()
+    app.dependency_overrides[get_cache_redis] = _redis_override()
 
     access_token = create_access_token({"sub": str(user.id)})
     response = await client.get(
@@ -168,7 +168,7 @@ async def test_get_my_profile_with_profile_url(client: AsyncClient) -> None:
     user = _FakeUser(profile_url="https://example.com/profile.jpg")
     db_override, _ = _db_override(user)
     app.dependency_overrides[get_db] = db_override
-    app.dependency_overrides[get_redis] = _redis_override()
+    app.dependency_overrides[get_cache_redis] = _redis_override()
 
     access_token = create_access_token({"sub": str(user.id)})
     response = await client.get(
@@ -200,7 +200,7 @@ async def test_get_my_profile_null_profile_url(client: AsyncClient) -> None:
     user = _FakeUser(profile_url=None)
     db_override, _ = _db_override(user)
     app.dependency_overrides[get_db] = db_override
-    app.dependency_overrides[get_redis] = _redis_override()
+    app.dependency_overrides[get_cache_redis] = _redis_override()
 
     access_token = create_access_token({"sub": str(user.id)})
     response = await client.get(
@@ -283,7 +283,7 @@ async def test_get_my_profile_user_not_found(client: AsyncClient) -> None:
     """
     db_override, _ = _db_override(user=None)
     app.dependency_overrides[get_db] = db_override
-    app.dependency_overrides[get_redis] = _redis_override()
+    app.dependency_overrides[get_cache_redis] = _redis_override()
 
     access_token = create_access_token({"sub": str(uuid.uuid4())})
     response = await client.get(
@@ -314,7 +314,7 @@ async def test_get_my_profile_response_schema(client: AsyncClient) -> None:
     user = _FakeUser()
     db_override, _ = _db_override(user)
     app.dependency_overrides[get_db] = db_override
-    app.dependency_overrides[get_redis] = _redis_override()
+    app.dependency_overrides[get_cache_redis] = _redis_override()
 
     access_token = create_access_token({"sub": str(user.id)})
     response = await client.get(
@@ -358,7 +358,7 @@ async def test_get_my_profile_withdrawn_user(client: AsyncClient) -> None:
     user = _FakeUser(deleted_at=datetime.now(timezone.utc))
     db_override, _ = _db_override(user)
     app.dependency_overrides[get_db] = db_override
-    app.dependency_overrides[get_redis] = _redis_override()
+    app.dependency_overrides[get_cache_redis] = _redis_override()
 
     access_token = create_access_token({"sub": str(user.id)})
     response = await client.get(

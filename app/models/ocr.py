@@ -39,7 +39,7 @@ class OcrTask(Base, TimestampMixin):
     file_id: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("file.id", ondelete="CASCADE")
     )
-    # Redis 큐 발행 후 저장 (발행 전에는 None)
+    # Celery task 식별자. OCR 워커가 시작된 뒤 기록될 수 있으므로 nullable 유지
     celery_task_id: Mapped[str | None] = mapped_column(String(255))
 
     status: Mapped[TaskStatusEnum] = mapped_column(

@@ -5,7 +5,7 @@ from fastapi import status
 from unittest.mock import AsyncMock
 
 from app.main import app
-from app.core.redis import get_redis
+from app.core.redis import get_cache_redis
 from app.core.security import create_access_token, create_refresh_token
 
 
@@ -77,7 +77,7 @@ async def test_logout_success(client: AsyncClient) -> None:
     """
     user_id = str(uuid.uuid4())
     redis_override, mock_redis = _redis_override()
-    app.dependency_overrides[get_redis] = redis_override
+    app.dependency_overrides[get_cache_redis] = redis_override
 
     response = await client.post(
         "/api/v1/auth/logout",
@@ -154,7 +154,7 @@ async def test_logout_idempotent(client: AsyncClient) -> None:
     """
     user_id = str(uuid.uuid4())
     redis_override, _ = _redis_override(stored_token=None)
-    app.dependency_overrides[get_redis] = redis_override
+    app.dependency_overrides[get_cache_redis] = redis_override
 
     response = await client.post(
         "/api/v1/auth/logout",

@@ -20,3 +20,10 @@ class OcrTaskNotFoundException(NotFoundException):
 
     def __init__(self, detail: str = "OCR 작업을 찾을 수 없습니다."):
         super().__init__(detail=detail)
+
+
+class FileNotFoundException(NotFoundException):
+    """대상 파일을 찾을 수 없는 경우 발생합니다."""
+
+    def __init__(self, detail: str = "파일을 찾을 수 없습니다."):
+        super().__init__(detail=detail)

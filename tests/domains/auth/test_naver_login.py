@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 from app.main import app
 from app.db.session import get_db
-from app.core.redis import get_redis
+from app.core.redis import get_cache_redis
 from app.models.enums import ProviderEnum
 
 
@@ -215,7 +215,7 @@ async def test_naver_login_new_user_without_nest(client: AsyncClient) -> None:
     db_override, _, _ = _db_override_for_new_naver_user(has_nest=False)
     redis_override, _ = _redis_override()
     app.dependency_overrides[get_db] = db_override
-    app.dependency_overrides[get_redis] = redis_override
+    app.dependency_overrides[get_cache_redis] = redis_override
 
     with _patch_naver_api(_naver_user_info()):
         response = await client.post(NAVER_LOGIN_URL, json=VALID_PAYLOAD)
@@ -247,7 +247,7 @@ async def test_naver_login_existing_user_with_nest(client: AsyncClient) -> None:
     app.dependency_overrides[get_db] = _db_override_for_naver_login(
         user=existing_user, has_nest=True
     )
-    app.dependency_overrides[get_redis] = redis_override
+    app.dependency_overrides[get_cache_redis] = redis_override
 
     with _patch_naver_api(_naver_user_info()):
         response = await client.post(NAVER_LOGIN_URL, json=VALID_PAYLOAD)
@@ -276,7 +276,7 @@ async def test_naver_login_existing_user_without_nest(client: AsyncClient) -> No
     app.dependency_overrides[get_db] = _db_override_for_naver_login(
         user=existing_user, has_nest=False
     )
-    app.dependency_overrides[get_redis] = redis_override
+    app.dependency_overrides[get_cache_redis] = redis_override
 
     with _patch_naver_api(_naver_user_info()):
         response = await client.post(NAVER_LOGIN_URL, json=VALID_PAYLOAD)
@@ -389,7 +389,7 @@ async def test_naver_login_social_id_saved(client: AsyncClient) -> None:
     db_override, mock_db, _ = _db_override_for_new_naver_user(has_nest=False)
     redis_override, _ = _redis_override()
     app.dependency_overrides[get_db] = db_override
-    app.dependency_overrides[get_redis] = redis_override
+    app.dependency_overrides[get_cache_redis] = redis_override
 
     expected_id = "naver-id-unique-99999"
     user_info = _naver_user_info(id=expected_id)
@@ -422,7 +422,7 @@ async def test_naver_login_nickname_saved(client: AsyncClient) -> None:
     db_override, mock_db, _ = _db_override_for_new_naver_user(has_nest=False)
     redis_override, _ = _redis_override()
     app.dependency_overrides[get_db] = db_override
-    app.dependency_overrides[get_redis] = redis_override
+    app.dependency_overrides[get_cache_redis] = redis_override
 
     expected_nickname = "테스트네이버유저"
     user_info = _naver_user_info(nickname=expected_nickname)
@@ -460,7 +460,7 @@ async def test_naver_login_profile_url_updated(client: AsyncClient) -> None:
     app.dependency_overrides[get_db] = _db_override_for_naver_login(
         user=existing_user, has_nest=False
     )
-    app.dependency_overrides[get_redis] = redis_override
+    app.dependency_overrides[get_cache_redis] = redis_override
 
     new_profile_image = "https://new-profile.com/new.jpg"
     user_info = _naver_user_info(profile_image=new_profile_image)
@@ -492,7 +492,7 @@ async def test_naver_login_refresh_token_stored(client: AsyncClient) -> None:
     app.dependency_overrides[get_db] = _db_override_for_naver_login(
         user=existing_user, has_nest=False
     )
-    app.dependency_overrides[get_redis] = redis_override
+    app.dependency_overrides[get_cache_redis] = redis_override
 
     with _patch_naver_api(_naver_user_info()):
         response = await client.post(NAVER_LOGIN_URL, json=VALID_PAYLOAD)
