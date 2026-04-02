@@ -4,7 +4,7 @@ from sqlalchemy import select
 
 from app.core.security import get_password_hash
 from app.db.session import async_session_factory
-from app.models.enums import PropertyTypeEnum, ProviderEnum
+from app.models.enums import ContractTypeEnum, PropertyTypeEnum, ProviderEnum
 from app.models.nest import Nest, PropertyType
 from app.models.user import User
 
@@ -15,6 +15,9 @@ SEED_NEST_NAME = "발급테스트둥지"
 SEED_NEST_ADDRESS_ROAD = "서울특별시 도봉구 마들로 696"
 SEED_NEST_ADDRESS_DETAIL = "3층 303호"
 SEED_NEST_MEMO = "발급 통합 테스트용 더미 데이터"
+
+
+SEED_NEST_CONTRACT_TYPE = ContractTypeEnum.WOLSE
 
 
 async def main() -> None:
@@ -79,6 +82,7 @@ async def main() -> None:
                 address_road=SEED_NEST_ADDRESS_ROAD,
                 address_detail=SEED_NEST_ADDRESS_DETAIL,
                 name=SEED_NEST_NAME,
+                contract_type=SEED_NEST_CONTRACT_TYPE,
                 deposit=10000000,
                 rent=500000,
                 memo=SEED_NEST_MEMO,
@@ -91,6 +95,7 @@ async def main() -> None:
             nest.address_road = SEED_NEST_ADDRESS_ROAD
             nest.address_detail = SEED_NEST_ADDRESS_DETAIL
             nest.name = SEED_NEST_NAME
+            nest.contract_type = SEED_NEST_CONTRACT_TYPE
             nest.deposit = 10000000
             nest.rent = 500000
             nest.memo = SEED_NEST_MEMO
