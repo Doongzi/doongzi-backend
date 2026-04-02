@@ -38,7 +38,6 @@ class PriorityEnum(KoreanEnum):
 class ContractTypeEnum(KoreanEnum):
     JEONSE = ("JEONSE", "전세")
     WOLSE = ("WOLSE", "월세")
-    BANJEONSE = ("BANJEONSE", "반전세")
 
 
 class PropertyTypeEnum(KoreanEnum):
