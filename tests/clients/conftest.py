@@ -10,7 +10,7 @@ from __future__ import annotations
 import json
 import sys
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from enum import Enum
 from pathlib import Path
 from types import ModuleType
@@ -29,8 +29,8 @@ PROJECT_ROOT = (
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-PRICE_PKG = "app.domains.checklist.utils.price"
-PRICE_PKG_FS = PROJECT_ROOT / "app" / "domains" / "checklist" / "utils" / "price"
+PRICE_PKG = "app.domains.price"
+PRICE_PKG_FS = PROJECT_ROOT / "app" / "domains" / "price"
 
 
 # ────────────────────────────────────────────
@@ -63,13 +63,6 @@ def _ensure_stub_modules():
     # ── 부모 패키지 경로 보장 (반드시 스텁 등록 전에) ──
     _ensure_package("app", PROJECT_ROOT / "app")
     _ensure_package("app.domains", PROJECT_ROOT / "app" / "domains")
-    _ensure_package(
-        "app.domains.checklist", PROJECT_ROOT / "app" / "domains" / "checklist"
-    )
-    _ensure_package(
-        "app.domains.checklist.utils",
-        PROJECT_ROOT / "app" / "domains" / "checklist" / "utils",
-    )
     _ensure_package(PRICE_PKG, PRICE_PKG_FS)
 
     # ── enums ──
@@ -77,27 +70,34 @@ def _ensure_stub_modules():
         mod = ModuleType(f"{PRICE_PKG}.enums")
 
         class PriceSource(str, Enum):
-            KB = "kb"
             RTECH = "rtech"
             REALTYPRICE = "realtyprice"
             HOMETAX = "hometax"
             SAFE_JEONSE = "safe_jeonse"
-            BUILDING_STANDARD = "building_standard"
             REAL_TRANSACTION = "real_transaction"
             PRESALE = "presale"
+            FALLBACK_MANUAL = "fallback_manual"
 
         class HousingType(str, Enum):
             APARTMENT = "apartment"
             OFFICETEL = "officetel"
-            SENIOR_WELFARE = "senior_welfare"
-            ROWHOUSE = "rowhouse"
-            MULTI_FAMILY = "multi_family"
+            VILLA = "villa"
             DETACHED = "detached"
-            MULTI_UNIT = "multi_unit"
+            DAGAGU = "dagagu"
+
+            def is_group_a(self) -> bool:
+                return self in {HousingType.APARTMENT, HousingType.OFFICETEL}
+
+            def is_group_b(self) -> bool:
+                return not self.is_group_a()
 
             @property
             def is_detached_like(self) -> bool:
-                return self in (HousingType.DETACHED, HousingType.MULTI_UNIT)
+                return self in {HousingType.DETACHED, HousingType.DAGAGU}
+
+            @property
+            def is_villa(self) -> bool:
+                return self == HousingType.VILLA
 
         mod.PriceSource = PriceSource
         mod.HousingType = HousingType
@@ -139,6 +139,20 @@ def _ensure_stub_modules():
             exclusive_area: float = 84.0
             dong: str | None = None
             ho: str | None = None
+            floor: int | None = None
+            completion_date: datetime | None = None
+            deposit: int | None = None
+
+            def is_lowest_floor(self) -> bool:
+                if self.floor is None:
+                    return False
+                return self.floor <= 2
+
+            def is_within_one_year_of_completion(self) -> bool:
+                if self.completion_date is None:
+                    return False
+                one_year_ago = datetime.now(UTC) - timedelta(days=365)
+                return self.completion_date > one_year_ago
 
         @dataclass
         class PriceResult:
@@ -148,8 +162,20 @@ def _ensure_stub_modules():
             raw_data: dict = field(default_factory=dict)
             retrieved_at: datetime = field(default_factory=lambda: datetime.now(UTC))
 
+        @dataclass
+        class PriceServiceResult:
+            source: str = ""
+            price: int = 0
+            price_type: str = ""
+            rank: int = 0
+            raw_data: dict = field(default_factory=dict)
+            cached: bool = False
+            requires_manual_input: bool = False
+            retrieved_at: datetime = field(default_factory=lambda: datetime.now(UTC))
+
         mod.EnrichedPriceQuery = EnrichedPriceQuery
         mod.PriceResult = PriceResult
+        mod.PriceServiceResult = PriceServiceResult
         sys.modules[f"{PRICE_PKG}.schemas"] = mod
 
     # ── constants ──

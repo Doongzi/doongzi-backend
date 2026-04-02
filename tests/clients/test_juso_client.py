@@ -9,7 +9,7 @@ import httpx
 import pytest
 
 from tests.clients.conftest import load_json_fixture, make_mock_client
-from app.domains.checklist.utils.price.clients.juso_client import JusoClient
+from app.domains.price.clients.juso_client import JusoClient
 
 
 # ────────────────────────────────────────────
@@ -51,7 +51,7 @@ class TestSearchAddress:
     @pytest.mark.asyncio
     async def test_search_address_error_code(self):
         """API 에러 코드 → AddressResolutionError."""
-        from app.domains.checklist.utils.price.exceptions import AddressResolutionError
+        from app.domains.price.exceptions import AddressResolutionError
 
         error_data = {
             "results": {
@@ -68,7 +68,7 @@ class TestSearchAddress:
     @pytest.mark.asyncio
     async def test_search_address_no_result(self):
         """검색 결과 없음 → AddressResolutionError."""
-        from app.domains.checklist.utils.price.exceptions import AddressResolutionError
+        from app.domains.price.exceptions import AddressResolutionError
 
         no_result = {
             "results": {

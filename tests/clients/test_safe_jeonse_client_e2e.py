@@ -32,8 +32,8 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-from app.domains.checklist.utils.price.clients.juso_client import JusoClient  # noqa: E402
-from app.domains.checklist.utils.price.clients.safe_jeonse_client import (  # noqa: E402
+from app.domains.price.clients.juso_client import JusoClient  # noqa: E402
+from app.domains.price.clients.safe_jeonse_client import (  # noqa: E402
     SafeJeonseClient,
     convert_to_tm,
 )
@@ -318,7 +318,7 @@ class TestE2EAddressToPrice:
         # 건물명이 Juso API에서 안 나오면 직접 지정
         if not address.building_name:
             # ResolvedAddress를 새로 만들어야 함 (dataclass라 immutable)
-            from app.domains.checklist.utils.price.address import ResolvedAddress
+            from app.domains.price.address import ResolvedAddress
 
             address = ResolvedAddress(
                 road_address=address.road_address,
@@ -343,12 +343,12 @@ class TestE2EAddressToPrice:
         print(f"  좌표: ({address.lat}, {address.lng})")
 
         # Step 2: EnrichedPriceQuery 생성
-        from app.domains.checklist.utils.price.schemas import EnrichedPriceQuery
-        from app.domains.checklist.utils.price.enums import HousingType
+        from app.domains.price.schemas import EnrichedPriceQuery
+        from app.domains.price.enums import HousingType
 
         query = EnrichedPriceQuery(
             address=address,
-            housing_type=HousingType.ROWHOUSE,
+            housing_type=HousingType.VILLA,
             exclusive_area=77.79,
         )
 

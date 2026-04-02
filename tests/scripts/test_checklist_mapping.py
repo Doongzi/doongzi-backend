@@ -181,7 +181,7 @@ def test_resident_check_only_for_detached_and_multi_family():
     assert seed.applies_to is not None
     assert set(seed.applies_to) == {
         PropertyTypeEnum.DETACHED,
-        PropertyTypeEnum.MULTI_FAMILY,
+        PropertyTypeEnum.DAGAGU,
     }, "resident_check는 단독·다가구에만 적용되어야 함"
 
 
@@ -199,7 +199,7 @@ def test_resident_check_not_in_apartment_officetel_villa():
 
 def test_insurance_check_dagagu_only_for_multi_family():
     seed = next(s for s in ITEM_SEEDS if s.key == "insurance_check_dagagu")
-    assert seed.applies_to == [PropertyTypeEnum.MULTI_FAMILY]
+    assert seed.applies_to == [PropertyTypeEnum.DAGAGU]
 
 
 def test_insurance_check_dagagu_has_buttons():
@@ -234,7 +234,7 @@ def test_empty_jeonse_yeonlip_includes_detached():
 
 def test_empty_jeonse_dagagu_applies_to():
     seed = next(s for s in ITEM_SEEDS if s.key == "empty_jeonse_dagagu")
-    assert seed.applies_to == [PropertyTypeEnum.MULTI_FAMILY]
+    assert seed.applies_to == [PropertyTypeEnum.DAGAGU]
 
 
 def test_all_types_have_empty_jeonse_coverage():
@@ -277,6 +277,6 @@ def test_unpaid_tax_title_has_no_optional_suffix():
 def test_multi_family_has_most_items():
     counts = {pt: len(items_for_type(pt)) for pt in ALL_TYPES}
     max_count = max(counts.values())
-    assert counts[PropertyTypeEnum.MULTI_FAMILY] == max_count, (
+    assert counts[PropertyTypeEnum.DAGAGU] == max_count, (
         f"다가구가 최다 항목이어야 함. 실제: {counts}"
     )

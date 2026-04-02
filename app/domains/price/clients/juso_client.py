@@ -12,9 +12,9 @@ import logging
 
 import httpx
 
-from app.domains.checklist.utils.price.address import ResolvedAddress
-from app.domains.checklist.utils.price.constants import JUSO_API_TIMEOUT
-from app.domains.checklist.utils.price.exceptions import AddressResolutionError
+from app.domains.price.address import ResolvedAddress
+from app.domains.price.constants import JUSO_API_TIMEOUT
+from app.domains.price.exceptions import AddressResolutionError
 
 logger = logging.getLogger("price.juso")
 

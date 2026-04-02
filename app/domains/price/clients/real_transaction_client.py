@@ -15,11 +15,11 @@ from datetime import UTC, datetime
 
 import httpx
 
-from app.domains.checklist.utils.price.address import ResolvedAddress
-from app.domains.checklist.utils.price.clients import ClientFactory
-from app.domains.checklist.utils.price.clients.base_client import BaseClient
-from app.domains.checklist.utils.price.enums import HousingType, PriceSource
-from app.domains.checklist.utils.price.schemas import EnrichedPriceQuery, PriceResult
+from app.domains.price.address import ResolvedAddress
+from app.domains.price.clients import ClientFactory
+from app.domains.price.clients.base_client import BaseClient
+from app.domains.price.enums import HousingType, PriceSource
+from app.domains.price.schemas import EnrichedPriceQuery, PriceResult
 
 logger = logging.getLogger("price.client.real_transaction")
 
@@ -42,11 +42,9 @@ _HEALTH_CHECK_SIGUNGU = "11680"
 _HOUSING_TYPE_ENDPOINT: dict[HousingType, str] = {
     HousingType.APARTMENT: "apartment",
     HousingType.OFFICETEL: "officetel",
-    HousingType.SENIOR_WELFARE: "apartment",
-    HousingType.ROWHOUSE: "rowhouse",
-    HousingType.MULTI_FAMILY: "rowhouse",
+    HousingType.VILLA: "rowhouse",
     HousingType.DETACHED: "detached",
-    HousingType.MULTI_UNIT: "detached",
+    HousingType.DAGAGU: "detached",
 }
 
 

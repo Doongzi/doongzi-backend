@@ -254,7 +254,7 @@ def _resolve_from_title(item: dict) -> PropertyTypeEnum | str | None:
         - 업무시설 + "오피스텔" → OFFICETEL
         - 업무시설 + 집합건물 + "오피스텔" 없음 → None (층별개요 확인 필요)
         - 업무시설 + 일반건축물 → OTHERS
-        - 단독주택 + "다가구" → MULTI_FAMILY
+        - 단독주택 + "다가구" → DAGAGU
         - 단독주택 + else → DETACHED
         - 그 외 → OTHERS
     """
@@ -301,7 +301,7 @@ def _resolve_from_title(item: dict) -> PropertyTypeEnum | str | None:
 
     if main_purps == "단독주택":
         if "다가구" in etc_purps:
-            return PropertyTypeEnum.MULTI_FAMILY
+            return PropertyTypeEnum.DAGAGU
         return PropertyTypeEnum.DETACHED
 
     return PropertyTypeEnum.OTHERS

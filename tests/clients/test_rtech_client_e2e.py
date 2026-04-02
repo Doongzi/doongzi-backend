@@ -31,8 +31,8 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-from app.domains.checklist.utils.price.clients.juso_client import JusoClient  # noqa: E402
-from app.domains.checklist.utils.price.clients.rtech_client import RtechClient  # noqa: E402
+from app.domains.price.clients.juso_client import JusoClient  # noqa: E402
+from app.domains.price.clients.rtech_client import RtechClient  # noqa: E402
 
 # ────────────────────────────────────────────
 # API 키 로드
@@ -228,6 +228,139 @@ class TestE2EAddressToRtechPrice:
         print("=" * 60)
 
     @pytest.mark.asyncio
+    async def test_e2e_eojinjae_average_price(self, clients):
+        """E2E-01-2: 어진재 - 산술평균 시세 조회.
+
+        _get_price_with_average 메서드를 사용하여
+        (상한가 + 하한가) / 2 로 계산한 시세를 조회한다.
+        """
+        juso = clients["juso"]
+        rtech = clients["rtech"]
+
+        # ════════════════════════════════════════
+        # Step 1: 주소 검색 → ResolvedAddress
+        # ════════════════════════════════════════
+        print("\n" + "=" * 60)
+        print("Step 1: 주소 검색 (JusoClient)")
+        print("=" * 60)
+
+        address = await juso.resolve(
+            keyword="서울특별시 동대문구 회기로 14",
+            include_coord=False,
+        )
+
+        print(f"  도로명: {address.road_address}")
+        print(f"  건물명(API): {address.building_name}")
+        print(f"  법정동코드: {address.bjdong_code}")
+
+        # ════════════════════════════════════════
+        # Step 2: 법정동코드 파싱
+        # ════════════════════════════════════════
+        print("\n" + "=" * 60)
+        print("Step 2: 법정동코드 파싱")
+        print("=" * 60)
+
+        bjdong_code = address.bjdong_code
+        reg_code = bjdong_code[:5] if len(bjdong_code) >= 5 else ""
+        eub_code = bjdong_code[5:10] if len(bjdong_code) >= 10 else ""
+
+        print(f"  reg_code (시군구): {reg_code}")
+        print(f"  eub_code (읍면동): {eub_code}")
+
+        assert reg_code and eub_code, "법정동코드가 올바르게 파싱되어야 함"
+
+        # ════════════════════════════════════════
+        # Step 3: 아파트 리스트 조회
+        # ════════════════════════════════════════
+        print("\n" + "=" * 60)
+        print("Step 3: 아파트 리스트 조회")
+        print("=" * 60)
+
+        apt_list = await rtech._get_apt_list(reg_code, eub_code)
+        print(f"  검색된 아파트 수: {len(apt_list)}")
+        assert len(apt_list) > 0, "아파트 리스트가 있어야 함"
+
+        # ════════════════════════════════════════
+        # Step 4: 건물명 매칭
+        # ════════════════════════════════════════
+        print("\n" + "=" * 60)
+        print("Step 4: 건물명 매칭")
+        print("=" * 60)
+
+        building_name = address.building_name or "어진재"
+        matched_apt = rtech._find_apt_by_name(apt_list, building_name)
+
+        assert matched_apt is not None, f"건물명 '{building_name}' 매칭 실패"
+        seq = matched_apt.get("SEQ")
+        print(f"  매칭 성공: {matched_apt.get('APT_NAME')} (SEQ: {seq})")
+
+        # ════════════════════════════════════════
+        # Step 5: 산술평균 시세 조회
+        # ════════════════════════════════════════
+        print("\n" + "=" * 60)
+        print("Step 5: 산술평균 시세 조회 (_get_price_with_average)")
+        print("=" * 60)
+
+        exclusive_area = 16.0
+        price_info = await rtech._get_price_with_average(seq, exclusive_area)
+
+        assert price_info is not None, "시세 데이터가 있어야 함"
+        assert price_info["price"] > 0, "가격이 0보다 커야 함"
+
+        lower_price = price_info["raw"].get("lower_price")
+        upper_price = price_info["raw"].get("upper_price")
+        average_price = price_info["raw"].get("average_price")
+        out_price = price_info["raw"].get("out_price")
+        price_source = price_info["raw"].get("price_source")
+
+        print(f"  입력 전용면적: {exclusive_area}㎡")
+        print(f"  조회된 전용면적: {price_info['raw'].get('exclusive_area')}㎡")
+        print(f"  평수: {price_info['raw'].get('pyong')}평")
+        print(f"  pyong_seq: {price_info['raw'].get('pyong_seq')}")
+        print(f"  하한가: {lower_price} 만원")
+        print(f"  상한가: {upper_price} 만원")
+        print(f"  OUT_PRICE: {out_price}")
+        print(
+            f"  산술평균: {average_price} 만원" if average_price else "  산술평균: N/A"
+        )
+        print(f"  가격 산출 방식: {price_source}")
+        print(
+            f"  최종 시세: {price_info['price']:,}원 ({price_info['price'] / 100_000_000:.2f}억)"
+        )
+
+        # ════════════════════════════════════════
+        # 검증: 산술평균이 제대로 계산되었는지 확인
+        # ════════════════════════════════════════
+        if lower_price is not None and upper_price is not None:
+            # 양쪽 모두 있으면 산술평균으로 계산되어야 함
+            expected_average = (float(lower_price) + float(upper_price)) / 2
+            assert average_price == expected_average, "산술평균 계산이 정확해야 함"
+            expected_price = int(expected_average * 10_000)
+            assert price_info["price"] == expected_price, (
+                "최종 가격이 산술평균과 일치해야 함"
+            )
+            assert price_source == "average", "가격 출처가 'average'여야 함"
+            print("\n[PASS] 산술평균 로직 검증 성공!")
+        elif lower_price is not None:
+            # 하한가만 있으면 하한가 사용
+            assert average_price is None, "상한가 없으면 산술평균은 None이어야 함"
+            expected_price = int(float(lower_price) * 10_000)
+            assert price_info["price"] == expected_price, "하한가만 사용해야 함"
+            assert price_source == "lower_only", "가격 출처가 'lower_only'여야 함"
+            print("\n[WARN] 상한가 없음 - 하한가만 사용")
+        else:
+            # 둘 다 없으면 OUT_PRICE 사용
+            assert average_price is None, "시세범위 없으면 산술평균은 None이어야 함"
+            expected_price = int(out_price * 10_000)
+            assert price_info["price"] == expected_price, "OUT_PRICE를 사용해야 함"
+            assert price_source == "out_price", "가격 출처가 'out_price'여야 함"
+            print("\n[WARN] 시세범위 없음 - OUT_PRICE 사용")
+
+        print("\n" + "=" * 60)
+        print("산술평균 E2E 테스트 완료!")
+        print("=" * 60)
+
+    @pytest.mark.asyncio
     async def test_e2e_full_flow_do_fetch(self, clients):
         """E2E-02: _do_fetch 메서드로 전체 흐름 테스트.
 
@@ -248,7 +381,7 @@ class TestE2EAddressToRtechPrice:
 
         # 건물명이 Juso API에서 안 나오면 직접 지정
         if not address.building_name:
-            from app.domains.checklist.utils.price.address import ResolvedAddress
+            from app.domains.price.address import ResolvedAddress
 
             address = ResolvedAddress(
                 road_address=address.road_address,
@@ -273,8 +406,8 @@ class TestE2EAddressToRtechPrice:
         print(f"  법정동코드: {address.bjdong_code}")
 
         # Step 2: EnrichedPriceQuery 생성
-        from app.domains.checklist.utils.price.schemas import EnrichedPriceQuery
-        from app.domains.checklist.utils.price.enums import HousingType
+        from app.domains.price.schemas import EnrichedPriceQuery
+        from app.domains.price.enums import HousingType
 
         query = EnrichedPriceQuery(
             address=address,
@@ -391,7 +524,7 @@ if __name__ == "__main__":
             print(f"\n[Step 5] 시세 조회 (전용면적: {my_area}㎡)")
 
             # 디버깅: 원본 API 응답 확인
-            from app.domains.checklist.utils.price.constants import (
+            from app.domains.price.constants import (
                 RTECH_AREA_CODE_ALL,
                 RTECH_AREA_FLAG_DEFAULT,
                 RTECH_CATEGORY_APARTMENT,

@@ -35,7 +35,7 @@ PROPERTY_TYPE_SEEDS: list[tuple[PropertyTypeEnum, str]] = [
     (PropertyTypeEnum.OFFICETEL, "오피스텔"),
     (PropertyTypeEnum.VILLA, "연립다세대"),
     (PropertyTypeEnum.DETACHED, "단독"),
-    (PropertyTypeEnum.MULTI_FAMILY, "다가구"),
+    (PropertyTypeEnum.DAGAGU, "다가구"),
     (PropertyTypeEnum.OTHERS, "기타"),
 ]
 
@@ -87,7 +87,7 @@ ITEM_SEEDS: list[ItemSeed] = [
         title="다가구 주택 보증보험 확인하기",
         priority=PriorityEnum.RECOMMENDED,
         is_mvp=True,
-        applies_to=[PropertyTypeEnum.MULTI_FAMILY],  # 다가구
+        applies_to=[PropertyTypeEnum.DAGAGU],  # 다가구
         what_is_it=(
             "다가구 주택은 한 건물 안에 여러 세대가 살고 있어서, 내 보증금 외에 이미 다른 세입자들의 "
             "보증금이 쌓여 있어요. 보증보험 가입 가능 여부를 확인하려면 건물 전체에 얼마만큼의 보증금과 "
@@ -273,7 +273,7 @@ ITEM_SEEDS: list[ItemSeed] = [
         title="다가구 주택 깡통전세 분석",
         priority=PriorityEnum.RECOMMENDED,
         is_mvp=False,
-        applies_to=[PropertyTypeEnum.MULTI_FAMILY],
+        applies_to=[PropertyTypeEnum.DAGAGU],
         what_is_it=(
             "다가구 주택은 건물 전체가 묶여 있어, 나보다 앞선 세입자들의 돈(선순위 보증금) 합계가 "
             "집값을 초과하면 위험해요. 2024년 7월부터 공인중개사에게 다가구 선순위 보증금 총액과 "
@@ -576,7 +576,7 @@ ITEM_SEEDS: list[ItemSeed] = [
         title="선순위 세입자 확인하기 (주민센터 방문)",
         priority=PriorityEnum.RECOMMENDED,
         is_mvp=False,
-        applies_to=[PropertyTypeEnum.DETACHED, PropertyTypeEnum.MULTI_FAMILY],
+        applies_to=[PropertyTypeEnum.DETACHED, PropertyTypeEnum.DAGAGU],
         what_is_it=(
             "단독·다가구 주택의 경우, 나보다 먼저 이 집에 전입신고를 한 세입자가 있는지 주민센터에 방문하여 "
             "오프라인으로 발급되는 '전입세대확인서'와 '임대차 정보 제공 요청서'를 확인하는 절차예요."

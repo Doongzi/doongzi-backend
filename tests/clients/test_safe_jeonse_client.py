@@ -19,7 +19,7 @@ from tests.clients.conftest import (
     load_json_fixture,
     make_mock_client,
 )
-from app.domains.checklist.utils.price.clients.safe_jeonse_client import (
+from app.domains.price.clients.safe_jeonse_client import (
     SafeJeonseClient,
     RTECH_BASE_URL,
 )
@@ -82,7 +82,7 @@ def villa_query(villa_address) -> EnrichedPriceQuery:
     """테스트용 빌라 쿼리."""
     return EnrichedPriceQuery(
         address=villa_address,
-        housing_type=HousingType.ROWHOUSE,
+        housing_type=HousingType.VILLA,
         exclusive_area=77.79,
     )
 

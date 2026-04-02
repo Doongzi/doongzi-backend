@@ -22,7 +22,7 @@ from tests.clients.conftest import (
     HousingType,
     ResolvedAddress,
 )
-from app.domains.checklist.utils.price.clients.realtyprice_client_api import (
+from app.domains.price.clients.realtyprice_client_api import (
     RealtyPriceClient,
 )
 

@@ -27,7 +27,7 @@ import httpx
 import pytest
 from dotenv import load_dotenv
 
-from app.domains.checklist.utils.price.clients.presale_client import (
+from app.domains.price.clients.presale_client import (
     PresaleClient,
 )
 from tests.clients.conftest import (

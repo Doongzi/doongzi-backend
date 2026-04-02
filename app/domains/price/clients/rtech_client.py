@@ -20,10 +20,10 @@ from datetime import UTC, datetime
 
 import httpx
 
-from app.domains.checklist.utils.price.address import ResolvedAddress
-from app.domains.checklist.utils.price.clients import ClientFactory
-from app.domains.checklist.utils.price.clients.base_client import BaseClient
-from app.domains.checklist.utils.price.constants import (
+from app.domains.price.address import ResolvedAddress
+from app.domains.price.clients import ClientFactory
+from app.domains.price.clients.base_client import BaseClient
+from app.domains.price.constants import (
     RTECH_AREA_CODE_ALL,
     RTECH_AREA_FLAG_DEFAULT,
     RTECH_BASE_URL,
@@ -34,9 +34,9 @@ from app.domains.checklist.utils.price.constants import (
     RTECH_TRADE_CODE_SALE,
     RTECH_TRADE_TYPE_PRICE,
 )
-from app.domains.checklist.utils.price.enums import HousingType, PriceSource
-from app.domains.checklist.utils.price.exceptions import DataParsingError
-from app.domains.checklist.utils.price.schemas import EnrichedPriceQuery, PriceResult
+from app.domains.price.enums import HousingType, PriceSource
+from app.domains.price.exceptions import DataParsingError
+from app.domains.price.schemas import EnrichedPriceQuery, PriceResult
 
 logger = logging.getLogger("price.client.rtech")
 
@@ -84,15 +84,29 @@ class RtechClient(BaseClient):
         }
 
     async def _ensure_session(self) -> None:
-        """R-Tech 세션을 초기화한다."""
+        """R-Tech 세션을 초기화한다.
+
+        R-Tech API는 세션 쿠키가 필요하며, 첫 요청 직후에는
+        세션이 아직 안정화되지 않을 수 있어 약간의 지연이 필요하다.
+        """
         if self._session_initialized:
             return
 
         try:
-            await self.http_client.get(
+            # 세션 초기화 요청
+            resp = await self.http_client.get(
                 f"{self.BASE_URL}/land/landMap.do",
                 timeout=self.timeout,
             )
+            resp.raise_for_status()
+
+            # 세션 안정화를 위한 추가 요청 (메인 페이지)
+            # R-Tech는 세션 쿠키 설정 후 첫 번째 API 요청이 실패할 수 있음
+            await self.http_client.get(
+                f"{self.BASE_URL}/Main.do",
+                timeout=self.timeout,
+            )
+
             self._session_initialized = True
             logger.debug("[RTECH] 세션 초기화 완료")
         except httpx.HTTPError as e:
@@ -105,7 +119,29 @@ class RtechClient(BaseClient):
         2. 법정동코드로 아파트 리스트 조회
         3. 건물명으로 단지 매칭
         4. 시세 조회 (전용면적 기준)
+
+        Note: R-Tech API는 세션이 안정화되기 전 첫 요청이 실패할 수 있어
+        실패 시 세션을 리셋하고 한 번 재시도한다.
         """
+        max_attempts = 2
+
+        for attempt in range(1, max_attempts + 1):
+            logger.debug("[RTECH] 시세 조회 시도 %d/%d", attempt, max_attempts)
+            result = await self._do_fetch_once(query)
+            if result is not None:
+                logger.debug("[RTECH] 시세 조회 성공 (attempt=%d)", attempt)
+                return result
+
+            # 첫 번째 시도 실패 시 세션 리셋 후 재시도
+            if attempt < max_attempts:
+                logger.debug("[RTECH] 첫 시도 실패, 세션 리셋 후 재시도")
+                self._session_initialized = False
+
+        logger.debug("[RTECH] 모든 시도 실패")
+        return None
+
+    async def _do_fetch_once(self, query: EnrichedPriceQuery) -> PriceResult | None:
+        """R-Tech 시세 조회 (단일 시도)."""
         await self._ensure_session()
 
         addr_key = self._extract_address_key(query.address)
@@ -140,6 +176,20 @@ class RtechClient(BaseClient):
             exclusive_area=query.exclusive_area,
             category=category,
         )
+
+        # 오피스텔인데 시세가 없으면 아파트 카테고리로 fallback 조회
+        # (R-Tech에서 오피스텔이 아파트로 등록된 경우가 있음)
+        if not price_info and query.housing_type == HousingType.OFFICETEL:
+            logger.debug(
+                "[RTECH] 오피스텔 시세 없음, 아파트 카테고리로 fallback: aptSeq=%s",
+                apt_info["SEQ"],
+            )
+            price_info = await self._get_price(
+                apt_seq=apt_info["SEQ"],
+                exclusive_area=query.exclusive_area,
+                category=RTECH_CATEGORY_APARTMENT,
+            )
+
         if not price_info:
             return None
 
@@ -160,7 +210,14 @@ class RtechClient(BaseClient):
                 timeout=self.timeout,
             )
             resp.raise_for_status()
-            return resp.json()
+            data = resp.json()
+            logger.debug(
+                "[RTECH] 아파트 리스트 조회: reg=%s, eub=%s, 결과=%d건",
+                reg_code,
+                eub_code,
+                len(data) if isinstance(data, list) else 0,
+            )
+            return data if isinstance(data, list) else []
         except httpx.HTTPError as e:
             logger.warning("[RTECH] 아파트 리스트 조회 실패: %s", e)
             return []
@@ -415,3 +472,174 @@ class RtechClient(BaseClient):
             raw_data=price_info.get("raw", {}),
             retrieved_at=datetime.now(UTC),
         )
+
+    async def fetch_price_average(
+        self, query: EnrichedPriceQuery
+    ) -> PriceResult | None:
+        """산술평균 시세를 조회한다.
+
+        (상한가 + 하한가) / 2 를 반환한다.
+        최저층(1~2층)이 아닌 경우에 적용된다.
+
+        Args:
+            query: 시세 조회 쿼리
+
+        Returns:
+            PriceResult (price = 산술평균) 또는 None
+        """
+        await self._ensure_session()
+
+        addr_key = self._extract_address_key(query.address)
+        if not addr_key["reg_code"] or not addr_key["eub_code"]:
+            logger.info("[RTECH] 법정동코드 누락: %s", query.address.bjdong_code)
+            return None
+
+        apt_list = await self._get_apt_list(addr_key["reg_code"], addr_key["eub_code"])
+        if not apt_list:
+            logger.info(
+                "[RTECH] 아파트 리스트 없음: reg=%s, eub=%s",
+                addr_key["reg_code"],
+                addr_key["eub_code"],
+            )
+            return None
+
+        apt_info = self._find_apt_by_name(apt_list, addr_key["building_name"])
+        if not apt_info:
+            logger.info(
+                "[RTECH] 건물명 매칭 실패: %s (후보: %d개)",
+                addr_key["building_name"],
+                len(apt_list),
+            )
+            return None
+
+        category = self._get_category_code(query.housing_type)
+        price_info = await self._get_price_with_average(
+            apt_seq=apt_info["SEQ"],
+            exclusive_area=query.exclusive_area,
+            category=category,
+        )
+
+        # 오피스텔인데 시세가 없으면 아파트 카테고리로 fallback 조회
+        if not price_info and query.housing_type == HousingType.OFFICETEL:
+            logger.debug(
+                "[RTECH] 오피스텔 산술평균 시세 없음, 아파트 카테고리로 fallback: aptSeq=%s",
+                apt_info["SEQ"],
+            )
+            price_info = await self._get_price_with_average(
+                apt_seq=apt_info["SEQ"],
+                exclusive_area=query.exclusive_area,
+                category=RTECH_CATEGORY_APARTMENT,
+            )
+
+        if not price_info:
+            return None
+
+        return PriceResult(
+            source=self.source_name,
+            price=price_info["price"],
+            price_type="부동산원시세_산술평균",
+            raw_data=price_info.get("raw", {}),
+            retrieved_at=datetime.now(UTC),
+        )
+
+    async def _get_price_with_average(
+        self,
+        apt_seq: int | str,
+        exclusive_area: float,
+        category: str = RTECH_CATEGORY_APARTMENT,
+        trade_code: str = RTECH_TRADE_CODE_SALE,
+    ) -> dict | None:
+        """아파트 시세를 조회하고 산술평균(상한가+하한가)/2를 반환한다."""
+        # Step 1: 면적별 시세 리스트 조회 → pyongSeq 획득
+        try:
+            resp = await self.http_client.post(
+                f"{self.BASE_URL}/land/getAreaPriceList.do",
+                data={
+                    "aptSeq": str(apt_seq),
+                    "tradeType": RTECH_TRADE_TYPE_PRICE,
+                    "artPart": category,
+                    "tradeCode": trade_code,
+                    "areaCode": RTECH_AREA_CODE_ALL,
+                    "areaFlag": RTECH_AREA_FLAG_DEFAULT,
+                },
+                timeout=self.timeout,
+            )
+            resp.raise_for_status()
+            price_list = resp.json()
+        except httpx.HTTPError as e:
+            logger.warning("[RTECH] 시세 조회 실패: %s", e)
+            return None
+
+        if not price_list:
+            logger.info("[RTECH] 시세 데이터 없음: aptSeq=%s", apt_seq)
+            return None
+
+        # 전용면적 가장 근접한 항목 선택
+        best_match = self._find_closest_area(price_list, exclusive_area)
+        if not best_match:
+            return None
+
+        pyong_seq = best_match.get("PYONG_SEQ")
+
+        # Step 2: 하한가/상한가 조회 (maktPrc API)
+        lower_price = None
+        upper_price = None
+        amt_dt = None
+        if pyong_seq:
+            price_range = await self._get_price_range(
+                apt_seq=apt_seq,
+                pyong_seq=pyong_seq,
+                category=category,
+                trade_code=trade_code,
+            )
+            if price_range:
+                lower_price = price_range.get("lower_price")
+                upper_price = price_range.get("upper_price")
+                amt_dt = price_range.get("amt_dt")
+
+        # 산술평균 계산: (상한가 + 하한가) / 2
+        average_price_raw = None
+        price_source = None
+
+        try:
+            if lower_price is not None and upper_price is not None:
+                average_price_raw = (float(lower_price) + float(upper_price)) / 2
+                price = int(average_price_raw * 10_000)
+                price_source = "average"
+                logger.debug(
+                    "[RTECH] 산술평균: lower=%s, upper=%s, avg=%.2f, price=%d",
+                    lower_price,
+                    upper_price,
+                    average_price_raw,
+                    price,
+                )
+            elif lower_price is not None:
+                # 상한가 없으면 하한가만 사용
+                price = int(float(lower_price) * 10_000)
+                price_source = "lower_only"
+                logger.debug("[RTECH] 상한가 없음, 하한가 사용: %s", lower_price)
+            else:
+                # 하한가도 없으면 OUT_PRICE 사용
+                raw_price = best_match.get("OUT_PRICE", 0)
+                price = int(raw_price) * 10_000
+                price_source = "out_price"
+                logger.debug("[RTECH] 시세범위 없음, OUT_PRICE 사용: %s", raw_price)
+        except (ValueError, TypeError) as e:
+            raise DataParsingError("rtech", "가격 파싱 실패") from e
+
+        return {
+            "price": price,
+            "raw": {
+                "apt_seq": apt_seq,
+                "pyong_seq": pyong_seq,
+                "exclusive_area": best_match.get("PYONG"),
+                "pyong": best_match.get("PRIV_AREA"),
+                "lower_price": lower_price,
+                "upper_price": upper_price,
+                "average_price": average_price_raw,
+                "out_price": best_match.get("OUT_PRICE"),
+                "amt_dt": amt_dt,
+                "price_type": "average",
+                "price_source": price_source,
+            },
+        }

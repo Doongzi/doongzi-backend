@@ -17,11 +17,11 @@ from datetime import UTC, datetime
 
 import httpx
 
-from app.domains.checklist.utils.price.address import ResolvedAddress
-from app.domains.checklist.utils.price.clients import ClientFactory
-from app.domains.checklist.utils.price.clients.base_client import BaseClient
-from app.domains.checklist.utils.price.enums import PriceSource
-from app.domains.checklist.utils.price.schemas import EnrichedPriceQuery, PriceResult
+from app.domains.price.address import ResolvedAddress
+from app.domains.price.clients import ClientFactory
+from app.domains.price.clients.base_client import BaseClient
+from app.domains.price.enums import PriceSource
+from app.domains.price.schemas import EnrichedPriceQuery, PriceResult
 
 logger = logging.getLogger("price.client.presale")
 

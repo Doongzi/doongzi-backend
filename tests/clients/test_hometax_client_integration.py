@@ -84,7 +84,7 @@ class EnrichedPriceQuery:
 # ────────────────────────────────────────────
 import tests.clients.conftest  # noqa: F401, E402
 
-from app.domains.checklist.utils.price.clients.hometax_client import HometaxClient  # noqa: E402
+from app.domains.price.clients.hometax_client import HometaxClient  # noqa: E402
 
 
 # ────────────────────────────────────────────

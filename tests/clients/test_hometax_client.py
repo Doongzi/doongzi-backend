@@ -23,7 +23,7 @@ from tests.clients.conftest import (
     load_json_fixture,
     make_mock_client,
 )
-from app.domains.checklist.utils.price.clients.hometax_client import HometaxClient
+from app.domains.price.clients.hometax_client import HometaxClient
 
 # ────────────────────────────────────────────
 # Fixtures & helpers

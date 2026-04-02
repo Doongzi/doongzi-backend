@@ -37,9 +37,10 @@ dev = [
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
-# integration 마커 테스트는 기본 제외 (실제 외부 API 호출 필요)
-# 실행하려면: pytest -m integration
-addopts = "-m 'not integration'"
+# integration, admin 마커 테스트는 기본 제외 (실제 외부 API 호출 필요)
+# 실행하려면: pytest -m integration 또는 pytest -m admin
+addopts = "-m 'not integration and not admin'"
 markers = [
     "integration: 실제 외부 API 호출 (네트워크 필요)",
+    "admin: 관리자용 전체 소스 조회 테스트 (모든 API 호출)",
 ]

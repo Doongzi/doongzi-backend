@@ -50,11 +50,9 @@ class PriceSource(str, Enum):
 class HousingType(str, Enum):
     APARTMENT = "apartment"
     OFFICETEL = "officetel"
-    ROWHOUSE = "rowhouse"
+    VILLA = "villa"
     DETACHED = "detached"
-    MULTI_FAMILY = "multi_family"
-    MULTI_UNIT = "multi_unit"
-    SENIOR_WELFARE = "senior_welfare"
+    DAGAGU = "dagagu"
 
 
 @dataclass
