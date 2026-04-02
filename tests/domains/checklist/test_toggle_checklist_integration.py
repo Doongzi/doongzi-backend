@@ -8,7 +8,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.security import create_access_token
 from app.models.checklist import ChecklistItem, ChecklistStatus
-from app.models.enums import ContractTypeEnum, PriorityEnum, PropertyTypeEnum, ProviderEnum, StageEnum
+from app.models.enums import (
+    ContractTypeEnum,
+    PriorityEnum,
+    PropertyTypeEnum,
+    ProviderEnum,
+    StageEnum,
+)
 from app.models.nest import Nest, PropertyType
 from app.models.user import User
 

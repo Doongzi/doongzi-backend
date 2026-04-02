@@ -11,7 +11,13 @@ from app.domains.nest.exceptions import (
 )
 from app.domains.nest.service import initialize_checklist_for_nest
 from app.models.checklist import ChecklistItem
-from app.models.enums import ContractTypeEnum, PriorityEnum, PropertyTypeEnum, ProviderEnum, StageEnum
+from app.models.enums import (
+    ContractTypeEnum,
+    PriorityEnum,
+    PropertyTypeEnum,
+    ProviderEnum,
+    StageEnum,
+)
 from app.models.nest import Nest, PropertyType, TypeItemMapping
 from app.models.user import User
 
