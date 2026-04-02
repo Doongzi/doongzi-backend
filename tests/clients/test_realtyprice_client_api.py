@@ -55,14 +55,18 @@ def _empty_json_response() -> str:
 
 def _search_apt_response(apt_code: str = "12345", notice_date: str = "2025.1.1") -> str:
     """searchApt.search 응답 (apt_code, dong_code, ho_code 검색용)."""
-    return json.dumps({
-        "view": None,
-        "model": {
-            "list": [{"code": apt_code, "notice_date": notice_date, "name": "테스트동"}],
-            "totalCnt": 1,
-        },
-        "viewName": "jsonView",
-    })
+    return json.dumps(
+        {
+            "view": None,
+            "model": {
+                "list": [
+                    {"code": apt_code, "notice_date": notice_date, "name": "테스트동"}
+                ],
+                "totalCnt": 1,
+            },
+            "viewName": "jsonView",
+        }
+    )
 
 
 # ────────────────────────────────────────────
@@ -194,10 +198,12 @@ class TestDoFetchRouting:
         """아파트 → _fetch_apartment_price 호출."""
         json_text = load_fixture("realtyprice", "apartment_price.json")
         http = make_mock_client(
-            _realtyprice_handler({
-                "searchApt.search": _search_apt_response(),  # apt_code/dong_code/ho_code 검색
-                "townPriceListPastYearMap": json_text,  # 가격 조회
-            })
+            _realtyprice_handler(
+                {
+                    "searchApt.search": _search_apt_response(),  # apt_code/dong_code/ho_code 검색
+                    "townPriceListPastYearMap": json_text,  # 가격 조회
+                }
+            )
         )
         client = RealtyPriceClient(http)
 
@@ -224,10 +230,12 @@ class TestDoFetchRouting:
     async def test_do_fetch_apartment_empty(self, sample_query):
         """공동주택 결과 없음 → None."""
         http = make_mock_client(
-            _realtyprice_handler({
-                "searchApt.search": _search_apt_response(),  # apt_code 검색은 성공
-                "townPriceListPastYearMap": _empty_json_response(),  # 가격 조회는 빈 결과
-            })
+            _realtyprice_handler(
+                {
+                    "searchApt.search": _search_apt_response(),  # apt_code 검색은 성공
+                    "townPriceListPastYearMap": _empty_json_response(),  # 가격 조회는 빈 결과
+                }
+            )
         )
         client = RealtyPriceClient(http)
 
