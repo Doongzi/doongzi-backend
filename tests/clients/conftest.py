@@ -70,14 +70,13 @@ def _ensure_stub_modules():
         mod = ModuleType(f"{PRICE_PKG}.enums")
 
         class PriceSource(str, Enum):
-            KB = "kb"
             RTECH = "rtech"
             REALTYPRICE = "realtyprice"
             HOMETAX = "hometax"
             SAFE_JEONSE = "safe_jeonse"
-            BUILDING_STANDARD = "building_standard"
             REAL_TRANSACTION = "real_transaction"
             PRESALE = "presale"
+            FALLBACK_MANUAL = "fallback_manual"
 
         class HousingType(str, Enum):
             APARTMENT = "apartment"
@@ -86,9 +85,15 @@ def _ensure_stub_modules():
             DETACHED = "detached"
             DAGAGU = "dagagu"
 
+            def is_group_a(self) -> bool:
+                return self in {HousingType.APARTMENT, HousingType.OFFICETEL}
+
+            def is_group_b(self) -> bool:
+                return not self.is_group_a()
+
             @property
             def is_detached_like(self) -> bool:
-                return self in (HousingType.DETACHED, HousingType.DAGAGU)
+                return self in {HousingType.DETACHED, HousingType.DAGAGU}
 
             @property
             def is_villa(self) -> bool:
