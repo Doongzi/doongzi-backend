@@ -11,7 +11,6 @@ from httpx import ASGITransport, AsyncClient
 from app.core.security import create_access_token
 from app.db.session import get_db
 from app.domains.nest.exceptions import (
-    NestBuildingLedgerException,
     NestTypeItemNotFoundException,
 )
 from app.main import app
@@ -47,6 +46,7 @@ def _valid_create_payload(**overrides):
         "name": "test nest",
         "address_road": "Test road 123",
         "address_detail": "101-201",
+        "property_type": "APARTMENT",
         "contract_type": "WOLSE",
         "deposit": 50000000,
         "rent": 500000,
@@ -521,18 +521,13 @@ def _mock_db_for_create(property_type: PropertyTypeEnum = PropertyTypeEnum.APART
 
 @pytest.mark.asyncio
 async def test_create_nest_success(client: AsyncClient):
-    """둥지 생성 성공 (201). 건축물대장 API·체크리스트 초기화·Celery dispatch 모킹."""
+    """둥지 생성 성공 (201). 체크리스트 초기화·Celery dispatch 모킹."""
     headers, _ = _auth_headers()
 
     override, mock_db = _mock_db_for_create(PropertyTypeEnum.APARTMENT)
     app.dependency_overrides[get_db] = override
 
     with (
-        patch(
-            "app.domains.nest.service.fetch_and_resolve_property_type",
-            new_callable=AsyncMock,
-            return_value=(PropertyTypeEnum.APARTMENT, {"raw": "data"}),
-        ),
         patch(
             "app.domains.nest.service.initialize_checklist_for_nest",
             new_callable=AsyncMock,
@@ -550,6 +545,7 @@ async def test_create_nest_success(client: AsyncClient):
                 "name": "새 둥지",
                 "address_road": "서울특별시 강남구 테헤란로 123",
                 "address_detail": "101동 201호",
+                "property_type": "APARTMENT",
                 "contract_type": "WOLSE",
                 "deposit": 50000000,
                 "rent": 500000,
@@ -575,11 +571,6 @@ async def test_create_nest_accepts_zero_rent(client: AsyncClient):
     app.dependency_overrides[get_db] = override
 
     with (
-        patch(
-            "app.domains.nest.service.fetch_and_resolve_property_type",
-            new_callable=AsyncMock,
-            return_value=(PropertyTypeEnum.APARTMENT, {"raw": "data"}),
-        ),
         patch(
             "app.domains.nest.service.initialize_checklist_for_nest",
             new_callable=AsyncMock,
@@ -616,6 +607,7 @@ async def test_create_nest_accepts_zero_rent(client: AsyncClient):
             {
                 "name": "test nest",
                 "address_road": "Test road 123",
+                "property_type": "APARTMENT",
                 "deposit": 50000000,
                 "rent": 500000,
             },
@@ -625,6 +617,7 @@ async def test_create_nest_accepts_zero_rent(client: AsyncClient):
             {
                 "name": "test nest",
                 "address_road": "Test road 123",
+                "property_type": "APARTMENT",
                 "contract_type": "WOLSE",
                 "rent": 500000,
             },
@@ -634,11 +627,23 @@ async def test_create_nest_accepts_zero_rent(client: AsyncClient):
             {
                 "name": "test nest",
                 "address_road": "Test road 123",
+                "property_type": "APARTMENT",
                 "contract_type": "WOLSE",
                 "deposit": 50000000,
             },
             "rent",
         ),
+        (
+            {
+                "name": "test nest",
+                "address_road": "Test road 123",
+                "contract_type": "WOLSE",
+                "deposit": 50000000,
+                "rent": 500000,
+            },
+            "property_type",
+        ),
+        (_valid_create_payload(property_type="INVALID"), "property_type"),
         (_valid_create_payload(contract_type="INVALID"), "contract_type"),
         (_valid_create_payload(contract_type="BANJEONSE"), "contract_type"),
         (_valid_create_payload(deposit=-1), "deposit"),
@@ -648,49 +653,16 @@ async def test_create_nest_accepts_zero_rent(client: AsyncClient):
 async def test_create_nest_validation_errors(
     client: AsyncClient, payload: dict, invalid_field: str
 ):
-    """생성 필수값/범위 오류는 422이고 외부 조회를 타지 않는다."""
+    """생성 필수값/범위 오류는 422."""
     headers, _ = _auth_headers()
 
     override, _ = _mock_db_for_create()
     app.dependency_overrides[get_db] = override
 
-    with patch(
-        "app.domains.nest.service.fetch_and_resolve_property_type",
-        new_callable=AsyncMock,
-    ) as mock_fetch:
-        resp = await client.post(NEST_URL, headers=headers, json=payload)
+    resp = await client.post(NEST_URL, headers=headers, json=payload)
 
     assert resp.status_code == status.HTTP_422_UNPROCESSABLE_ENTITY
     assert any(item["field"] == invalid_field for item in resp.json()["data"])
-    mock_fetch.assert_not_awaited()
-
-
-@pytest.mark.asyncio
-async def test_create_nest_building_ledger_failure(client: AsyncClient):
-    """건축물대장 API 실패 시 500."""
-    headers, _ = _auth_headers()
-
-    override, _ = _mock_db_for_create()
-    app.dependency_overrides[get_db] = override
-
-    with patch(
-        "app.domains.nest.service.fetch_and_resolve_property_type",
-        new_callable=AsyncMock,
-        side_effect=NestBuildingLedgerException(),
-    ):
-        resp = await client.post(
-            NEST_URL,
-            headers=headers,
-            json={
-                "name": "새 둥지",
-                "address_road": "서울특별시 강남구 테헤란로 123",
-                "contract_type": "JEONSE",
-                "deposit": 100000000,
-                "rent": 0,
-            },
-        )
-
-    assert resp.status_code == status.HTTP_500_INTERNAL_SERVER_ERROR
 
 
 @pytest.mark.asyncio
@@ -701,17 +673,10 @@ async def test_create_nest_checklist_not_found(client: AsyncClient):
     override, _ = _mock_db_for_create()
     app.dependency_overrides[get_db] = override
 
-    with (
-        patch(
-            "app.domains.nest.service.fetch_and_resolve_property_type",
-            new_callable=AsyncMock,
-            return_value=(PropertyTypeEnum.APARTMENT, {"raw": "data"}),
-        ),
-        patch(
-            "app.domains.nest.service.initialize_checklist_for_nest",
-            new_callable=AsyncMock,
-            side_effect=NestTypeItemNotFoundException(),
-        ),
+    with patch(
+        "app.domains.nest.service.initialize_checklist_for_nest",
+        new_callable=AsyncMock,
+        side_effect=NestTypeItemNotFoundException(),
     ):
         resp = await client.post(
             NEST_URL,
@@ -719,6 +684,7 @@ async def test_create_nest_checklist_not_found(client: AsyncClient):
             json={
                 "name": "새 둥지",
                 "address_road": "서울특별시 강남구 테헤란로 123",
+                "property_type": "APARTMENT",
                 "contract_type": "JEONSE",
                 "deposit": 100000000,
                 "rent": 0,
