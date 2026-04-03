@@ -306,6 +306,7 @@ async def test_update_nest_rejects_null_required_fields(
     ("payload", "invalid_field"),
     [
         ({"contract_type": "INVALID"}, "contract_type"),
+        ({"contract_type": "BANJEONSE"}, "contract_type"),
         ({"deposit": -1}, "deposit"),
         ({"rent": -1}, "rent"),
     ],
@@ -639,6 +640,7 @@ async def test_create_nest_accepts_zero_rent(client: AsyncClient):
             "rent",
         ),
         (_valid_create_payload(contract_type="INVALID"), "contract_type"),
+        (_valid_create_payload(contract_type="BANJEONSE"), "contract_type"),
         (_valid_create_payload(deposit=-1), "deposit"),
         (_valid_create_payload(rent=-1), "rent"),
     ],
