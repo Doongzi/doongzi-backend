@@ -11,6 +11,7 @@ from app.db.session import get_db
 from app.domains.checklist.schemas import (
     IssuanceData,
     IssuanceStatusData,
+    LLMReportData,
     OcrStatusData,
 )
 from app.domains.checklist.services.issuance_service import (
@@ -18,6 +19,7 @@ from app.domains.checklist.services.issuance_service import (
     get_ocr_status,
     request_issuance,
 )
+from app.domains.checklist.services.llm_service import analyze_registry_with_llm
 from app.models.analysis import File as FileModel
 from app.models.enums import DocumentTypeEnum, TaskStatusEnum
 from app.models.ocr import OcrTask
@@ -229,6 +231,46 @@ async def get_registry_ocr_status(
             status=ocr_task.status,
             error_code=ocr_task.error_code,
         )
+    )
+
+
+@router.post(
+    "/registry/llm",
+    response_model=BaseResponse[LLMReportData],
+    status_code=status.HTTP_201_CREATED,
+)
+async def analyze_registry_llm(
+    nestId: uuid.UUID,
+    db: AsyncSession = Depends(get_db),
+    user_id: uuid.UUID = Depends(get_current_user_uuid),
+) -> BaseResponse[LLMReportData]:
+    """
+    Input:
+        nestId (uuid.UUID): LLM 분석 대상 둥지 ID
+        db (AsyncSession): 비동기 데이터베이스 세션
+        user_id (uuid.UUID): JWT access token에서 추출한 현재 사용자 ID
+
+    Output:
+        BaseResponse[LLMReportData]: 생성된 LLM 분석 보고서
+
+    Exception:
+        MissingTokenException(401): Authorization 헤더가 없는 경우
+        WrongTokenTypeException(401): refresh token을 전달한 경우
+        InvalidTokenException(401): 토큰이 유효하지 않거나 UUID 형식이 아닌 경우
+        NestNotFoundException(404): 대상 둥지를 찾을 수 없는 경우
+        NestPermissionException(403): 요청 사용자가 둥지 소유자가 아닌 경우
+        FileNotFoundException(404): 해당 둥지의 등기부등본 파일이 없는 경우
+        OcrNotReadyException(400): OCR 결과가 아직 준비되지 않은 경우
+
+    Description:
+        - 등기부등본 OCR 텍스트를 LLM에 전달하여 권리 분석 보고서를 생성합니다.
+        - 생성된 보고서는 LLMReport 테이블에 저장됩니다.
+    """
+    report = await analyze_registry_with_llm(db=db, nest_id=nestId, user_id=user_id)
+    return BaseResponse(
+        status=status.HTTP_201_CREATED,
+        message="Created",
+        data=report,
     )
 
 
