@@ -36,7 +36,6 @@ PROPERTY_TYPE_SEEDS: list[tuple[PropertyTypeEnum, str]] = [
     (PropertyTypeEnum.VILLA, "연립다세대"),
     (PropertyTypeEnum.DETACHED, "단독"),
     (PropertyTypeEnum.DAGAGU, "다가구"),
-    (PropertyTypeEnum.OTHERS, "기타"),
 ]
 
 # ---------------------------------------------------------------------------

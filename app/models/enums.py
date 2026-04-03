@@ -46,7 +46,6 @@ class PropertyTypeEnum(KoreanEnum):
     VILLA = ("VILLA", "연립다세대")
     DETACHED = ("DETACHED", "단독")
     DAGAGU = ("DAGAGU", "다가구")
-    OTHERS = ("OTHERS", "기타")
 
 
 class DocumentTypeEnum(KoreanEnum):
