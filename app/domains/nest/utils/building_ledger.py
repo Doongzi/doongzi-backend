@@ -20,6 +20,7 @@ BUILDING_LEDGER_TIMEOUT = 10.0
 
 # property_type 판정 사유 (프론트 안내 메시지 분기용 문자열 상수)
 REASON_SINGLE_RESIDENTIAL_MATCH = "SINGLE_RESIDENTIAL_MATCH"
+REASON_TITLE_SINGLE_MATCH = "TITLE_SINGLE_MATCH"
 REASON_NO_FLOOR_INFO = "NO_FLOOR_INFO"
 REASON_FLOOR_NOT_FOUND = "FLOOR_NOT_FOUND"
 REASON_NO_RESIDENTIAL_CANDIDATE = "NO_RESIDENTIAL_CANDIDATE"
@@ -208,14 +209,68 @@ def _select_title_item(raw_title_response: dict | None) -> dict | None:
     return items[0]
 
 
+def _resolve_property_type_from_title(
+    title_item: dict | None,
+) -> tuple[PropertyTypeEnum | None, list[PropertyTypeEnum]]:
+    """표제부 item의 용도에서 property_type을 판정한다."""
+
+    if title_item is None:
+        return None, []
+
+    combined_text = _combined_purpose_text(title_item)
+    main_purpose = str(title_item.get("mainPurpsCdNm") or "").strip()
+
+    candidates: list[PropertyTypeEnum] = []
+
+    if "오피스텔" in combined_text or main_purpose == "오피스텔":
+        candidates.append(PropertyTypeEnum.OFFICETEL)
+    # 다가구주택은 법적으로 단독주택의 하위 분류라서
+    # mainPurpsCdNm="단독주택", etcPurps="다가구주택"으로 표기된다.
+    # 다가구 키워드가 있으면 단독주택이 아닌 다가구로 판정해야
+    # 체크리스트 항목이 올바르게 매핑된다.
+    has_dagagu = "다가구" in combined_text or "다가구주택" in combined_text
+    if has_dagagu:
+        candidates.append(PropertyTypeEnum.DAGAGU)
+    if not has_dagagu and (main_purpose == "단독주택" or "단독주택" in combined_text):
+        candidates.append(PropertyTypeEnum.DETACHED)
+    if "아파트" in combined_text:
+        candidates.append(PropertyTypeEnum.APARTMENT)
+    if any(keyword in combined_text for keyword in _VILLA_KEYWORDS):
+        candidates.append(PropertyTypeEnum.VILLA)
+
+    candidates = _dedupe_candidates(candidates)
+
+    if len(candidates) == 1:
+        return candidates[0], candidates
+    return None, candidates
+
+
+def _infer_floor_from_ho(ho: str | None) -> int | None:
+    """호수 숫자에서 층을 추론한다. 3자리→첫1자리, 4자리→앞2자리."""
+
+    if not ho:
+        return None
+    digits = re.sub(r"\D", "", ho)
+    if len(digits) == 3:
+        floor = int(digits[0])
+    elif len(digits) == 4:
+        floor = int(digits[:2])
+    else:
+        return None
+    return floor if floor >= 1 else None
+
+
 def extract_floor_no_from_validated_address(
     validated_address: ValidatedNestAddress,
 ) -> int | None:
-    """검증된 상세주소의 층 문자열을 정수 층 번호로 변환한다."""
+    """검증된 상세주소의 층 문자열을 정수 층 번호로 변환한다.
+
+    명시적 층 정보가 없으면 호수에서 층을 추론한다.
+    """
 
     floor = (validated_address.floor or "").replace(" ", "")
     if not floor:
-        return None
+        return _infer_floor_from_ho(validated_address.ho)
 
     basement_match = _BASEMENT_FLOOR_RE.fullmatch(floor)
     if basement_match:
@@ -225,7 +280,7 @@ def extract_floor_no_from_validated_address(
     if ground_match:
         return int(ground_match.group("floor"))
 
-    return None
+    return _infer_floor_from_ho(validated_address.ho)
 
 
 def select_matching_floor_items(
@@ -378,6 +433,25 @@ async def resolve_property_type_from_validated_address(
     floor_no = extract_floor_no_from_validated_address(validated_address)
 
     if floor_no is None:
+        title_property_type, title_candidates = _resolve_property_type_from_title(
+            title_item
+        )
+        if title_property_type is not None:
+            return _build_result(
+                property_type=title_property_type,
+                reason=REASON_TITLE_SINGLE_MATCH,
+                candidates=title_candidates,
+                raw_title_response=raw_title_response,
+                raw_floor_response=raw_floor_response,
+            )
+        if title_candidates:
+            return _build_result(
+                property_type=None,
+                reason=REASON_MULTIPLE_RESIDENTIAL_CANDIDATES,
+                candidates=title_candidates,
+                raw_title_response=raw_title_response,
+                raw_floor_response=raw_floor_response,
+            )
         return _build_result(
             property_type=None,
             reason=REASON_NO_FLOOR_INFO,
