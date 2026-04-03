@@ -40,7 +40,7 @@ async def validate_nest_address_endpoint(
         - _user_id (uuid.UUID): Authorization 헤더 access token에서 추출한 현재 사용자 ID
 
     Output:
-        BaseResponse[NestAddressValidationData]: 행정안전부 검증 완료된 주소 데이터
+        BaseResponse[NestAddressValidationData]: 행정안전부 검증 완료 주소 및 property_type 판정 결과
 
     Exception:
         MissingTokenException(401): Authorization 헤더가 없는 경우
@@ -53,7 +53,7 @@ async def validate_nest_address_endpoint(
     Description:
         인증된 사용자만 주소 검증을 요청할 수 있습니다.
         다음 우편번호 팝업에서 선택한 주소를 행정안전부 도로명주소 API로 검증하고,
-        상세 주소(동/층/호)를 정규화하여 반환합니다.
+        상세 주소(동/층/호)를 정규화한 뒤 건축물대장 층별개요 기반 property_type 판정을 시도합니다.
     """
     validated_address = await validate_nest_address(payload)
     return BaseResponse(data=validated_address)
@@ -136,17 +136,15 @@ async def create_nest_endpoint(
         - db (AsyncSession): 데이터베이스 세션
 
     Output:
-        BaseResponse[NestData]: 생성된 둥지 정보 (자동 판별된 property_type 포함)
+        BaseResponse[NestData]: 생성된 둥지 정보
 
     Exception:
         MissingTokenException(401): Authorization 헤더가 없는 경우
         InvalidTokenException(401): 토큰이 유효하지 않은 경우
-        InternalServerErrorException(500): 건축물대장 API 호출 실패
         PropertyTypeNotFoundException(404): 주택유형 시드 데이터 없음
 
     Description:
-        건축물대장 API로 주택유형을 자동 결정하여 둥지를 생성합니다.
-        비주거용 건물은 OTHERS 타입으로 분류됩니다.
+        validate-address 단계에서 확정된 property_type으로 둥지를 생성합니다.
     """
     data = await create_nest(db, user_id, payload)
     return BaseResponse(data=data)

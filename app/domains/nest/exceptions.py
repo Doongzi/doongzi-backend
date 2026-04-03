@@ -2,7 +2,6 @@ from app.core.exceptions import (
     BadRequestException,
     ConflictException,
     ForbiddenException,
-    InternalServerErrorException,
     NotFoundException,
 )
 
@@ -76,11 +75,3 @@ class NestChecklistAlreadyInitializedException(ConflictException):
 
     def __init__(self):
         super().__init__("해당 둥지의 체크리스트가 이미 초기화되어 있습니다.")
-
-
-# ==== 500 Internal Server Error ====
-class NestBuildingLedgerException(InternalServerErrorException):
-    """건축물대장 API 호출 또는 응답 처리에 실패한 경우 발생합니다."""
-
-    def __init__(self, detail: str = "건축물대장 조회에 실패했습니다."):
-        super().__init__(detail=detail)
