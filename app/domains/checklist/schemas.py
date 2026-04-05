@@ -61,7 +61,6 @@ class LLMReportData(BaseModel):
     id: uuid.UUID
     nest_id: uuid.UUID | None
     file_id: uuid.UUID | None
-    input_snapshot: dict[str, Any]
     output_report: dict[str, Any]
     summary: str | None
     ai_model: str

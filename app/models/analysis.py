@@ -61,7 +61,6 @@ class LLMReport(Base, TimestampMixin):
         ForeignKey("file.id", ondelete="SET NULL")
     )
 
-    input_snapshot: Mapped[dict[str, Any]] = mapped_column(JSONB)
     output_report: Mapped[dict[str, Any]] = mapped_column(JSONB)
     summary: Mapped[str | None] = mapped_column(Text)
     ai_model: Mapped[str] = mapped_column(String(50))
