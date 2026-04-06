@@ -200,7 +200,14 @@ def _combined_purpose_text(item: dict) -> str:
 
 
 def _select_title_item(raw_title_response: dict | None) -> dict | None:
-    """표제부 응답에서 대표 item을 선택한다. 주거 키워드가 있는 item을 우선 반환한다."""
+    """표제부 응답에서 대표 item을 선택한다.
+
+    대단지 아파트 등은 부속건물(어린이집, 경비실 등)이 items[0]으로
+    올라올 수 있으므로 다음 우선순위로 선택한다:
+    1) 주거 키워드가 포함된 항목
+    2) 지상 층수(grndFlrCnt)가 가장 높은 항목 (부속건물은 대체로 저층)
+    3) items[0]
+    """
     items = _extract_items(raw_title_response)
     if not items:
         return None
@@ -210,7 +217,13 @@ def _select_title_item(raw_title_response: dict | None) -> dict | None:
         if any(keyword in combined_text for keyword in _RESIDENTIAL_KEYWORDS):
             return item
 
-    return items[0]
+    def _floor_count(item: dict) -> int:
+        try:
+            return int(item.get("grndFlrCnt") or 0)
+        except (ValueError, TypeError):
+            return 0
+
+    return max(items, key=_floor_count)
 
 
 def _resolve_property_type_from_title(
