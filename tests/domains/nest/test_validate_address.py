@@ -10,6 +10,7 @@ from httpx import AsyncClient
 from app.core.security import create_access_token
 from app.domains.nest.exceptions import NestAddressDetailValidationException
 from app.domains.nest.schemas import NestAddressValidationData
+from app.models.enums import PropertyTypeEnum
 
 VALID_REQUEST = {
     "selectedAddress": {
@@ -40,6 +41,9 @@ def _validated_data() -> NestAddressValidationData:
         buld_mnnm="123",
         buld_slno="0",
         bd_mgt_sn="1111111111111111111111111",
+        property_type=PropertyTypeEnum.APARTMENT,
+        property_type_reason="SINGLE_RESIDENTIAL_MATCH",
+        property_type_candidates=[PropertyTypeEnum.APARTMENT],
     )
 
 

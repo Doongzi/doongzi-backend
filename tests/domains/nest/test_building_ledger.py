@@ -1,0 +1,707 @@
+"""building_ledger.py 핵심 함수 단위 테스트.
+
+외부 API 호출은 모킹하고, 순수 로직(층 파싱, 후보 매핑, 판정 분기)을 검증한다.
+"""
+
+from __future__ import annotations
+
+from unittest.mock import AsyncMock, patch
+
+import httpx
+import pytest
+
+from app.domains.nest.utils.address_validation import ValidatedNestAddress
+from app.domains.nest.utils.building_ledger import (
+    REASON_FLOOR_NOT_FOUND,
+    REASON_LEDGER_LOOKUP_NO_RESULT,
+    REASON_MULTIPLE_RESIDENTIAL_CANDIDATES,
+    REASON_NO_FLOOR_INFO,
+    REASON_NO_RESIDENTIAL_CANDIDATE,
+    REASON_SINGLE_RESIDENTIAL_MATCH,
+    REASON_TITLE_NON_RESIDENTIAL,
+    REASON_TITLE_SINGLE_MATCH,
+    build_ledger_address_params,
+    extract_floor_no_from_validated_address,
+    map_floor_item_to_property_candidate,
+    resolve_property_type_from_floor_items,
+    resolve_property_type_from_validated_address,
+    select_matching_floor_items,
+)
+from app.models.enums import PropertyTypeEnum
+
+
+# ---------------------------------------------------------------------------
+# 헬퍼
+# ---------------------------------------------------------------------------
+
+
+def _make_validated_address(**overrides) -> ValidatedNestAddress:
+    """테스트용 ValidatedNestAddress 생성."""
+    defaults = {
+        "road_address": "서울특별시 강남구 테헤란로 123",
+        "jibun_address": "서울특별시 강남구 역삼동 123-45",
+        "zonecode": "06236",
+        "building_name": "테스트빌딩",
+        "address_detail": "3층 301호",
+        "full_address": "서울특별시 강남구 테헤란로 123 3층 301호",
+        "detail_validated": True,
+        "dong": None,
+        "floor": "3",
+        "ho": "301",
+        "adm_cd": "1168010500",
+        "rn_mgt_sn": "116803122010",
+        "udrt_yn": "0",
+        "buld_mnnm": "123",
+        "buld_slno": "0",
+        "lnbr_mnnm": "123",
+        "lnbr_slno": "45",
+        "mt_yn": "0",
+        "bd_mgt_sn": "1168010500101230045",
+    }
+    defaults.update(overrides)
+    return ValidatedNestAddress(**defaults)
+
+
+def _make_floor_item(
+    *,
+    flr_no: int = 3,
+    flr_gb: str = "지상",
+    main_purps: str = "공동주택",
+    etc_purps: str = "아파트",
+) -> dict:
+    """테스트용 층별개요 item dict 생성."""
+    return {
+        "flrNo": flr_no,
+        "flrGbCdNm": flr_gb,
+        "mainPurpsCdNm": main_purps,
+        "etcPurps": etc_purps,
+    }
+
+
+def _wrap_api_response(items: list[dict]) -> dict:
+    """건축물대장 API 응답 형식으로 감싼다."""
+    return {
+        "response": {
+            "header": {"resultCode": "00", "resultMsg": "NORMAL SERVICE."},
+            "body": {
+                "items": {"item": items if len(items) != 1 else items[0]},
+                "totalCount": len(items),
+            },
+        }
+    }
+
+
+def _empty_api_response() -> dict:
+    return {
+        "response": {
+            "header": {"resultCode": "00"},
+            "body": {"items": {}, "totalCount": 0},
+        }
+    }
+
+
+# ===========================================================================
+# build_ledger_address_params
+# ===========================================================================
+
+
+class TestBuildLedgerAddressParams:
+    def test_extracts_correct_fields(self):
+        addr = _make_validated_address(
+            adm_cd="1168010500",
+            lnbr_mnnm="123",
+            lnbr_slno="45",
+            mt_yn="0",
+        )
+        params = build_ledger_address_params(addr)
+
+        assert params.b_code == "1168010500"
+        assert params.main_address_no == "123"
+        assert params.sub_address_no == "45"
+        assert params.mountain_yn == "0"
+        assert params.road_address == addr.road_address
+
+
+# ===========================================================================
+# extract_floor_no_from_validated_address
+# ===========================================================================
+
+
+class TestExtractFloorNo:
+    @pytest.mark.parametrize(
+        ("floor_str", "expected"),
+        [
+            ("3", 3),
+            ("12", 12),
+            ("1", 1),
+            ("B1", -1),
+            ("B2", -2),
+            ("지하1", -1),
+            ("지하3", -3),
+        ],
+    )
+    def test_valid_floor_formats(self, floor_str: str, expected: int):
+        addr = _make_validated_address(floor=floor_str)
+        assert extract_floor_no_from_validated_address(addr) == expected
+
+    @pytest.mark.parametrize("floor_str", [None, "", "  "])
+    def test_empty_or_none_falls_back_to_ho(self, floor_str: str | None):
+        addr = _make_validated_address(floor=floor_str, ho="301")
+        assert extract_floor_no_from_validated_address(addr) == 3
+
+    @pytest.mark.parametrize("floor_str", [None, "", "  "])
+    def test_empty_floor_and_no_ho_returns_none(self, floor_str: str | None):
+        addr = _make_validated_address(floor=floor_str, ho=None)
+        assert extract_floor_no_from_validated_address(addr) is None
+
+    def test_unrecognized_format_falls_back_to_ho(self):
+        addr = _make_validated_address(floor="옥탑", ho="1203")
+        assert extract_floor_no_from_validated_address(addr) == 12
+
+    def test_unrecognized_format_no_ho_returns_none(self):
+        addr = _make_validated_address(floor="옥탑", ho=None)
+        assert extract_floor_no_from_validated_address(addr) is None
+
+    # --- 호수 기반 층 추론 ---
+    @pytest.mark.parametrize(
+        ("ho", "expected"),
+        [
+            ("101", 1),
+            ("301호", 3),
+            ("903", 9),
+            ("1203", 12),
+            ("1501호", 15),
+        ],
+    )
+    def test_infer_floor_from_ho(self, ho: str, expected: int):
+        addr = _make_validated_address(floor=None, ho=ho)
+        assert extract_floor_no_from_validated_address(addr) == expected
+
+    @pytest.mark.parametrize("ho", ["01", "5", "10203", None, ""])
+    def test_infer_floor_skips_non_3_4_digit_ho(self, ho: str | None):
+        addr = _make_validated_address(floor=None, ho=ho)
+        assert extract_floor_no_from_validated_address(addr) is None
+
+    def test_infer_floor_skips_zero_floor(self):
+        """011호 → 0층 → None."""
+        addr = _make_validated_address(floor=None, ho="011")
+        assert extract_floor_no_from_validated_address(addr) is None
+
+
+# ===========================================================================
+# select_matching_floor_items
+# ===========================================================================
+
+
+class TestSelectMatchingFloorItems:
+    def test_matches_ground_floor(self):
+        items = [
+            _make_floor_item(flr_no=1, flr_gb="지상"),
+            _make_floor_item(flr_no=2, flr_gb="지상"),
+            _make_floor_item(flr_no=3, flr_gb="지상"),
+        ]
+        raw = _wrap_api_response(items)
+        matched = select_matching_floor_items(raw, floor_no=2)
+
+        assert len(matched) == 1
+        assert matched[0]["flrNo"] == 2
+
+    def test_matches_basement_floor(self):
+        items = [
+            _make_floor_item(flr_no=1, flr_gb="지하"),
+            _make_floor_item(flr_no=2, flr_gb="지하"),
+            _make_floor_item(flr_no=3, flr_gb="지상"),
+        ]
+        raw = _wrap_api_response(items)
+        matched = select_matching_floor_items(raw, floor_no=-1)
+
+        assert len(matched) == 1
+        assert matched[0]["flrGbCdNm"] == "지하"
+
+    def test_same_number_different_group_excluded(self):
+        """지상 3층과 지하 3층이 모두 있을 때, 지상만 매칭."""
+        items = [
+            _make_floor_item(flr_no=3, flr_gb="지상", main_purps="아파트"),
+            _make_floor_item(flr_no=3, flr_gb="지하", main_purps="주차장"),
+        ]
+        raw = _wrap_api_response(items)
+        matched = select_matching_floor_items(raw, floor_no=3)
+
+        assert len(matched) == 1
+        assert matched[0]["mainPurpsCdNm"] == "아파트"
+
+    def test_no_match_returns_empty(self):
+        items = [_make_floor_item(flr_no=1, flr_gb="지상")]
+        raw = _wrap_api_response(items)
+
+        assert select_matching_floor_items(raw, floor_no=5) == []
+
+    def test_empty_response_returns_empty(self):
+        assert select_matching_floor_items(_empty_api_response(), floor_no=1) == []
+
+    def test_multiple_items_on_same_floor(self):
+        """같은 층에 여러 용도가 있을 때 전부 반환."""
+        items = [
+            _make_floor_item(flr_no=5, flr_gb="지상", main_purps="공동주택"),
+            _make_floor_item(flr_no=5, flr_gb="지상", main_purps="업무시설"),
+        ]
+        raw = _wrap_api_response(items)
+        matched = select_matching_floor_items(raw, floor_no=5)
+
+        assert len(matched) == 2
+
+
+# ===========================================================================
+# map_floor_item_to_property_candidate
+# ===========================================================================
+
+
+class TestMapFloorItemToPropertyCandidate:
+    @pytest.mark.parametrize(
+        ("main_purps", "etc_purps", "expected"),
+        [
+            ("업무시설", "오피스텔", PropertyTypeEnum.OFFICETEL),
+            ("오피스텔", "", PropertyTypeEnum.OFFICETEL),
+            ("단독주택", "다가구주택", PropertyTypeEnum.DAGAGU),
+            ("단독주택", "다가구", PropertyTypeEnum.DAGAGU),
+            ("단독주택", "", PropertyTypeEnum.DETACHED),
+            ("단독주택", "주택", PropertyTypeEnum.DETACHED),
+            ("공동주택", "아파트", PropertyTypeEnum.APARTMENT),
+            ("공동주택", "다세대주택", PropertyTypeEnum.VILLA),
+            ("공동주택", "연립주택", PropertyTypeEnum.VILLA),
+            ("공동주택", "도시형생활주택", PropertyTypeEnum.VILLA),
+        ],
+    )
+    def test_keyword_mapping(
+        self, main_purps: str, etc_purps: str, expected: PropertyTypeEnum
+    ):
+        item = _make_floor_item(main_purps=main_purps, etc_purps=etc_purps)
+        assert map_floor_item_to_property_candidate(item) == expected
+
+    def test_non_residential_returns_none(self):
+        item = _make_floor_item(main_purps="판매시설", etc_purps="대형마트")
+        assert map_floor_item_to_property_candidate(item) is None
+
+    def test_officetel_takes_precedence(self):
+        """etcPurps에 오피스텔+다세대 둘 다 있으면 오피스텔 우선."""
+        item = _make_floor_item(main_purps="업무시설", etc_purps="오피스텔 다세대")
+        assert map_floor_item_to_property_candidate(item) == PropertyTypeEnum.OFFICETEL
+
+    def test_dagagu_takes_precedence_over_detached(self):
+        """다가구 키워드가 있으면 단독이 아니라 다가구로 매핑."""
+        item = _make_floor_item(main_purps="단독주택", etc_purps="다가구")
+        assert map_floor_item_to_property_candidate(item) == PropertyTypeEnum.DAGAGU
+
+
+# ===========================================================================
+# resolve_property_type_from_floor_items
+# ===========================================================================
+
+
+class TestResolvePropertyTypeFromFloorItems:
+    def test_single_candidate_resolved(self):
+        items = [
+            _make_floor_item(main_purps="공동주택", etc_purps="아파트"),
+            _make_floor_item(main_purps="공동주택", etc_purps="아파트"),
+        ]
+        result, candidates = resolve_property_type_from_floor_items(items)
+
+        assert result == PropertyTypeEnum.APARTMENT
+        assert candidates == [PropertyTypeEnum.APARTMENT]
+
+    def test_multiple_candidates_returns_none(self):
+        items = [
+            _make_floor_item(main_purps="공동주택", etc_purps="아파트"),
+            _make_floor_item(main_purps="업무시설", etc_purps="오피스텔"),
+        ]
+        result, candidates = resolve_property_type_from_floor_items(items)
+
+        assert result is None
+        assert PropertyTypeEnum.APARTMENT in candidates
+        assert PropertyTypeEnum.OFFICETEL in candidates
+
+    def test_no_residential_returns_empty(self):
+        items = [_make_floor_item(main_purps="판매시설", etc_purps="대형마트")]
+        result, candidates = resolve_property_type_from_floor_items(items)
+
+        assert result is None
+        assert candidates == []
+
+    def test_empty_items_returns_empty(self):
+        result, candidates = resolve_property_type_from_floor_items([])
+
+        assert result is None
+        assert candidates == []
+
+    def test_candidates_are_deduplicated(self):
+        """같은 유형 3건이면 후보는 1건."""
+        items = [
+            _make_floor_item(main_purps="업무시설", etc_purps="오피스텔"),
+            _make_floor_item(main_purps="업무시설", etc_purps="오피스텔"),
+            _make_floor_item(main_purps="업무시설", etc_purps="오피스텔"),
+        ]
+        result, candidates = resolve_property_type_from_floor_items(items)
+
+        assert result == PropertyTypeEnum.OFFICETEL
+        assert candidates == [PropertyTypeEnum.OFFICETEL]
+
+
+# ===========================================================================
+# resolve_property_type_from_validated_address (통합 — API 모킹)
+# ===========================================================================
+
+
+class TestResolvePropertyTypeFromValidatedAddress:
+    """외부 API를 모킹하여 판정 분기 7가지를 검증한다."""
+
+    @pytest.mark.asyncio
+    async def test_resolved_single_match(self):
+        """층 정보 있고, 주거 후보 1건 → RESOLVED."""
+        addr = _make_validated_address(floor="3")
+        title_resp = _wrap_api_response(
+            [{"mainPurpsCdNm": "공동주택", "etcPurps": "아파트"}]
+        )
+        floor_resp = _wrap_api_response(
+            [
+                _make_floor_item(
+                    flr_no=3, flr_gb="지상", main_purps="공동주택", etc_purps="아파트"
+                )
+            ]
+        )
+
+        with (
+            patch(
+                "app.domains.nest.utils.building_ledger.call_building_ledger_title",
+                new_callable=AsyncMock,
+                return_value=title_resp,
+            ),
+            patch(
+                "app.domains.nest.utils.building_ledger.call_floor_outline",
+                new_callable=AsyncMock,
+                return_value=floor_resp,
+            ),
+        ):
+            result = await resolve_property_type_from_validated_address(
+                validated_address=addr,
+                http_client=httpx.AsyncClient(),
+                service_key="test-key",
+            )
+
+        assert result.property_type is not None
+        assert result.reason == REASON_SINGLE_RESIDENTIAL_MATCH
+        assert result.property_type == PropertyTypeEnum.APARTMENT
+        assert result.candidates == [PropertyTypeEnum.APARTMENT]
+
+    @pytest.mark.asyncio
+    async def test_no_floor_title_single_match(self):
+        """층 없음 + 표제부 단일 주거 → TITLE_SINGLE_MATCH로 확정."""
+        addr = _make_validated_address(floor=None, ho=None)
+        title_resp = _wrap_api_response(
+            [{"mainPurpsCdNm": "단독주택", "etcPurps": "다가구주택"}]
+        )
+        floor_resp = _empty_api_response()
+
+        with (
+            patch(
+                "app.domains.nest.utils.building_ledger.call_building_ledger_title",
+                new_callable=AsyncMock,
+                return_value=title_resp,
+            ),
+            patch(
+                "app.domains.nest.utils.building_ledger.call_floor_outline",
+                new_callable=AsyncMock,
+                return_value=floor_resp,
+            ),
+        ):
+            result = await resolve_property_type_from_validated_address(
+                validated_address=addr,
+                http_client=httpx.AsyncClient(),
+                service_key="test-key",
+            )
+
+        assert result.property_type == PropertyTypeEnum.DAGAGU
+        assert result.reason == REASON_TITLE_SINGLE_MATCH
+
+    @pytest.mark.asyncio
+    async def test_no_floor_title_multiple_candidates(self):
+        """층 없음 + 표제부 복수 후보 → 수동 선택."""
+        addr = _make_validated_address(floor=None, ho=None)
+        title_resp = _wrap_api_response(
+            [{"mainPurpsCdNm": "공동주택", "etcPurps": "아파트 오피스텔"}]
+        )
+        floor_resp = _empty_api_response()
+
+        with (
+            patch(
+                "app.domains.nest.utils.building_ledger.call_building_ledger_title",
+                new_callable=AsyncMock,
+                return_value=title_resp,
+            ),
+            patch(
+                "app.domains.nest.utils.building_ledger.call_floor_outline",
+                new_callable=AsyncMock,
+                return_value=floor_resp,
+            ),
+        ):
+            result = await resolve_property_type_from_validated_address(
+                validated_address=addr,
+                http_client=httpx.AsyncClient(),
+                service_key="test-key",
+            )
+
+        assert result.property_type is None
+        assert result.reason == REASON_MULTIPLE_RESIDENTIAL_CANDIDATES
+        assert len(result.candidates) >= 2
+
+    @pytest.mark.asyncio
+    async def test_no_floor_no_title_info(self):
+        """층 없음 + 표제부 비주택 → NO_FLOOR_INFO."""
+        addr = _make_validated_address(floor=None, ho=None)
+        title_resp = _wrap_api_response(
+            [{"mainPurpsCdNm": "판매시설", "etcPurps": "대형마트"}]
+        )
+        floor_resp = _empty_api_response()
+
+        with (
+            patch(
+                "app.domains.nest.utils.building_ledger.call_building_ledger_title",
+                new_callable=AsyncMock,
+                return_value=title_resp,
+            ),
+            patch(
+                "app.domains.nest.utils.building_ledger.call_floor_outline",
+                new_callable=AsyncMock,
+                return_value=floor_resp,
+            ),
+        ):
+            result = await resolve_property_type_from_validated_address(
+                validated_address=addr,
+                http_client=httpx.AsyncClient(),
+                service_key="test-key",
+            )
+
+        assert result.property_type is None
+        assert result.reason == REASON_NO_FLOOR_INFO
+
+    @pytest.mark.asyncio
+    async def test_floor_not_found_title_fallback_single(self):
+        """해당 층 없음 + 표제부 단일 후보 → 표제부 fallback 자동확정."""
+        addr = _make_validated_address(floor="10")
+        title_resp = _wrap_api_response(
+            [{"mainPurpsCdNm": "공동주택", "etcPurps": "아파트"}]
+        )
+        floor_resp = _wrap_api_response([_make_floor_item(flr_no=3, flr_gb="지상")])
+
+        with (
+            patch(
+                "app.domains.nest.utils.building_ledger.call_building_ledger_title",
+                new_callable=AsyncMock,
+                return_value=title_resp,
+            ),
+            patch(
+                "app.domains.nest.utils.building_ledger.call_floor_outline",
+                new_callable=AsyncMock,
+                return_value=floor_resp,
+            ),
+        ):
+            result = await resolve_property_type_from_validated_address(
+                validated_address=addr,
+                http_client=httpx.AsyncClient(),
+                service_key="test-key",
+            )
+
+        assert result.property_type == PropertyTypeEnum.APARTMENT
+        assert result.reason == REASON_TITLE_SINGLE_MATCH
+
+    @pytest.mark.asyncio
+    async def test_floor_not_found_title_fallback_multiple(self):
+        """해당 층 없음 + 표제부 복수 후보 → 수동선택(후보 좁혀줌)."""
+        addr = _make_validated_address(floor="10")
+        title_resp = _wrap_api_response(
+            [{"mainPurpsCdNm": "공동주택", "etcPurps": "아파트, 오피스텔"}]
+        )
+        floor_resp = _wrap_api_response([_make_floor_item(flr_no=3, flr_gb="지상")])
+
+        with (
+            patch(
+                "app.domains.nest.utils.building_ledger.call_building_ledger_title",
+                new_callable=AsyncMock,
+                return_value=title_resp,
+            ),
+            patch(
+                "app.domains.nest.utils.building_ledger.call_floor_outline",
+                new_callable=AsyncMock,
+                return_value=floor_resp,
+            ),
+        ):
+            result = await resolve_property_type_from_validated_address(
+                validated_address=addr,
+                http_client=httpx.AsyncClient(),
+                service_key="test-key",
+            )
+
+        assert result.property_type is None
+        assert result.reason == REASON_MULTIPLE_RESIDENTIAL_CANDIDATES
+        assert PropertyTypeEnum.APARTMENT in result.candidates
+        assert PropertyTypeEnum.OFFICETEL in result.candidates
+
+    @pytest.mark.asyncio
+    async def test_floor_not_found_no_title_fallback(self):
+        """해당 층 없음 + 표제부 판정 불가 → FLOOR_NOT_FOUND."""
+        addr = _make_validated_address(floor="10")
+        title_resp = _wrap_api_response(
+            [{"mainPurpsCdNm": "제2종근린생활시설", "etcPurps": "사무실"}]
+        )
+        floor_resp = _wrap_api_response([_make_floor_item(flr_no=3, flr_gb="지상")])
+
+        with (
+            patch(
+                "app.domains.nest.utils.building_ledger.call_building_ledger_title",
+                new_callable=AsyncMock,
+                return_value=title_resp,
+            ),
+            patch(
+                "app.domains.nest.utils.building_ledger.call_floor_outline",
+                new_callable=AsyncMock,
+                return_value=floor_resp,
+            ),
+        ):
+            result = await resolve_property_type_from_validated_address(
+                validated_address=addr,
+                http_client=httpx.AsyncClient(),
+                service_key="test-key",
+            )
+
+        assert result.property_type is None
+        assert result.reason == REASON_FLOOR_NOT_FOUND
+
+    @pytest.mark.asyncio
+    async def test_manual_required_multiple_candidates(self):
+        """주거 후보 2건 이상 → MANUAL_REQUIRED / MULTIPLE_RESIDENTIAL_CANDIDATES."""
+        addr = _make_validated_address(floor="5")
+        title_resp = _wrap_api_response(
+            [{"mainPurpsCdNm": "공동주택", "etcPurps": "아파트"}]
+        )
+        floor_resp = _wrap_api_response(
+            [
+                _make_floor_item(
+                    flr_no=5, flr_gb="지상", main_purps="공동주택", etc_purps="아파트"
+                ),
+                _make_floor_item(
+                    flr_no=5, flr_gb="지상", main_purps="업무시설", etc_purps="오피스텔"
+                ),
+            ]
+        )
+
+        with (
+            patch(
+                "app.domains.nest.utils.building_ledger.call_building_ledger_title",
+                new_callable=AsyncMock,
+                return_value=title_resp,
+            ),
+            patch(
+                "app.domains.nest.utils.building_ledger.call_floor_outline",
+                new_callable=AsyncMock,
+                return_value=floor_resp,
+            ),
+        ):
+            result = await resolve_property_type_from_validated_address(
+                validated_address=addr,
+                http_client=httpx.AsyncClient(),
+                service_key="test-key",
+            )
+
+        assert result.reason == REASON_MULTIPLE_RESIDENTIAL_CANDIDATES
+        assert len(result.candidates) == 2
+
+    @pytest.mark.asyncio
+    async def test_manual_required_no_residential_candidate(self):
+        """층은 매칭되지만 주거 후보 0건 → NO_RESIDENTIAL_CANDIDATE."""
+        addr = _make_validated_address(floor="1")
+        title_resp = _wrap_api_response(
+            [{"mainPurpsCdNm": "공동주택", "etcPurps": "아파트"}]
+        )
+        floor_resp = _wrap_api_response(
+            [
+                _make_floor_item(
+                    flr_no=1, flr_gb="지상", main_purps="판매시설", etc_purps="소매점"
+                )
+            ]
+        )
+
+        with (
+            patch(
+                "app.domains.nest.utils.building_ledger.call_building_ledger_title",
+                new_callable=AsyncMock,
+                return_value=title_resp,
+            ),
+            patch(
+                "app.domains.nest.utils.building_ledger.call_floor_outline",
+                new_callable=AsyncMock,
+                return_value=floor_resp,
+            ),
+        ):
+            result = await resolve_property_type_from_validated_address(
+                validated_address=addr,
+                http_client=httpx.AsyncClient(),
+                service_key="test-key",
+            )
+
+        assert result.reason == REASON_NO_RESIDENTIAL_CANDIDATE
+        assert result.candidates == []
+
+    @pytest.mark.asyncio
+    async def test_manual_required_title_non_residential(self):
+        """층별개요 빈 응답 + 표제부 비주택 → TITLE_NON_RESIDENTIAL."""
+        addr = _make_validated_address(floor="1")
+        title_resp = _wrap_api_response(
+            [{"mainPurpsCdNm": "판매시설", "etcPurps": "대형마트"}]
+        )
+        floor_resp = _empty_api_response()
+
+        with (
+            patch(
+                "app.domains.nest.utils.building_ledger.call_building_ledger_title",
+                new_callable=AsyncMock,
+                return_value=title_resp,
+            ),
+            patch(
+                "app.domains.nest.utils.building_ledger.call_floor_outline",
+                new_callable=AsyncMock,
+                return_value=floor_resp,
+            ),
+        ):
+            result = await resolve_property_type_from_validated_address(
+                validated_address=addr,
+                http_client=httpx.AsyncClient(),
+                service_key="test-key",
+            )
+
+        assert result.reason == REASON_TITLE_NON_RESIDENTIAL
+
+    @pytest.mark.asyncio
+    async def test_manual_required_ledger_lookup_no_result(self):
+        """표제부·층별개요 모두 빈 응답 → LEDGER_LOOKUP_NO_RESULT."""
+        addr = _make_validated_address(floor="1")
+        title_resp = _empty_api_response()
+        floor_resp = _empty_api_response()
+
+        with (
+            patch(
+                "app.domains.nest.utils.building_ledger.call_building_ledger_title",
+                new_callable=AsyncMock,
+                return_value=title_resp,
+            ),
+            patch(
+                "app.domains.nest.utils.building_ledger.call_floor_outline",
+                new_callable=AsyncMock,
+                return_value=floor_resp,
+            ),
+        ):
+            result = await resolve_property_type_from_validated_address(
+                validated_address=addr,
+                http_client=httpx.AsyncClient(),
+                service_key="test-key",
+            )
+
+        assert result.reason == REASON_LEDGER_LOOKUP_NO_RESULT

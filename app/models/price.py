@@ -55,7 +55,7 @@ class TradePrice(Base, TimestampMixin):
 
     # 주택 분류 — PropertyTypeEnum 값으로 구분
     housing_type: Mapped[PropertyTypeEnum] = mapped_column(
-        Enum(PropertyTypeEnum, native_enum=False)
+        Enum(PropertyTypeEnum, native_enum=False, length=20)
     )
 
     # ── 주소 정보 (정규화) ──
@@ -181,7 +181,7 @@ class UnderwaterRiskReport(Base, TimestampMixin):
 
     # ── 입력 스냅샷 ──
     housing_type: Mapped[PropertyTypeEnum] = mapped_column(
-        Enum(PropertyTypeEnum, native_enum=False)
+        Enum(PropertyTypeEnum, native_enum=False, length=20)
     )
     address_road: Mapped[str] = mapped_column(String(255))
     deposit: Mapped[int] = mapped_column(BigInteger, comment="보증금 (원)")

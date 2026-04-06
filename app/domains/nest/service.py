@@ -1,6 +1,5 @@
 import logging
 import uuid
-from dataclasses import asdict
 
 import httpx
 from sqlalchemy import select
@@ -23,14 +22,44 @@ from app.domains.nest.schemas import (
     NestData,
     NestUpdateRequest,
 )
-from app.domains.nest.utils import NestJusoAddressValidator
-from app.domains.nest.utils.building_ledger import fetch_and_resolve_property_type
-from app.models.analysis import File
+from app.domains.nest.utils import NestJusoAddressValidator, ValidatedNestAddress
+from app.domains.nest.utils.building_ledger import (
+    PropertyTypeResolutionResult,
+    resolve_property_type_from_validated_address,
+)
 from app.models.checklist import ChecklistStatus
 from app.models.enums import DocumentTypeEnum, PropertyTypeEnum
 from app.models.nest import Nest, PropertyType, TypeItemMapping
 
 logger = logging.getLogger("nest.service")
+
+
+def _to_nest_address_validation_data(
+    *,
+    validated_address: ValidatedNestAddress,
+    resolution_result: PropertyTypeResolutionResult,
+) -> NestAddressValidationData:
+    return NestAddressValidationData(
+        road_address=validated_address.road_address,
+        jibun_address=validated_address.jibun_address,
+        zonecode=validated_address.zonecode,
+        building_name=validated_address.building_name,
+        address_detail=validated_address.address_detail,
+        full_address=validated_address.full_address,
+        detail_validated=validated_address.detail_validated,
+        dong=validated_address.dong,
+        floor=validated_address.floor,
+        ho=validated_address.ho,
+        adm_cd=validated_address.adm_cd,
+        rn_mgt_sn=validated_address.rn_mgt_sn,
+        udrt_yn=validated_address.udrt_yn,
+        buld_mnnm=validated_address.buld_mnnm,
+        buld_slno=validated_address.buld_slno,
+        bd_mgt_sn=validated_address.bd_mgt_sn,
+        property_type=resolution_result.property_type,
+        property_type_reason=resolution_result.reason,
+        property_type_candidates=resolution_result.candidates,
+    )
 
 
 async def validate_nest_address(
@@ -52,7 +81,8 @@ async def validate_nest_address(
 
     Description:
         행정안전부 도로명주소 API를 통해 선택된 주소를 검증하고,
-        상세 주소(동/층/호)를 정규화하여 NestAddressValidationData로 반환합니다.
+        상세 주소(동/층/호)를 정규화한 뒤 건축물대장 층별개요 기반으로
+        property_type 자동 판정을 시도하여 반환합니다.
     """
     settings = get_settings()
 
@@ -70,7 +100,15 @@ async def validate_nest_address(
             selected_address=payload.selected_address,
             address_detail=payload.address_detail,
         )
-        return NestAddressValidationData(**asdict(validated_address))
+        resolution_result = await resolve_property_type_from_validated_address(
+            validated_address=validated_address,
+            http_client=http_client,
+            service_key=settings.BUILDING_REGISTER_SERVICE_KEY,
+        )
+        return _to_nest_address_validation_data(
+            validated_address=validated_address,
+            resolution_result=resolution_result,
+        )
     finally:
         if owns_client:
             await http_client.aclose()
@@ -256,36 +294,18 @@ async def create_nest(
         NestData: 생성된 둥지 정보
 
     Exception:
-        NestBuildingLedgerException(500): 건축물대장 API 호출 실패
         PropertyTypeNotFoundException(404): 주택유형 시드 데이터 없음
         NestTypeItemNotFoundException(404): 주택유형에 매핑된 체크리스트 항목 없음
 
     Description:
-        1. 건축물대장 API로 주택유형 자동 결정 (비주거용은 OTHERS)
-        2. PropertyType 테이블에서 type_id 조회
-        3. Nest INSERT
-        4. 체크리스트 초기화 (주택유형에 매핑된 ChecklistStatus 생성)
-        5. File(LEDGER, ocr_text=raw_response) INSERT
-        6. commit (한 트랜잭션)
-        7. Celery 건축물대장 PDF 발급 dispatch (fire-and-forget)
+        1. 프론트에서 확정된 property_type으로 PropertyType 테이블의 type_id 조회
+        2. Nest INSERT
+        3. 체크리스트 초기화 (주택유형에 매핑된 ChecklistStatus 생성)
+        4. commit (한 트랜잭션)
+        5. Celery 건축물대장 PDF 발급 dispatch (fire-and-forget)
     """
-    settings = get_settings()
+    type_id = await _get_property_type_id(db, payload.property_type)
 
-    # 1) 건축물대장 API → 주택유형 결정
-    async with httpx.AsyncClient() as http_client:
-        property_type_enum, raw_response = await fetch_and_resolve_property_type(
-            address_road=payload.address_road,
-            http_client=http_client,
-            juso_api_key=settings.JUSO_API_KEY,
-            service_key=settings.BUILDING_REGISTER_SERVICE_KEY,
-            floor_no=payload.floor_no,
-            address_detail=payload.address_detail,
-        )
-
-    # 2) PropertyType 테이블에서 type_id 조회
-    type_id = await _get_property_type_id(db, property_type_enum)
-
-    # 3) Nest INSERT
     nest = Nest(
         user_id=user_id,
         type_id=type_id,
@@ -298,25 +318,13 @@ async def create_nest(
         memo=payload.memo,
     )
     db.add(nest)
-    await db.flush()  # nest.id 확보 (File FK용)
+    await db.flush()
 
-    # 4) 체크리스트 초기화
     await initialize_checklist_for_nest(db, nest.id, type_id)
 
-    # 5) File INSERT (LEDGER, s3_url=NULL, ocr_text=건축물대장 원본 응답)
-    file_record = File(
-        nest_id=nest.id,
-        document_type=DocumentTypeEnum.LEDGER,
-        s3_url=None,
-        ocr_text=raw_response,
-    )
-    db.add(file_record)
-
-    # 6) 한 트랜잭션으로 commit
     await db.commit()
     await db.refresh(nest, attribute_names=["property_type"])
 
-    # 7) Celery dispatch (fire-and-forget, 실패해도 둥지 생성 유지)
     try:
         from app.domains.checklist.services.issuance_service import request_issuance
 

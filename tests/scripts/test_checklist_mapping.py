@@ -238,18 +238,14 @@ def test_empty_jeonse_dagagu_applies_to():
 
 
 def test_all_types_have_empty_jeonse_coverage():
-    """모든 주거용 주택 유형에 깡통전세 분석 항목이 하나 이상 있어야 한다.
-
-    OTHERS(기타)는 비주거용 건축물로 깡통전세 분석 대상이 아니므로 제외합니다.
-    """
+    """모든 주택 유형에 깡통전세 분석 항목이 하나 이상 있어야 한다."""
     jeonse_keys = {
         "empty_jeonse_dagagu",
         "empty_jeonse_yeonlip",
         "empty_jeonse_apt_office",
     }
     jeonse_seeds = [s for s in ITEM_SEEDS if s.key in jeonse_keys]
-    residential_types = [pt for pt in ALL_TYPES if pt != PropertyTypeEnum.OTHERS]
-    for pt in residential_types:
+    for pt in ALL_TYPES:
         covered = any(s.applies_to is None or pt in s.applies_to for s in jeonse_seeds)
         assert covered, f"{pt.value}에 깡통전세 분석 항목 없음"
 
