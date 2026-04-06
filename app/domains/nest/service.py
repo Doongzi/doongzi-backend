@@ -132,6 +132,7 @@ def _to_nest_data(nest: Nest) -> NestData:
         name=nest.name,
         deposit=nest.deposit,
         rent=nest.rent,
+        exclusive_area=nest.exclusive_area,
         memo=nest.memo,
         created_at=nest.created_at,
         updated_at=nest.updated_at,
@@ -295,6 +296,7 @@ async def create_nest(
         contract_type=payload.contract_type,
         deposit=payload.deposit,
         rent=payload.rent,
+        exclusive_area=payload.exclusive_area,
         memo=payload.memo,
     )
     db.add(nest)

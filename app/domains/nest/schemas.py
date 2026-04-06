@@ -96,6 +96,7 @@ class NestCreateRequest(BaseModel):
     contract_type: ContractTypeEnum = Field(..., description="계약 유형")
     deposit: int = Field(..., ge=0, description="보증금")
     rent: int = Field(..., ge=0, description="월세")
+    exclusive_area: float | None = Field(default=None, gt=0, description="전용면적 (㎡)")
     memo: str | None = Field(default=None, description="메모")
 
 
@@ -115,6 +116,7 @@ class NestUpdateRequest(BaseModel):
     )
     deposit: int | None = Field(default=None, ge=0, description="보증금")
     rent: int | None = Field(default=None, ge=0, description="월세")
+    exclusive_area: float | None = Field(default=None, gt=0, description="전용면적 (㎡)")
     memo: str | None = Field(default=None, description="메모")
 
 
@@ -131,6 +133,7 @@ class NestData(BaseModel):
     name: str
     deposit: int
     rent: int
+    exclusive_area: float | None
     memo: str | None
     created_at: datetime
     updated_at: datetime | None
