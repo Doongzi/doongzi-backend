@@ -484,8 +484,8 @@ class TestResolvePropertyTypeFromValidatedAddress:
         assert result.reason == REASON_NO_FLOOR_INFO
 
     @pytest.mark.asyncio
-    async def test_manual_required_floor_not_found(self):
-        """해당 층 없음 → MANUAL_REQUIRED / FLOOR_NOT_FOUND."""
+    async def test_floor_not_found_title_fallback_single(self):
+        """해당 층 없음 + 표제부 단일 후보 → 표제부 fallback 자동확정."""
         addr = _make_validated_address(floor="10")
         title_resp = _wrap_api_response(
             [{"mainPurpsCdNm": "공동주택", "etcPurps": "아파트"}]
@@ -510,6 +510,69 @@ class TestResolvePropertyTypeFromValidatedAddress:
                 service_key="test-key",
             )
 
+        assert result.property_type == PropertyTypeEnum.APARTMENT
+        assert result.reason == REASON_TITLE_SINGLE_MATCH
+
+    @pytest.mark.asyncio
+    async def test_floor_not_found_title_fallback_multiple(self):
+        """해당 층 없음 + 표제부 복수 후보 → 수동선택(후보 좁혀줌)."""
+        addr = _make_validated_address(floor="10")
+        title_resp = _wrap_api_response(
+            [{"mainPurpsCdNm": "공동주택", "etcPurps": "아파트, 오피스텔"}]
+        )
+        floor_resp = _wrap_api_response([_make_floor_item(flr_no=3, flr_gb="지상")])
+
+        with (
+            patch(
+                "app.domains.nest.utils.building_ledger.call_building_ledger_title",
+                new_callable=AsyncMock,
+                return_value=title_resp,
+            ),
+            patch(
+                "app.domains.nest.utils.building_ledger.call_floor_outline",
+                new_callable=AsyncMock,
+                return_value=floor_resp,
+            ),
+        ):
+            result = await resolve_property_type_from_validated_address(
+                validated_address=addr,
+                http_client=httpx.AsyncClient(),
+                service_key="test-key",
+            )
+
+        assert result.property_type is None
+        assert result.reason == REASON_MULTIPLE_RESIDENTIAL_CANDIDATES
+        assert PropertyTypeEnum.APARTMENT in result.candidates
+        assert PropertyTypeEnum.OFFICETEL in result.candidates
+
+    @pytest.mark.asyncio
+    async def test_floor_not_found_no_title_fallback(self):
+        """해당 층 없음 + 표제부 판정 불가 → FLOOR_NOT_FOUND."""
+        addr = _make_validated_address(floor="10")
+        title_resp = _wrap_api_response(
+            [{"mainPurpsCdNm": "제2종근린생활시설", "etcPurps": "사무실"}]
+        )
+        floor_resp = _wrap_api_response([_make_floor_item(flr_no=3, flr_gb="지상")])
+
+        with (
+            patch(
+                "app.domains.nest.utils.building_ledger.call_building_ledger_title",
+                new_callable=AsyncMock,
+                return_value=title_resp,
+            ),
+            patch(
+                "app.domains.nest.utils.building_ledger.call_floor_outline",
+                new_callable=AsyncMock,
+                return_value=floor_resp,
+            ),
+        ):
+            result = await resolve_property_type_from_validated_address(
+                validated_address=addr,
+                http_client=httpx.AsyncClient(),
+                service_key="test-key",
+            )
+
+        assert result.property_type is None
         assert result.reason == REASON_FLOOR_NOT_FOUND
 
     @pytest.mark.asyncio

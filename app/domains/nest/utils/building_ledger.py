@@ -463,14 +463,44 @@ async def resolve_property_type_from_validated_address(
     matching_floor_items = select_matching_floor_items(raw_floor_response, floor_no)
     if not matching_floor_items:
         if not all_floor_items and title_item is None:
-            reason = REASON_LEDGER_LOOKUP_NO_RESULT
-        elif not all_floor_items and _is_title_non_residential(title_item):
-            reason = REASON_TITLE_NON_RESIDENTIAL
-        else:
-            reason = REASON_FLOOR_NOT_FOUND
+            return _build_result(
+                property_type=None,
+                reason=REASON_LEDGER_LOOKUP_NO_RESULT,
+                candidates=[],
+                raw_title_response=raw_title_response,
+                raw_floor_response=raw_floor_response,
+            )
+        if not all_floor_items and _is_title_non_residential(title_item):
+            return _build_result(
+                property_type=None,
+                reason=REASON_TITLE_NON_RESIDENTIAL,
+                candidates=[],
+                raw_title_response=raw_title_response,
+                raw_floor_response=raw_floor_response,
+            )
+        # 층별개요에서 해당 층을 찾지 못했지만 표제부로 판정 가능할 수 있다
+        title_property_type, title_candidates = _resolve_property_type_from_title(
+            title_item
+        )
+        if title_property_type is not None:
+            return _build_result(
+                property_type=title_property_type,
+                reason=REASON_TITLE_SINGLE_MATCH,
+                candidates=title_candidates,
+                raw_title_response=raw_title_response,
+                raw_floor_response=raw_floor_response,
+            )
+        if title_candidates:
+            return _build_result(
+                property_type=None,
+                reason=REASON_MULTIPLE_RESIDENTIAL_CANDIDATES,
+                candidates=title_candidates,
+                raw_title_response=raw_title_response,
+                raw_floor_response=raw_floor_response,
+            )
         return _build_result(
             property_type=None,
-            reason=reason,
+            reason=REASON_FLOOR_NOT_FOUND,
             candidates=[],
             raw_title_response=raw_title_response,
             raw_floor_response=raw_floor_response,
