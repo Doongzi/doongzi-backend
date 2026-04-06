@@ -86,6 +86,7 @@ def _build_common_params(
     address_params: LedgerAddressParams,
     service_key: str,
 ) -> dict[str, str | int]:
+    """건축물대장 API 공통 쿼리 파라미터를 구성한다."""
     return {
         "serviceKey": service_key,
         "sigunguCd": address_params.b_code[:5],
@@ -171,6 +172,7 @@ async def call_floor_outline(
 
 
 def _extract_items(raw_response: dict | None) -> list[dict]:
+    """API 응답에서 items 배열을 추출한다. 빈 응답이면 빈 리스트를 반환한다."""
     if not raw_response:
         return []
 
@@ -186,6 +188,7 @@ def _extract_items(raw_response: dict | None) -> list[dict]:
 
 
 def _combined_purpose_text(item: dict) -> str:
+    """mainPurpsCdNm과 etcPurps를 합쳐 하나의 용도 문자열로 반환한다."""
     return " ".join(
         part.strip()
         for part in [
@@ -197,6 +200,7 @@ def _combined_purpose_text(item: dict) -> str:
 
 
 def _select_title_item(raw_title_response: dict | None) -> dict | None:
+    """표제부 응답에서 대표 item을 선택한다. 주거 키워드가 있는 item을 우선 반환한다."""
     items = _extract_items(raw_title_response)
     if not items:
         return None
@@ -340,6 +344,7 @@ def map_floor_item_to_property_candidate(item: dict) -> PropertyTypeEnum | None:
 def _dedupe_candidates(
     candidates: list[PropertyTypeEnum],
 ) -> list[PropertyTypeEnum]:
+    """후보 리스트를 고정 순서로 중복 제거한다."""
     ordered_property_types = (
         PropertyTypeEnum.APARTMENT,
         PropertyTypeEnum.OFFICETEL,
@@ -374,6 +379,7 @@ def resolve_property_type_from_floor_items(
 
 
 def _is_title_non_residential(title_item: dict | None) -> bool:
+    """표제부 item이 비주거 용도인지 판정한다."""
     if title_item is None:
         return False
 
@@ -394,6 +400,7 @@ def _build_result(
     raw_title_response: dict | None,
     raw_floor_response: dict | None,
 ) -> PropertyTypeResolutionResult:
+    """판정 결과를 로깅하고 PropertyTypeResolutionResult를 생성한다."""
     logger.info(
         "property_type 판정 완료: type=%s, reason=%s, candidates=%s",
         property_type.value if property_type else None,
