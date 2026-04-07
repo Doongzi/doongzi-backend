@@ -43,6 +43,19 @@ logger = logging.getLogger("checklist.llm.service")
 
 
 def _compress_cell(cell: dict, row_status: str) -> dict | None:
+    """
+    Input:
+        cell (dict): OCR 셀 데이터. text_active / text_canceled 키를 가질 수 있음
+        row_status (str): 행 전체의 말소 상태 ("active" | "canceled" | "partial")
+
+    Output:
+        dict | None: 유효 내용이 있으면 {"현재유효": ...} 또는 {"말소내용": ...} 또는 둘 다 포함한 dict 반환.
+                     내용이 없으면 None 반환.
+
+    Description:
+        - row_status에 따라 셀 값을 LLM이 이해하기 쉬운 semantic key로 변환합니다.
+        - 내용이 없는 셀은 None을 반환하여 압축 시 제거됩니다.
+    """
     text_active = cell.get("text_active", "").strip()
     text_canceled = cell.get("text_canceled", "").strip()
 
@@ -61,6 +74,19 @@ def _compress_cell(cell: dict, row_status: str) -> dict | None:
 
 
 def _compress_ocr_json(ocr_json: dict) -> dict:
+    """
+    Input:
+        ocr_json (dict): 원본 OCR JSON. sections 배열 안에 rows, data(셀) 구조를 가짐
+
+    Output:
+        dict: 압축된 OCR JSON. 불필요한 필드 제거 및 빈 셀/빈 행/빈 섹션 제외
+
+    Description:
+        - source, text_all, raw_section_text 등 LLM에 불필요한 필드를 제거합니다.
+        - 내용이 없는 셀은 제외하고, 결과적으로 빈 행·빈 섹션도 제외합니다.
+        - 각 셀은 _compress_cell()을 통해 현재유효/말소내용 key로 변환됩니다.
+        - 토큰 절감 목적으로 LLM 호출 전 전처리 단계에서 사용됩니다.
+    """
     compressed_sections = []
 
     for section in ocr_json.get("sections", []):
@@ -100,6 +126,20 @@ def _compress_ocr_json(ocr_json: dict) -> dict:
 
 
 def _detect_registry_type(ocr_json: dict) -> str:
+    """
+    Input:
+        ocr_json (dict): 압축된 OCR JSON. sections[].section.name 필드를 참조함
+
+    Output:
+        str: 등기부 유형 ("집합건물" | "일반건물" | "토지" | "미확정")
+
+    Description:
+        - 표제부 섹션명으로 등기부 유형을 판별합니다.
+        - 집합건물: "표제부(전유부분의 건물의 표시)" 존재
+        - 일반건물: "표제부(건물의 표시)" 존재
+        - 토지: "표제부(토지의 표시)" 존재
+        - 위 섹션명이 모두 없으면 "미확정" 반환 (OCR 인식 실패 가능성)
+    """
     섹션명목록 = {s["section"]["name"] for s in ocr_json.get("sections", [])}
     if "표제부(전유부분의 건물의 표시)" in 섹션명목록:
         return "집합건물"
@@ -436,6 +476,18 @@ _SCHEMA_MAP = {
 
 
 def _build_messages(ocr_json: dict) -> list[dict]:
+    """
+    Input:
+        ocr_json (dict): 압축된 OCR JSON
+
+    Output:
+        list[dict]: OpenAI chat.completions API에 전달할 messages 배열
+
+    Description:
+        - 등기부 유형을 판별하여 유형별 출력 스키마를 선택합니다.
+        - developer 메시지에 섹션 설명, 출력 스키마, 판단 기준을 포함합니다.
+        - user 메시지에 압축된 OCR JSON을 포함합니다.
+    """
     등기부유형 = _detect_registry_type(ocr_json)
     출력스키마 = _SCHEMA_MAP[등기부유형]
 
