@@ -9,7 +9,6 @@ from sqlalchemy.orm import selectinload
 from app.core.config import get_settings
 from app.domains.nest.exceptions import (
     NestChecklistAlreadyInitializedException,
-    NestInvalidStateException,
     NestNotFoundException,
     NestPermissionException,
     PropertyTypeNotFoundException,
@@ -301,7 +300,6 @@ async def create_nest(
 
     Exception:
         PropertyTypeNotFoundException(404): 주택유형 시드 데이터 없음
-        NestTypeItemNotFoundException(404): 주택유형에 매핑된 체크리스트 항목 없음
 
     Description:
         1. 프론트에서 확정된 property_type으로 PropertyType 테이블의 type_id 조회
@@ -359,7 +357,7 @@ async def update_nest(
         db (AsyncSession): 데이터베이스 비동기 세션
         nest_id (uuid.UUID): 수정할 둥지 ID
         user_id (uuid.UUID): 수정 사용자 ID
-        payload (NestUpdateRequest): 수정 요청 데이터 (None 필드는 변경 없음)
+        payload (NestUpdateRequest): 수정 요청 데이터 (name·memo만 변경 가능, None 필드는 변경 없음)
 
     Output:
         NestData: 수정된 둥지 정보
@@ -367,13 +365,10 @@ async def update_nest(
     Exception:
         NestNotFoundException(404): 둥지가 존재하지 않는 경우
         NestPermissionException(403): 소유권이 없는 경우
-        PropertyTypeNotFoundException(404): 유효하지 않은 주택유형 코드
-        NestInvalidStateException(400): 수정 후 필수 필드(contract_type/deposit/rent)가 유효하지 않은 경우
 
     Description:
-        인증된 사용자가 소유한 둥지의 정보를 수정합니다.
-        property_type 변경 시 PropertyType 테이블에서 type_id를 재조회합니다.
-        수정 후 최종 상태가 contract_type 존재, deposit >= 0, rent >= 0을 만족하는지 검증합니다.
+        인증된 사용자가 소유한 둥지의 이름·메모를 수정합니다.
+        계약 유형·보증금·월세·주택유형은 생성 후 변경 불가입니다.
     """
     result = await db.execute(
         select(Nest).options(selectinload(Nest.property_type)).where(Nest.id == nest_id)
@@ -386,25 +381,8 @@ async def update_nest(
 
     update_data = payload.model_dump(exclude_unset=True)
 
-    # property_type 변경 시 type_id 갱신
-    if "property_type" in update_data:
-        new_type_enum = update_data.pop("property_type")
-        if new_type_enum is not None:
-            nest.type_id = await _get_property_type_id(db, new_type_enum)
-
     for field, value in update_data.items():
         setattr(nest, field, value)
-
-    # 최종 상태 검증: contract_type/deposit/rent 필수 + 음수 불가
-    errors: list[str] = []
-    if nest.contract_type is None:
-        errors.append("contract_type은 필수입니다.")
-    if nest.deposit is None or nest.deposit < 0:
-        errors.append("deposit은 0 이상이어야 합니다.")
-    if nest.rent is None or nest.rent < 0:
-        errors.append("rent는 0 이상이어야 합니다.")
-    if errors:
-        raise NestInvalidStateException(detail=" ".join(errors))
 
     await db.commit()
     await db.refresh(nest, attribute_names=["property_type"])
