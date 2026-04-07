@@ -162,9 +162,7 @@ async def seed_sample_nest(session) -> None:
             status = ChecklistStatusEnum.LOCKED
         else:
             status = ChecklistStatusEnum.TODO
-        statuses.append(
-            ChecklistStatus(nest_id=nest.id, item_key=key, status=status)
-        )
+        statuses.append(ChecklistStatus(nest_id=nest.id, item_key=key, status=status))
 
     session.add_all(statuses)
     await session.flush()
