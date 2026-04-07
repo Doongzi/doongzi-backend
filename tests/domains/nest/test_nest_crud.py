@@ -83,6 +83,7 @@ class _FakeNest:
         self.contract_type = ContractTypeEnum.WOLSE
         self.deposit = 50000000
         self.rent = 500000
+        self.exclusive_area = None
         self.memo = "테스트"
         self.created_at = NOW
         self.updated_at = None
