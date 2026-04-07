@@ -62,8 +62,6 @@ def _fake_status(status: ChecklistStatusEnum = ChecklistStatusEnum.TODO) -> Magi
     mock.id = uuid.uuid4()
     mock.item_key = "REGISTRY_ISSUE"
     mock.status = status
-    mock.item_id = None
-    mock.item = None
     return mock
 
 

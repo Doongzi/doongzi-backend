@@ -528,7 +528,7 @@ async def test_create_nest_validation_errors(
 
     resp = await client.post(NEST_URL, headers=headers, json=payload)
 
-    assert resp.status_code == status.HTTP_422_UNPROCESSABLE_ENTITY
+    assert resp.status_code == status.HTTP_422_UNPROCESSABLE_CONTENT
     assert any(item["field"] == invalid_field for item in resp.json()["data"])
 
 
