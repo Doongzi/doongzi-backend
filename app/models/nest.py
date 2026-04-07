@@ -1,7 +1,7 @@
 from __future__ import annotations
 from typing import TYPE_CHECKING
 import uuid
-from sqlalchemy import String, Text, ForeignKey, Enum, text
+from sqlalchemy import BigInteger, String, Text, ForeignKey, Enum, text
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -23,7 +23,7 @@ class PropertyType(Base):
 
     id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
     code: Mapped[PropertyTypeEnum] = mapped_column(
-        Enum(PropertyTypeEnum, native_enum=False)
+        Enum(PropertyTypeEnum, native_enum=False, length=20)
     )
     name: Mapped[str] = mapped_column(String(20))
 
@@ -52,8 +52,8 @@ class Nest(Base, TimestampMixin):
     contract_type: Mapped[ContractTypeEnum] = mapped_column(
         Enum(ContractTypeEnum, native_enum=False, length=20)
     )
-    deposit: Mapped[int] = mapped_column()
-    rent: Mapped[int] = mapped_column()
+    deposit: Mapped[int] = mapped_column(BigInteger)
+    rent: Mapped[int] = mapped_column(BigInteger)
     memo: Mapped[str | None] = mapped_column(Text)
 
     # 특정 둥지에 속한 사용자 정보, 체크리스트 진행 상황 정보, 파일 정보, AI 보고서 정보 (양방향)

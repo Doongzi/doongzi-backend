@@ -38,6 +38,9 @@ class ResolvedRoadAddress:
     udrt_yn: str
     buld_mnnm: str
     buld_slno: str
+    lnbr_mnnm: str
+    lnbr_slno: str
+    mt_yn: str
     bd_mgt_sn: str | None
     building_name: str | None
 
@@ -86,6 +89,9 @@ class ValidatedNestAddress:
     udrt_yn: str
     buld_mnnm: str
     buld_slno: str
+    lnbr_mnnm: str
+    lnbr_slno: str
+    mt_yn: str
     bd_mgt_sn: str | None
 
 
@@ -265,6 +271,9 @@ class NestJusoAddressValidator:
             udrt_yn=_clean_text(first.get("udrtYn")) or "0",
             buld_mnnm=_clean_text(first.get("buldMnnm")) or "0",
             buld_slno=_clean_text(first.get("buldSlno")) or "0",
+            lnbr_mnnm=_clean_text(first.get("lnbrMnnm")) or "0",
+            lnbr_slno=_clean_text(first.get("lnbrSlno")) or "0",
+            mt_yn=_clean_text(first.get("mtYn")) or "0",
             bd_mgt_sn=_clean_text(first.get("bdMgtSn")),
             building_name=_clean_text(first.get("bdNm")),
         )
@@ -410,6 +419,9 @@ class NestJusoAddressValidator:
             udrt_yn=resolved.udrt_yn,
             buld_mnnm=resolved.buld_mnnm,
             buld_slno=resolved.buld_slno,
+            lnbr_mnnm=resolved.lnbr_mnnm,
+            lnbr_slno=resolved.lnbr_slno,
+            mt_yn=resolved.mt_yn,
             bd_mgt_sn=resolved.bd_mgt_sn,
         )
 
