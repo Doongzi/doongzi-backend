@@ -5,20 +5,22 @@ import uuid
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.domains.nest.exceptions import (
-    NestChecklistAlreadyInitializedException,
-    NestTypeItemNotFoundException,
+from app.domains.checklist.factory.context import NestContext
+from app.domains.checklist.factory.item_keys import (
+    BUILDING_ANALYZE,
+    BUILDING_ISSUE,
+    REGISTRY_ANALYZE,
+    REGISTRY_ISSUE,
 )
+from app.domains.nest.exceptions import NestChecklistAlreadyInitializedException
 from app.domains.nest.service import initialize_checklist_for_nest
-from app.models.checklist import ChecklistItem
 from app.models.enums import (
+    ChecklistStatusEnum,
     ContractTypeEnum,
-    PriorityEnum,
     PropertyTypeEnum,
     ProviderEnum,
-    StageEnum,
 )
-from app.models.nest import Nest, PropertyType, TypeItemMapping
+from app.models.nest import Nest, PropertyType
 from app.models.user import User
 
 
@@ -75,58 +77,6 @@ async def _create_property_type(
     return pt
 
 
-async def _create_checklist_item(
-    db: AsyncSession, title: str = "항목"
-) -> ChecklistItem:
-    """
-    Input:
-        db (AsyncSession): 테스트 롤백용 비동기 DB 세션
-        title (str): 체크리스트 항목 제목 (기본값: "항목")
-
-    Output:
-        ChecklistItem: 저장된 ChecklistItem ORM 객체
-
-    Exception:
-        없음
-
-    Description:
-        테스트용 ChecklistItem을 DB에 삽입합니다.
-    """
-    item = ChecklistItem(
-        stage=StageEnum.PRE,
-        title=title,
-        content={"text": title},
-        priority=PriorityEnum.REQUIRED,
-    )
-    db.add(item)
-    await db.flush()
-    return item
-
-
-async def _create_type_item_mapping(
-    db: AsyncSession, type_id: int, item_id: int
-) -> TypeItemMapping:
-    """
-    Input:
-        db (AsyncSession): 테스트 롤백용 비동기 DB 세션
-        type_id (int): 주택 유형 ID
-        item_id (int): 체크리스트 항목 ID
-
-    Output:
-        TypeItemMapping: 저장된 TypeItemMapping ORM 객체
-
-    Exception:
-        없음
-
-    Description:
-        주택 유형과 체크리스트 항목 간의 매핑 레코드를 DB에 삽입합니다.
-    """
-    mapping = TypeItemMapping(type_id=type_id, item_id=item_id)
-    db.add(mapping)
-    await db.flush()
-    return mapping
-
-
 async def _create_nest(db: AsyncSession, user_id: uuid.UUID, type_id: int) -> Nest:
     """
     Input:
@@ -147,9 +97,9 @@ async def _create_nest(db: AsyncSession, user_id: uuid.UUID, type_id: int) -> Ne
         user_id=user_id,
         type_id=type_id,
         address_road="서울특별시 강남구 테헤란로 1",
-        contract_type=ContractTypeEnum.WOLSE,
-        deposit=50000000,
-        rent=500000,
+        contract_type=ContractTypeEnum.JEONSE,
+        deposit=70_000_000,
+        rent=0,
         name="테스트 둥지",
     )
     db.add(nest)
@@ -157,12 +107,28 @@ async def _create_nest(db: AsyncSession, user_id: uuid.UUID, type_id: int) -> Ne
     return nest
 
 
+def _make_context(
+    property_type: PropertyTypeEnum = PropertyTypeEnum.APARTMENT,
+    contract_type: ContractTypeEnum = ContractTypeEnum.JEONSE,
+    deposit: int = 7000,
+    rent: int = 0,
+    address_road: str = "서울특별시 강남구 테헤란로 1",
+) -> NestContext:
+    return NestContext(
+        property_type=property_type,
+        contract_type=contract_type,
+        deposit=deposit,
+        rent=rent,
+        address_road=address_road,
+    )
+
+
 # ---------------------------------------------------------------------------
 # 테스트
 # ---------------------------------------------------------------------------
 
 
-async def test_initialize_creates_correct_count(db_session: AsyncSession):
+async def test_initialize_creates_statuses(db_session: AsyncSession):
     """
     Input:
         db_session (AsyncSession): 테스트 롤백용 비동기 DB 세션
@@ -174,19 +140,93 @@ async def test_initialize_creates_correct_count(db_session: AsyncSession):
         없음
 
     Description:
-        type_id에 매핑된 item 수만큼 ChecklistStatus가 생성되는지 확인합니다.
+        팩토리 파이프라인이 반환한 key 수만큼 ChecklistStatus가 생성되는지 확인합니다.
+    """
+    from app.domains.checklist.factory.pipeline import build_checklist_keys
+
+    user = await _create_user(db_session)
+    pt = await _create_property_type(db_session)
+    nest = await _create_nest(db_session, user.id, pt.id)
+    ctx = _make_context()
+
+    statuses = await initialize_checklist_for_nest(db_session, nest.id, ctx)
+
+    expected_count = len(build_checklist_keys(ctx))
+    assert len(statuses) == expected_count
+
+
+async def test_item_key_set_on_all_statuses(db_session: AsyncSession):
+    """
+    Input:
+        db_session (AsyncSession): 테스트 롤백용 비동기 DB 세션
+
+    Output:
+        없음
+
+    Exception:
+        없음
+
+    Description:
+        생성된 모든 ChecklistStatus에 item_key가 설정되어 있는지 확인합니다.
     """
     user = await _create_user(db_session)
     pt = await _create_property_type(db_session)
     nest = await _create_nest(db_session, user.id, pt.id)
 
-    items = [await _create_checklist_item(db_session, f"항목{i}") for i in range(3)]
-    for item in items:
-        await _create_type_item_mapping(db_session, pt.id, item.id)
+    statuses = await initialize_checklist_for_nest(db_session, nest.id, _make_context())
 
-    statuses = await initialize_checklist_for_nest(db_session, nest.id, pt.id)
+    assert all(s.item_key is not None for s in statuses)
 
-    assert len(statuses) == 3
+
+async def test_locked_status_for_prerequisite_items(db_session: AsyncSession):
+    """
+    Input:
+        db_session (AsyncSession): 테스트 롤백용 비동기 DB 세션
+
+    Output:
+        없음
+
+    Exception:
+        없음
+
+    Description:
+        PREREQUISITE_MAP에 선행 조건이 있는 항목(REGISTRY_ANALYZE, BUILDING_ANALYZE)은
+        LOCKED 상태로 초기화되는지 확인합니다.
+    """
+    user = await _create_user(db_session)
+    pt = await _create_property_type(db_session)
+    nest = await _create_nest(db_session, user.id, pt.id)
+
+    statuses = await initialize_checklist_for_nest(db_session, nest.id, _make_context())
+    status_by_key = {s.item_key: s for s in statuses}
+
+    assert status_by_key[REGISTRY_ANALYZE].status == ChecklistStatusEnum.LOCKED
+    assert status_by_key[BUILDING_ANALYZE].status == ChecklistStatusEnum.LOCKED
+
+
+async def test_todo_status_for_non_prerequisite_items(db_session: AsyncSession):
+    """
+    Input:
+        db_session (AsyncSession): 테스트 롤백용 비동기 DB 세션
+
+    Output:
+        없음
+
+    Exception:
+        없음
+
+    Description:
+        선행 조건이 없는 항목(REGISTRY_ISSUE, BUILDING_ISSUE)은 TODO 상태로 초기화됩니다.
+    """
+    user = await _create_user(db_session)
+    pt = await _create_property_type(db_session)
+    nest = await _create_nest(db_session, user.id, pt.id)
+
+    statuses = await initialize_checklist_for_nest(db_session, nest.id, _make_context())
+    status_by_key = {s.item_key: s for s in statuses}
+
+    assert status_by_key[REGISTRY_ISSUE].status == ChecklistStatusEnum.TODO
+    assert status_by_key[BUILDING_ISSUE].status == ChecklistStatusEnum.TODO
 
 
 async def test_all_statuses_unchecked(db_session: AsyncSession):
@@ -207,11 +247,7 @@ async def test_all_statuses_unchecked(db_session: AsyncSession):
     pt = await _create_property_type(db_session)
     nest = await _create_nest(db_session, user.id, pt.id)
 
-    for i in range(2):
-        item = await _create_checklist_item(db_session, f"항목{i}")
-        await _create_type_item_mapping(db_session, pt.id, item.id)
-
-    statuses = await initialize_checklist_for_nest(db_session, nest.id, pt.id)
+    statuses = await initialize_checklist_for_nest(db_session, nest.id, _make_context())
 
     assert all(s.is_checked is False for s in statuses)
 
@@ -233,42 +269,14 @@ async def test_initialize_duplicate_raises_conflict(db_session: AsyncSession):
     user = await _create_user(db_session)
     pt = await _create_property_type(db_session)
     nest = await _create_nest(db_session, user.id, pt.id)
+    ctx = _make_context()
 
-    item = await _create_checklist_item(db_session, "항목1")
-    await _create_type_item_mapping(db_session, pt.id, item.id)
-
-    await initialize_checklist_for_nest(db_session, nest.id, pt.id)
+    await initialize_checklist_for_nest(db_session, nest.id, ctx)
 
     with pytest.raises(NestChecklistAlreadyInitializedException) as exc_info:
-        await initialize_checklist_for_nest(db_session, nest.id, pt.id)
+        await initialize_checklist_for_nest(db_session, nest.id, ctx)
 
     assert exc_info.value.status_code == 409
-
-
-async def test_initialize_invalid_type_raises_not_found(db_session: AsyncSession):
-    """
-    Input:
-        db_session (AsyncSession): 테스트 롤백용 비동기 DB 세션
-
-    Output:
-        없음
-
-    Exception:
-        NestTypeItemNotFoundException(404): 존재하지 않는 type_id 전달 시 발생
-
-    Description:
-        매핑된 항목이 없는 type_id 전달 시 404 예외가 발생하는지 확인합니다.
-    """
-    user = await _create_user(db_session)
-    pt = await _create_property_type(db_session)
-    nest = await _create_nest(db_session, user.id, pt.id)
-
-    non_existent_type_id = 99999
-
-    with pytest.raises(NestTypeItemNotFoundException) as exc_info:
-        await initialize_checklist_for_nest(db_session, nest.id, non_existent_type_id)
-
-    assert exc_info.value.status_code == 404
 
 
 async def test_statuses_linked_to_correct_nest(db_session: AsyncSession):
@@ -289,9 +297,6 @@ async def test_statuses_linked_to_correct_nest(db_session: AsyncSession):
     pt = await _create_property_type(db_session)
     nest = await _create_nest(db_session, user.id, pt.id)
 
-    item = await _create_checklist_item(db_session, "항목1")
-    await _create_type_item_mapping(db_session, pt.id, item.id)
-
-    statuses = await initialize_checklist_for_nest(db_session, nest.id, pt.id)
+    statuses = await initialize_checklist_for_nest(db_session, nest.id, _make_context())
 
     assert all(s.nest_id == nest.id for s in statuses)

@@ -122,7 +122,9 @@ async def _create_checklist_status(
     await db_session.commit()
     await db_session.refresh(item)
 
-    status = ChecklistStatus(nest_id=nest_id, item_id=item.id, is_checked=is_checked)
+    status = ChecklistStatus(
+        nest_id=nest_id, item_id=item.id, item_key=title, is_checked=is_checked
+    )
     db_session.add(status)
     await db_session.commit()
     await db_session.refresh(status)

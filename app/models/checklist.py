@@ -45,8 +45,9 @@ class ChecklistStatus(Base, TimestampMixin):
         ForeignKey("nest.id", ondelete="CASCADE")
     )
     # 마스터 체크리스트 항목 삭제 시 연관된 진행 상황 데이터도 함께 삭제하도록 CASCADE로 설정
-    item_id: Mapped[int] = mapped_column(
-        ForeignKey("checklist_item.id", ondelete="CASCADE")
+    # 마이그레이션 기간 공존. 팩토리 기반 신규 행은 NULL.
+    item_id: Mapped[int | None] = mapped_column(
+        ForeignKey("checklist_item.id", ondelete="CASCADE"), nullable=True
     )
     # 팩토리 파이프라인 기반 항목 식별 키. 마이그레이션 기간 동안 nullable 허용.
     item_key: Mapped[str | None] = mapped_column(String(50), nullable=True)

@@ -12,7 +12,6 @@ from app.domains.nest.exceptions import (
     NestInvalidStateException,
     NestNotFoundException,
     NestPermissionException,
-    NestTypeItemNotFoundException,
     PropertyTypeNotFoundException,
 )
 from app.domains.nest.schemas import (
@@ -27,9 +26,11 @@ from app.domains.nest.utils.building_ledger import (
     PropertyTypeResolutionResult,
     resolve_property_type_from_validated_address,
 )
+from app.domains.checklist.factory import NestContext, build_checklist_keys
+from app.domains.checklist.factory.pipeline import PREREQUISITE_MAP
 from app.models.checklist import ChecklistStatus
-from app.models.enums import DocumentTypeEnum, PropertyTypeEnum
-from app.models.nest import Nest, PropertyType, TypeItemMapping
+from app.models.enums import ChecklistStatusEnum, DocumentTypeEnum, PropertyTypeEnum
+from app.models.nest import Nest, PropertyType
 
 logger = logging.getLogger("nest.service")
 
@@ -179,24 +180,24 @@ def _to_nest_data(nest: Nest) -> NestData:
 async def initialize_checklist_for_nest(
     db: AsyncSession,
     nest_id: uuid.UUID,
-    type_id: int,
+    context: NestContext,
 ) -> list[ChecklistStatus]:
     """
     Input:
         db (AsyncSession): 비동기 DB 세션
         nest_id (uuid.UUID): 체크리스트를 초기화할 둥지 ID
-        type_id (int): 주택 유형 ID
+        context (NestContext): 팩토리 파이프라인 실행에 필요한 둥지 계약 정보
 
     Output:
         list[ChecklistStatus]: 생성된 ChecklistStatus 목록
 
     Exception:
         NestChecklistAlreadyInitializedException(409): 해당 둥지에 체크리스트가 이미 존재할 경우
-        NestTypeItemNotFoundException(404): 해당 주택 유형에 매핑된 항목이 없을 경우
 
     Description:
-        type_id에 매핑된 ChecklistItem들을 TypeItemMapping에서 조회하여
-        ChecklistStatus 레코드로 복제·초기화합니다. commit은 호출부 책임입니다.
+        NestContext 기반 팩토리 파이프라인으로 item_key 목록을 결정하고,
+        PREREQUISITE_MAP에 따라 초기 status(LOCKED/TODO)를 부여하여
+        ChecklistStatus 레코드를 생성합니다. commit은 호출부 책임입니다.
     """
     existing = await db.scalar(
         select(ChecklistStatus).where(ChecklistStatus.nest_id == nest_id).limit(1)
@@ -204,17 +205,22 @@ async def initialize_checklist_for_nest(
     if existing is not None:
         raise NestChecklistAlreadyInitializedException()
 
-    mappings = (
-        await db.scalars(
-            select(TypeItemMapping).where(TypeItemMapping.type_id == type_id)
-        )
-    ).all()
-    if not mappings:
-        raise NestTypeItemNotFoundException()
+    keys = build_checklist_keys(context)
+    keys_set = set(keys)
 
     statuses = [
-        ChecklistStatus(nest_id=nest_id, item_id=mapping.item_id, is_checked=False)
-        for mapping in mappings
+        ChecklistStatus(
+            nest_id=nest_id,
+            item_id=None,
+            item_key=key,
+            status=(
+                ChecklistStatusEnum.LOCKED
+                if PREREQUISITE_MAP.get(key) in keys_set
+                else ChecklistStatusEnum.TODO
+            ),
+            is_checked=False,
+        )
+        for key in keys
     ]
     db.add_all(statuses)
     await db.flush()
@@ -320,7 +326,14 @@ async def create_nest(
     db.add(nest)
     await db.flush()
 
-    await initialize_checklist_for_nest(db, nest.id, type_id)
+    context = NestContext(
+        property_type=payload.property_type,
+        contract_type=payload.contract_type,
+        deposit=payload.deposit // 10_000,  # 원 → 만원 단위 변환
+        rent=payload.rent // 10_000,
+        address_road=payload.address_road,
+    )
+    await initialize_checklist_for_nest(db, nest.id, context)
 
     await db.commit()
     await db.refresh(nest, attribute_names=["property_type"])
