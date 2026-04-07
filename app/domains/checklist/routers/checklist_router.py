@@ -141,10 +141,10 @@ async def toggle_checklist(
         nest_id=nestId,
         user_id=user_id,
         status_id=statusId,
-        is_checked=payload.is_checked,
+        status=payload.status,
     )
     return BaseResponse(
         data=ChecklistToggleData(
-            updated=[ChecklistToggleItem(item_id=i, is_checked=c) for i, c in changed]
+            updated=[ChecklistToggleItem(status_id=sid, status=s) for sid, s in changed]
         )
     )

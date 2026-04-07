@@ -11,7 +11,7 @@ from .base import TimestampMixin, Base
 # 순환 참조를 방지하기 위해 린터가 타입을 검사할 때만 임포트합니다.
 if TYPE_CHECKING:
     from .user import User
-    from .checklist import ChecklistStatus, ChecklistItem
+    from .checklist import ChecklistStatus
     from .analysis import File, LLMReport
     from .issuance import IssuanceTask
     from .ocr import OcrTask
@@ -72,21 +72,3 @@ class Nest(Base, TimestampMixin):
     notifications: Mapped[list["Notification"]] = relationship(back_populates="nest")
     # 특정 둥지의 주택 유형 정보 (단방향)
     property_type: Mapped["PropertyType"] = relationship()
-
-
-class TypeItemMapping(Base):
-    __tablename__ = "type_item_mapping"
-
-    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
-    # 주택 유형 삭제 시 해당 매핑 정보도 함께 삭제하도록 CASCADE로 설정
-    type_id: Mapped[int] = mapped_column(
-        ForeignKey("property_type.id", ondelete="CASCADE")
-    )
-    # 체크리스트 항목 삭제 시 해당 매핑 정보도 함께 삭제하도록 CASCADE로 설정
-    item_id: Mapped[int] = mapped_column(
-        ForeignKey("checklist_item.id", ondelete="CASCADE")
-    )
-
-    # 특정 매핑 정보에 속한 주택 유형 정보와 체크리스트 항목 정보 (단방향)
-    property_type: Mapped["PropertyType"] = relationship()
-    item: Mapped["ChecklistItem"] = relationship()
