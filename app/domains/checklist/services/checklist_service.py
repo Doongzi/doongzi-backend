@@ -162,6 +162,7 @@ async def toggle_checklist_item(
 
     Output:
         list[tuple[uuid.UUID, ChecklistStatusEnum]]: 변경된 (status_id, status) 목록
+            (토글 대상 + cascade로 변경된 의존 항목 포함)
 
     Exception:
         NestNotFoundException(404): 해당 nest_id의 둥지가 존재하지 않을 경우
@@ -171,8 +172,13 @@ async def toggle_checklist_item(
     Description:
         둥지 소유 권한을 검증한 뒤 단일 ChecklistStatus의 상태를 변경합니다.
         LOCKED 상태는 요청으로 직접 지정할 수 없으며, TODO·SUCCESS만 허용합니다.
-        부모/자식 cascade는 프론트엔드 책임입니다.
+
+        Cascade 규칙 (PREREQUISITE_MAP 기준):
+        - SUCCESS 전환 시: 해당 item_key를 선행 조건으로 가진 LOCKED 항목 → TODO
+        - TODO 전환 시: 해당 item_key를 선행 조건으로 가진 TODO·SUCCESS 항목 → LOCKED
     """
+    from app.domains.checklist.factory.pipeline import PREREQUISITE_MAP
+
     nest = await db.scalar(select(Nest).where(Nest.id == nest_id))
     if not nest:
         raise NestNotFoundException()
@@ -189,5 +195,35 @@ async def toggle_checklist_item(
         raise ChecklistStatusNotFoundException()
 
     checklist_status.status = status
+    changed: list[tuple[uuid.UUID, ChecklistStatusEnum]] = [
+        (checklist_status.id, checklist_status.status)
+    ]
+
+    # cascade: 이 item_key를 prerequisite로 갖는 의존 항목들을 조회
+    toggled_key = checklist_status.item_key
+    dependent_keys = [k for k, prereq in PREREQUISITE_MAP.items() if prereq == toggled_key]
+
+    if dependent_keys:
+        dependents = (
+            await db.scalars(
+                select(ChecklistStatus).where(
+                    ChecklistStatus.nest_id == nest_id,
+                    ChecklistStatus.item_key.in_(dependent_keys),
+                )
+            )
+        ).all()
+
+        for dep in dependents:
+            if status == ChecklistStatusEnum.SUCCESS:
+                # 선행 완료 → LOCKED 항목 잠금 해제
+                if dep.status == ChecklistStatusEnum.LOCKED:
+                    dep.status = ChecklistStatusEnum.TODO
+                    changed.append((dep.id, dep.status))
+            else:
+                # 선행 미완료 → TODO·SUCCESS 항목 재잠금
+                if dep.status in (ChecklistStatusEnum.TODO, ChecklistStatusEnum.SUCCESS):
+                    dep.status = ChecklistStatusEnum.LOCKED
+                    changed.append((dep.id, dep.status))
+
     await db.commit()
-    return [(checklist_status.id, checklist_status.status)]
+    return changed
