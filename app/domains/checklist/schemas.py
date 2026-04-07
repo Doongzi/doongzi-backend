@@ -1,9 +1,12 @@
 import uuid
-from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from app.models.enums import PriorityEnum, StageEnum, TaskStatusEnum
+from app.models.enums import (
+    ChecklistStatusEnum,
+    StageEnum,
+    TaskStatusEnum,
+)
 
 
 class IssuanceData(BaseModel):
@@ -49,28 +52,6 @@ class OcrStatusData(BaseModel):
     error_code: str | None = None
 
 
-class ChecklistItemData(BaseModel):
-    """
-    체크리스트 항목 응답 스키마입니다.
-
-    Description:
-        - GET /nests/{nestId}/checklist 응답의 중첩 item 필드에 사용합니다.
-    """
-
-    model_config = ConfigDict(from_attributes=True)
-
-    id: int = Field(..., description="체크리스트 항목 ID")
-    parent_id: int | None = Field(
-        None, description="부모 그룹 항목 ID. NULL이면 최상위 항목"
-    )
-    stage: StageEnum = Field(..., description="단계 (PRE/CONTRACT/POST)")
-    title: str = Field(..., description="항목 제목")
-    content: dict[str, Any] = Field(..., description="항목 상세 내용")
-    priority: PriorityEnum = Field(
-        ..., description="중요도 (REQUIRED/RECOMMENDED/OPTIONAL)"
-    )
-
-
 class ChecklistStatusData(BaseModel):
     """
     체크리스트 진행 상황 응답 스키마입니다.
@@ -82,9 +63,10 @@ class ChecklistStatusData(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: uuid.UUID = Field(..., description="체크리스트 상태 ID")
-    item_id: int = Field(..., description="체크리스트 항목 ID")
-    is_checked: bool = Field(..., description="체크 여부")
-    item: ChecklistItemData = Field(..., description="체크리스트 항목 정보")
+    item_key: str = Field(..., description="팩토리 파이프라인 기반 항목 키")
+    status: ChecklistStatusEnum = Field(
+        ..., description="진행 상태 (LOCKED/TODO/SUCCESS)"
+    )
 
 
 class ChecklistToggleRequest(BaseModel):
@@ -92,10 +74,13 @@ class ChecklistToggleRequest(BaseModel):
     체크리스트 항목 토글 요청 스키마입니다.
 
     Description:
-        - PATCH /nests/{nestId}/checklist/{itemId} 요청에 사용합니다.
+        - PATCH /nests/{nestId}/checklist/{statusId} 요청에 사용합니다.
+        - TODO ↔ SUCCESS 전환만 허용합니다. LOCKED 상태는 직접 지정할 수 없습니다.
     """
 
-    is_checked: bool = Field(..., description="체크 여부")
+    status: ChecklistStatusEnum = Field(
+        ..., description="변경할 진행 상태 (TODO 또는 SUCCESS)"
+    )
 
 
 class ChecklistToggleItem(BaseModel):
@@ -103,8 +88,8 @@ class ChecklistToggleItem(BaseModel):
     토글로 인해 변경된 단일 항목 스키마입니다.
     """
 
-    item_id: int = Field(..., description="체크리스트 항목 ID")
-    is_checked: bool = Field(..., description="체크 여부")
+    status_id: uuid.UUID = Field(..., description="ChecklistStatus ID")
+    status: ChecklistStatusEnum = Field(..., description="변경된 진행 상태")
 
 
 class ChecklistToggleData(BaseModel):
@@ -112,8 +97,7 @@ class ChecklistToggleData(BaseModel):
     체크리스트 항목 토글 응답 스키마입니다.
 
     Description:
-        - PATCH /nests/{nestId}/checklist/{itemId} 응답에 사용합니다.
-        - 부모/자식 cascade로 인해 여러 항목이 변경될 수 있어 변경된 항목 전체를 반환합니다.
+        - PATCH /nests/{nestId}/checklist/{statusId} 응답에 사용합니다.
     """
 
     updated: list[ChecklistToggleItem] = Field(..., description="변경된 항목 목록")

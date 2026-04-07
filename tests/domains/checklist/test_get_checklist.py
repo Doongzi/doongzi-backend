@@ -11,7 +11,7 @@ from app.domains.nest.exceptions import (
     NestNotFoundException,
     NestPermissionException,
 )
-from app.models.enums import PriorityEnum, StageEnum
+from app.models.enums import ChecklistStatusEnum, StageEnum
 
 
 # ---------------------------------------------------------------------------
@@ -43,10 +43,10 @@ def _url(nest_id: uuid.UUID) -> str:
     return f"/api/v1/nests/{nest_id}/checklist"
 
 
-def _fake_status(is_checked: bool = False) -> MagicMock:
+def _fake_status(status: ChecklistStatusEnum = ChecklistStatusEnum.TODO) -> MagicMock:
     """
     Input:
-        is_checked (bool): 체크 여부 (기본값: False)
+        status (ChecklistStatusEnum): 진행 상태 (기본값: TODO)
 
     Output:
         MagicMock: ChecklistStatus ORM 객체를 모방하는 Mock 객체
@@ -58,19 +58,13 @@ def _fake_status(is_checked: bool = False) -> MagicMock:
         ChecklistStatusData.model_validate(from_attributes=True)가 읽을 수 있도록
         필요한 속성을 갖춘 MagicMock을 반환합니다.
     """
-    item = MagicMock()
-    item.id = 1
-    item.stage = StageEnum.PRE
-    item.title = "테스트 항목"
-    item.content = {"text": "테스트 항목"}
-    item.priority = PriorityEnum.REQUIRED
-
-    status = MagicMock()
-    status.id = uuid.uuid4()
-    status.item_id = item.id
-    status.is_checked = is_checked
-    status.item = item
-    return status
+    mock = MagicMock()
+    mock.id = uuid.uuid4()
+    mock.item_key = "REGISTRY_ISSUE"
+    mock.status = status
+    mock.item_id = None
+    mock.item = None
+    return mock
 
 
 # ---------------------------------------------------------------------------
@@ -94,7 +88,7 @@ async def test_get_checklist_returns_200(client: AsyncClient) -> None:
         서비스가 정상 반환 시 200과 항목 목록을 응답하는지 확인합니다.
     """
     nest_id = uuid.uuid4()
-    fake_statuses = [_fake_status(), _fake_status(is_checked=True)]
+    fake_statuses = [_fake_status(), _fake_status(status=ChecklistStatusEnum.SUCCESS)]
 
     with patch(_SERVICE_PATH, new_callable=AsyncMock) as mock_svc:
         mock_svc.return_value = fake_statuses

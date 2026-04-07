@@ -7,13 +7,20 @@ from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.security import create_access_token
-from app.models.checklist import ChecklistItem, ChecklistStatus
+from app.domains.checklist.factory.item_keys import (
+    BALANCE_CHECK,
+    BROKERAGE_FEE,
+    BUILDING_ISSUE,
+    REGISTRY_ANALYZE,
+    REGISTRY_ISSUE,
+    TRUST_LANDLORD,
+)
+from app.models.checklist import ChecklistStatus
 from app.models.enums import (
+    ChecklistStatusEnum,
     ContractTypeEnum,
-    PriorityEnum,
     PropertyTypeEnum,
     ProviderEnum,
-    StageEnum,
 )
 from app.models.nest import Nest, PropertyType
 from app.models.user import User
@@ -88,19 +95,15 @@ async def _create_nest(db_session: AsyncSession, user_id: uuid.UUID) -> Nest:
 async def _create_checklist_status(
     db_session: AsyncSession,
     nest_id: uuid.UUID,
-    stage: StageEnum,
-    is_checked: bool = False,
-    title: str = "항목",
-    parent_id: int | None = None,
+    item_key: str,
+    status: ChecklistStatusEnum = ChecklistStatusEnum.TODO,
 ) -> ChecklistStatus:
     """
     Input:
         db_session (AsyncSession): 테스트 롤백용 비동기 DB 세션
         nest_id (uuid.UUID): 연결할 둥지 ID
-        stage (StageEnum): 체크리스트 항목 단계
-        is_checked (bool): 체크 여부 (기본값: False)
-        title (str): 체크리스트 항목 제목 (기본값: "항목")
-        parent_id (int | None): 부모 항목 ID (기본값: None)
+        item_key (str): 팩토리 파이프라인 기반 항목 키
+        status (ChecklistStatusEnum): 진행 상태 (기본값: TODO)
 
     Output:
         ChecklistStatus: 저장된 ChecklistStatus ORM 객체
@@ -109,26 +112,13 @@ async def _create_checklist_status(
         없음
 
     Description:
-        ChecklistItem과 ChecklistStatus를 실제 DB에 삽입합니다.
+        ChecklistStatus를 실제 DB에 삽입합니다.
     """
-    item = ChecklistItem(
-        stage=stage,
-        title=title,
-        content={"text": title},
-        priority=PriorityEnum.REQUIRED,
-        parent_id=parent_id,
-    )
-    db_session.add(item)
+    cs = ChecklistStatus(nest_id=nest_id, item_key=item_key, status=status)
+    db_session.add(cs)
     await db_session.commit()
-    await db_session.refresh(item)
-
-    status = ChecklistStatus(
-        nest_id=nest_id, item_id=item.id, item_key=title, is_checked=is_checked
-    )
-    db_session.add(status)
-    await db_session.commit()
-    await db_session.refresh(status)
-    return status
+    await db_session.refresh(cs)
+    return cs
 
 
 def _auth_headers(user_id: uuid.UUID) -> dict[str, str]:
@@ -177,14 +167,21 @@ async def test_get_checklist_progress_integration_returns_correct_totals(
     Description:
         DB에 삽입한 ChecklistStatus를 기반으로 total, checked, progress_percent가
         올바르게 계산되는지 확인합니다.
+        PRE 2개(SUCCESS 2) + CONTRACT 1개(TODO) + PRE 1개(TODO) = total 4, checked 2
     """
     user = await _create_user(db_session)
     nest = await _create_nest(db_session, user.id)
-    await _create_checklist_status(db_session, nest.id, StageEnum.PRE, is_checked=True)
-    await _create_checklist_status(db_session, nest.id, StageEnum.PRE, is_checked=True)
-    await _create_checklist_status(db_session, nest.id, StageEnum.PRE, is_checked=False)
     await _create_checklist_status(
-        db_session, nest.id, StageEnum.CONTRACT, is_checked=False
+        db_session, nest.id, REGISTRY_ISSUE, ChecklistStatusEnum.SUCCESS
+    )
+    await _create_checklist_status(
+        db_session, nest.id, REGISTRY_ANALYZE, ChecklistStatusEnum.SUCCESS
+    )
+    await _create_checklist_status(
+        db_session, nest.id, BUILDING_ISSUE, ChecklistStatusEnum.TODO
+    )
+    await _create_checklist_status(
+        db_session, nest.id, BROKERAGE_FEE, ChecklistStatusEnum.TODO
     )
 
     response = await client_with_db.get(_url(nest.id), headers=_auth_headers(user.id))
@@ -214,14 +211,18 @@ async def test_get_checklist_progress_integration_by_stage_values(
 
     Description:
         by_stage 배열에 각 단계별 total, checked 값이 올바르게 집계되는지 확인합니다.
-        단계가 없는 POST는 total=0, checked=0으로 포함되어야 합니다.
+        항목이 없는 POST는 total=0, checked=0으로 포함되어야 합니다.
     """
     user = await _create_user(db_session)
     nest = await _create_nest(db_session, user.id)
-    await _create_checklist_status(db_session, nest.id, StageEnum.PRE, is_checked=True)
-    await _create_checklist_status(db_session, nest.id, StageEnum.PRE, is_checked=False)
     await _create_checklist_status(
-        db_session, nest.id, StageEnum.CONTRACT, is_checked=True
+        db_session, nest.id, REGISTRY_ISSUE, ChecklistStatusEnum.SUCCESS
+    )
+    await _create_checklist_status(
+        db_session, nest.id, REGISTRY_ANALYZE, ChecklistStatusEnum.TODO
+    )
+    await _create_checklist_status(
+        db_session, nest.id, BROKERAGE_FEE, ChecklistStatusEnum.SUCCESS
     )
 
     response = await client_with_db.get(_url(nest.id), headers=_auth_headers(user.id))
@@ -262,9 +263,9 @@ async def test_get_checklist_progress_integration_by_stage_order(
     """
     user = await _create_user(db_session)
     nest = await _create_nest(db_session, user.id)
-    await _create_checklist_status(db_session, nest.id, StageEnum.POST)
-    await _create_checklist_status(db_session, nest.id, StageEnum.PRE)
-    await _create_checklist_status(db_session, nest.id, StageEnum.CONTRACT)
+    await _create_checklist_status(db_session, nest.id, BALANCE_CHECK)
+    await _create_checklist_status(db_session, nest.id, REGISTRY_ISSUE)
+    await _create_checklist_status(db_session, nest.id, BROKERAGE_FEE)
 
     response = await client_with_db.get(_url(nest.id), headers=_auth_headers(user.id))
 
@@ -294,10 +295,14 @@ async def test_get_checklist_progress_integration_filters_by_stage(
     """
     user = await _create_user(db_session)
     nest = await _create_nest(db_session, user.id)
-    await _create_checklist_status(db_session, nest.id, StageEnum.PRE, is_checked=True)
-    await _create_checklist_status(db_session, nest.id, StageEnum.PRE, is_checked=False)
     await _create_checklist_status(
-        db_session, nest.id, StageEnum.CONTRACT, is_checked=True
+        db_session, nest.id, REGISTRY_ISSUE, ChecklistStatusEnum.SUCCESS
+    )
+    await _create_checklist_status(
+        db_session, nest.id, REGISTRY_ANALYZE, ChecklistStatusEnum.TODO
+    )
+    await _create_checklist_status(
+        db_session, nest.id, BROKERAGE_FEE, ChecklistStatusEnum.SUCCESS
     )
 
     response = await client_with_db.get(
@@ -314,7 +319,7 @@ async def test_get_checklist_progress_integration_filters_by_stage(
 
 
 @pytest.mark.asyncio
-async def test_get_checklist_progress_integration_empty_returns_zero(
+async def test_get_checklist_progress_integration_excludes_group_items(
     client_with_db: AsyncClient,
     db_session: AsyncSession,
 ) -> None:
@@ -327,22 +332,34 @@ async def test_get_checklist_progress_integration_empty_returns_zero(
         없음
 
     Exception:
-        AssertionError: 빈 체크리스트 응답이 예상과 다를 경우
+        AssertionError: 그룹 항목이 집계에 포함되는 경우
 
     Description:
-        ChecklistStatus가 없는 둥지 조회 시 total=0, checked=0, progress_percent=0을
-        반환하는지 확인합니다.
+        GROUP_KEYS(TRUST_LANDLORD 등)는 progress 집계에서 제외되고,
+        그 하위 항목(REGISTRY_ISSUE, REGISTRY_ANALYZE)만 total에 포함되는지 확인합니다.
     """
     user = await _create_user(db_session)
     nest = await _create_nest(db_session, user.id)
+
+    # 그룹 항목 (집계 제외)
+    await _create_checklist_status(
+        db_session, nest.id, TRUST_LANDLORD, ChecklistStatusEnum.SUCCESS
+    )
+    # 하위 항목 2개
+    await _create_checklist_status(
+        db_session, nest.id, REGISTRY_ISSUE, ChecklistStatusEnum.SUCCESS
+    )
+    await _create_checklist_status(
+        db_session, nest.id, REGISTRY_ANALYZE, ChecklistStatusEnum.TODO
+    )
 
     response = await client_with_db.get(_url(nest.id), headers=_auth_headers(user.id))
 
     assert response.status_code == 200
     data = response.json()["data"]
-    assert data["total"] == 0
-    assert data["checked"] == 0
-    assert data["progress_percent"] == 0
+    assert data["total"] == 2
+    assert data["checked"] == 1
+    assert data["progress_percent"] == 50
 
 
 @pytest.mark.asyncio
@@ -399,61 +416,3 @@ async def test_get_checklist_progress_integration_returns_404_for_nonexistent_ne
     )
 
     assert response.status_code == 404
-
-
-@pytest.mark.asyncio
-async def test_get_checklist_progress_integration_excludes_parent_items(
-    client_with_db: AsyncClient,
-    db_session: AsyncSession,
-) -> None:
-    """
-    Input:
-        client_with_db (AsyncClient): 실제 DB/Redis가 연동된 HTTP 테스트 클라이언트
-        db_session (AsyncSession): 테스트 롤백용 비동기 DB 세션
-
-    Output:
-        없음
-
-    Exception:
-        AssertionError: 부모 항목이 집계에 포함되는 경우
-
-    Description:
-        자식 항목을 가진 부모 항목은 집계에서 제외되고,
-        자식 항목만 total에 포함되는지 확인합니다.
-        부모 1개(checked) + 자식 2개(1 checked, 1 unchecked) 구성 시
-        total=2, checked=1이어야 합니다.
-    """
-    user = await _create_user(db_session)
-    nest = await _create_nest(db_session, user.id)
-
-    # 부모 항목 (자식이 있으므로 집계 제외 대상)
-    parent_status = await _create_checklist_status(
-        db_session, nest.id, StageEnum.PRE, is_checked=True, title="부모 항목"
-    )
-    parent_item_id = parent_status.item_id
-
-    # 자식 항목 2개
-    await _create_checklist_status(
-        db_session,
-        nest.id,
-        StageEnum.PRE,
-        is_checked=True,
-        title="자식 항목 1",
-        parent_id=parent_item_id,
-    )
-    await _create_checklist_status(
-        db_session,
-        nest.id,
-        StageEnum.PRE,
-        is_checked=False,
-        title="자식 항목 2",
-        parent_id=parent_item_id,
-    )
-
-    response = await client_with_db.get(_url(nest.id), headers=_auth_headers(user.id))
-
-    assert response.status_code == 200
-    data = response.json()["data"]
-    assert data["total"] == 2
-    assert data["checked"] == 1
-    assert data["progress_percent"] == 50

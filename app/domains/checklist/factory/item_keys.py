@@ -1,5 +1,7 @@
 """체크리스트 아이템 키 상수 정의."""
 
+from app.models.enums import StageEnum
+
 # ── 계약 전 (PRE) ──────────────────────────────────────────────────────────────
 
 INSURANCE_CHECK_DAGAGU = "INSURANCE_CHECK_DAGAGU"
@@ -92,3 +94,52 @@ FIXED_DATE = "FIXED_DATE"
 
 DEPOSIT_INSURANCE = "DEPOSIT_INSURANCE"
 """전세보증금 반환보증 (전세 전용)"""
+
+# ---------------------------------------------------------------------------
+# item_key → stage 매핑
+# ---------------------------------------------------------------------------
+
+# 하위 항목을 포함하는 그룹 키 — progress 집계에서 제외
+GROUP_KEYS: frozenset[str] = frozenset(
+    {
+        TRUST_LANDLORD,
+        ILLEGAL_BUILDING,
+        LANDLORD_VERIFY,
+        CONTRACT_UPLOAD,
+    }
+)
+
+ITEM_KEY_STAGE_MAP: dict[str, StageEnum] = {
+    # PRE
+    INSURANCE_CHECK_DAGAGU: StageEnum.PRE,
+    INSURANCE_CHECK_OTHERS: StageEnum.PRE,
+    TRUST_LANDLORD: StageEnum.PRE,
+    REGISTRY_ISSUE: StageEnum.PRE,
+    REGISTRY_ANALYZE: StageEnum.PRE,
+    EMPTY_JEONSE_DAGAGU: StageEnum.PRE,
+    EMPTY_JEONSE_YEONLIP: StageEnum.PRE,
+    EMPTY_JEONSE_APT_OFFICE: StageEnum.PRE,
+    ILLEGAL_BUILDING: StageEnum.PRE,
+    BUILDING_ISSUE: StageEnum.PRE,
+    BUILDING_ANALYZE: StageEnum.PRE,
+    # CONTRACT
+    REGISTRY_REISSUE: StageEnum.CONTRACT,
+    REGISTRY_RECHECK: StageEnum.CONTRACT,
+    BROKERAGE_FEE: StageEnum.CONTRACT,
+    BROKER_VERIFY: StageEnum.CONTRACT,
+    LANDLORD_VERIFY: StageEnum.CONTRACT,
+    PROXY_AUTHORIZATION: StageEnum.CONTRACT,
+    PROXY_SEAL_VERIFY: StageEnum.CONTRACT,
+    UNPAID_TAX: StageEnum.CONTRACT,
+    RESIDENT_CHECK: StageEnum.CONTRACT,
+    CONTRACT_UPLOAD: StageEnum.CONTRACT,
+    CONTRACT_CHECK: StageEnum.CONTRACT,
+    MANAGEMENT_FEE_CHECK: StageEnum.CONTRACT,
+    # POST
+    BALANCE_CHECK: StageEnum.POST,
+    PHOTO: StageEnum.POST,
+    LEASE_REPORT: StageEnum.POST,
+    MOVE_IN: StageEnum.POST,
+    FIXED_DATE: StageEnum.POST,
+    DEPOSIT_INSURANCE: StageEnum.POST,
+}

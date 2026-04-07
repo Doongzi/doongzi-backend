@@ -9,6 +9,7 @@ from httpx import AsyncClient
 from app.core.security import create_access_token
 from app.domains.checklist.exceptions import ChecklistStatusNotFoundException
 from app.domains.nest.exceptions import NestNotFoundException, NestPermissionException
+from app.models.enums import ChecklistStatusEnum
 
 
 # ---------------------------------------------------------------------------
@@ -60,23 +61,22 @@ async def test_toggle_checklist_returns_200(client: AsyncClient) -> None:
         AssertionError: 응답 코드 또는 데이터 구조가 예상과 다를 경우
 
     Description:
-        서비스가 정상 반환 시 200과 item_id, is_checked를 응답하는지 확인합니다.
+        서비스가 정상 반환 시 200과 status_id, status를 응답하는지 확인합니다.
     """
     nest_id = uuid.uuid4()
     status_id = uuid.uuid4()
-    item_id = 1
 
     with patch(_SERVICE_PATH, new_callable=AsyncMock) as mock_svc:
-        mock_svc.return_value = [(item_id, True)]
+        mock_svc.return_value = [(status_id, ChecklistStatusEnum.SUCCESS)]
         response = await client.patch(
             _url(nest_id, status_id),
-            json={"is_checked": True},
+            json={"status": "SUCCESS"},
             headers=_auth_headers(),
         )
 
     assert response.status_code == 200
     data = response.json()["data"]
-    assert data["updated"] == [{"item_id": item_id, "is_checked": True}]
+    assert data["updated"] == [{"status_id": str(status_id), "status": "SUCCESS"}]
     mock_svc.assert_awaited_once()
 
 
@@ -95,17 +95,17 @@ async def test_toggle_checklist_passes_correct_args_to_service(
         AssertionError: 서비스 호출 인자가 예상과 다를 경우
 
     Description:
-        라우터가 nest_id, status_id, user_id, is_checked를 올바르게 서비스에 전달하는지 확인합니다.
+        라우터가 nest_id, status_id, user_id, status를 올바르게 서비스에 전달하는지 확인합니다.
     """
     nest_id = uuid.uuid4()
     user_id = uuid.uuid4()
     status_id = uuid.uuid4()
 
     with patch(_SERVICE_PATH, new_callable=AsyncMock) as mock_svc:
-        mock_svc.return_value = [(1, False)]
+        mock_svc.return_value = [(status_id, ChecklistStatusEnum.TODO)]
         await client.patch(
             _url(nest_id, status_id),
-            json={"is_checked": False},
+            json={"status": "TODO"},
             headers=_auth_headers(user_id),
         )
 
@@ -113,7 +113,7 @@ async def test_toggle_checklist_passes_correct_args_to_service(
     assert kwargs["nest_id"] == nest_id
     assert kwargs["user_id"] == user_id
     assert kwargs["status_id"] == status_id
-    assert kwargs["is_checked"] is False
+    assert kwargs["status"] == ChecklistStatusEnum.TODO
 
 
 @pytest.mark.asyncio
@@ -133,7 +133,7 @@ async def test_toggle_checklist_returns_401_without_token(client: AsyncClient) -
     """
     response = await client.patch(
         _url(uuid.uuid4(), uuid.uuid4()),
-        json={"is_checked": True},
+        json={"status": "SUCCESS"},
     )
 
     assert response.status_code == 401
@@ -161,7 +161,7 @@ async def test_toggle_checklist_returns_404_when_nest_not_found(
         mock_svc.side_effect = NestNotFoundException()
         response = await client.patch(
             _url(uuid.uuid4(), uuid.uuid4()),
-            json={"is_checked": True},
+            json={"status": "SUCCESS"},
             headers=_auth_headers(),
         )
 
@@ -191,7 +191,7 @@ async def test_toggle_checklist_returns_403_when_permission_denied(
         mock_svc.side_effect = NestPermissionException()
         response = await client.patch(
             _url(uuid.uuid4(), uuid.uuid4()),
-            json={"is_checked": True},
+            json={"status": "SUCCESS"},
             headers=_auth_headers(),
         )
 
@@ -221,7 +221,7 @@ async def test_toggle_checklist_returns_404_when_item_not_found(
         mock_svc.side_effect = ChecklistStatusNotFoundException()
         response = await client.patch(
             _url(uuid.uuid4(), uuid.uuid4()),
-            json={"is_checked": True},
+            json={"status": "SUCCESS"},
             headers=_auth_headers(),
         )
 

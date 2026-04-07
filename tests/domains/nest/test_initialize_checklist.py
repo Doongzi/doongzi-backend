@@ -229,7 +229,7 @@ async def test_todo_status_for_non_prerequisite_items(db_session: AsyncSession):
     assert status_by_key[BUILDING_ISSUE].status == ChecklistStatusEnum.TODO
 
 
-async def test_all_statuses_unchecked(db_session: AsyncSession):
+async def test_all_statuses_not_success(db_session: AsyncSession):
     """
     Input:
         db_session (AsyncSession): 테스트 롤백용 비동기 DB 세션
@@ -241,15 +241,18 @@ async def test_all_statuses_unchecked(db_session: AsyncSession):
         없음
 
     Description:
-        생성된 모든 ChecklistStatus의 is_checked가 False인지 확인합니다.
+        초기화 직후 모든 ChecklistStatus의 status가 SUCCESS가 아닌지 확인합니다.
+        (LOCKED 또는 TODO 상태여야 합니다)
     """
+    from app.models.enums import ChecklistStatusEnum
+
     user = await _create_user(db_session)
     pt = await _create_property_type(db_session)
     nest = await _create_nest(db_session, user.id, pt.id)
 
     statuses = await initialize_checklist_for_nest(db_session, nest.id, _make_context())
 
-    assert all(s.is_checked is False for s in statuses)
+    assert all(s.status != ChecklistStatusEnum.SUCCESS for s in statuses)
 
 
 async def test_initialize_duplicate_raises_conflict(db_session: AsyncSession):
