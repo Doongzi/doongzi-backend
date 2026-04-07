@@ -19,10 +19,10 @@ depends_on: Union[str, Sequence[str], None] = None
 
 # 신규 item_key → 선행 item_key (없으면 None, 초기 상태 TODO)
 NEW_ITEM_KEYS: dict[str, str | None] = {
-    "REGISTRY_REANALIZE": "REGISTRY_REISSUE",
+    "REGISTRY_REANALYZE": "REGISTRY_REISSUE",
     "CONTRACT_ANALYZE": "CONTRACT_UPLOAD",
     "REGISTRY_FINAL_ISSUE": None,
-    "REGISTRY_FINAL_ANALIZE": "REGISTRY_FINAL_ISSUE",
+    "REGISTRY_FINAL_ANALYZE": "REGISTRY_FINAL_ISSUE",
 }
 
 

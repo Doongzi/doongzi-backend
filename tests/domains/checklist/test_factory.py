@@ -26,10 +26,10 @@ from app.domains.checklist.factory.item_keys import (
     PROXY_AUTHORIZATION,
     PROXY_SEAL_VERIFY,
     REGISTRY_ANALYZE,
-    REGISTRY_FINAL_ANALIZE,
+    REGISTRY_FINAL_ANALYZE,
     REGISTRY_FINAL_ISSUE,
     REGISTRY_ISSUE,
-    REGISTRY_REANALIZE,
+    REGISTRY_REANALYZE,
     REGISTRY_RECHECK,
     REGISTRY_REISSUE,
     RESIDENT_CHECK,
@@ -56,7 +56,7 @@ BASE_COMMON_KEYS = {
     # CONTRACT
     REGISTRY_RECHECK,
     REGISTRY_REISSUE,
-    REGISTRY_REANALIZE,
+    REGISTRY_REANALYZE,
     BROKERAGE_FEE,
     BROKER_VERIFY,
     LANDLORD_VERIFY,
@@ -70,7 +70,7 @@ BASE_COMMON_KEYS = {
     # POST
     BALANCE_CHECK,
     REGISTRY_FINAL_ISSUE,
-    REGISTRY_FINAL_ANALIZE,
+    REGISTRY_FINAL_ANALYZE,
     PHOTO,
 }
 
@@ -301,7 +301,7 @@ class TestNewKeys:
             address_road=_SEOUL,
         )
         keys = set(build_checklist_keys(ctx))
-        assert REGISTRY_REANALIZE in keys
+        assert REGISTRY_REANALYZE in keys
 
     def test_contract_analyze_always_present(self):
         ctx = NestContext(
@@ -334,10 +334,10 @@ class TestNewKeys:
             address_road=_COUNTY,
         )
         keys = set(build_checklist_keys(ctx))
-        assert REGISTRY_FINAL_ANALIZE in keys
+        assert REGISTRY_FINAL_ANALYZE in keys
 
     def test_new_keys_in_correct_order(self):
-        """신규 키의 파이프라인 순서: RECHECK → REISSUE → REANALIZE, CONTRACT_CHECK → UPLOAD → ANALYZE, BALANCE_CHECK → FINAL_ISSUE → FINAL_ANALIZE."""
+        """신규 키의 파이프라인 순서: RECHECK → REISSUE → REANALYZE, CONTRACT_CHECK → UPLOAD → ANALYZE, BALANCE_CHECK → FINAL_ISSUE → FINAL_ANALYZE."""
         ctx = NestContext(
             property_type=PropertyTypeEnum.APARTMENT,
             contract_type=ContractTypeEnum.JEONSE,
@@ -347,10 +347,10 @@ class TestNewKeys:
         )
         keys = build_checklist_keys(ctx)
         idx = {k: i for i, k in enumerate(keys)}
-        assert idx[REGISTRY_RECHECK] < idx[REGISTRY_REISSUE] < idx[REGISTRY_REANALIZE]
+        assert idx[REGISTRY_RECHECK] < idx[REGISTRY_REISSUE] < idx[REGISTRY_REANALYZE]
         assert idx[CONTRACT_CHECK] < idx[CONTRACT_UPLOAD] < idx[CONTRACT_ANALYZE]
         assert (
-            idx[BALANCE_CHECK] < idx[REGISTRY_FINAL_ISSUE] < idx[REGISTRY_FINAL_ANALIZE]
+            idx[BALANCE_CHECK] < idx[REGISTRY_FINAL_ISSUE] < idx[REGISTRY_FINAL_ANALYZE]
         )
 
 
@@ -370,13 +370,13 @@ class TestPrerequisiteMap:
         assert PREREQUISITE_MAP[BUILDING_ANALYZE] == BUILDING_ISSUE
 
     def test_registry_reanalize_requires_registry_reissue(self):
-        assert PREREQUISITE_MAP[REGISTRY_REANALIZE] == REGISTRY_REISSUE
+        assert PREREQUISITE_MAP[REGISTRY_REANALYZE] == REGISTRY_REISSUE
 
     def test_contract_analyze_requires_contract_upload(self):
         assert PREREQUISITE_MAP[CONTRACT_ANALYZE] == CONTRACT_UPLOAD
 
     def test_registry_final_analize_requires_registry_final_issue(self):
-        assert PREREQUISITE_MAP[REGISTRY_FINAL_ANALIZE] == REGISTRY_FINAL_ISSUE
+        assert PREREQUISITE_MAP[REGISTRY_FINAL_ANALYZE] == REGISTRY_FINAL_ISSUE
 
     def test_no_self_reference(self):
         """어떤 항목도 자기 자신을 선행 조건으로 가질 수 없다."""
@@ -455,7 +455,7 @@ class TestInitialStatus:
             address_road=_SEOUL,
         )
         statuses = self._build_initial_statuses(ctx)
-        assert statuses[REGISTRY_REANALIZE] == "LOCKED"
+        assert statuses[REGISTRY_REANALYZE] == "LOCKED"
 
     def test_contract_analyze_initially_locked(self):
         ctx = NestContext(
@@ -477,7 +477,7 @@ class TestInitialStatus:
             address_road=_SEOUL,
         )
         statuses = self._build_initial_statuses(ctx)
-        assert statuses[REGISTRY_FINAL_ANALIZE] == "LOCKED"
+        assert statuses[REGISTRY_FINAL_ANALYZE] == "LOCKED"
 
     def test_registry_final_issue_initially_todo(self):
         """REGISTRY_FINAL_ISSUE는 선행 조건이 없으므로 TODO이어야 한다."""

@@ -1,5 +1,7 @@
 import uuid
 
+from typing import Literal
+
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.models.enums import (
@@ -78,8 +80,8 @@ class ChecklistToggleRequest(BaseModel):
         - TODO ↔ SUCCESS 전환만 허용합니다. LOCKED 상태는 직접 지정할 수 없습니다.
     """
 
-    status: ChecklistStatusEnum = Field(
-        ..., description="변경할 진행 상태 (TODO 또는 SUCCESS)"
+    status: Literal[ChecklistStatusEnum.TODO, ChecklistStatusEnum.SUCCESS] = Field(
+        ..., description="변경할 진행 상태 (TODO 또는 SUCCESS만 허용, LOCKED 직접 지정 불가)"
     )
 
 
