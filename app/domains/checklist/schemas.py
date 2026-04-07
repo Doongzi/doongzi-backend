@@ -73,28 +73,6 @@ class LLMReportData(BaseModel):
     created_at: datetime
 
 
-class ChecklistItemData(BaseModel):
-    """
-    체크리스트 항목 응답 스키마입니다.
-
-    Description:
-        - GET /nests/{nestId}/checklist 응답의 중첩 item 필드에 사용합니다.
-    """
-
-    model_config = ConfigDict(from_attributes=True)
-
-    id: int = Field(..., description="체크리스트 항목 ID")
-    parent_id: int | None = Field(
-        None, description="부모 그룹 항목 ID. NULL이면 최상위 항목"
-    )
-    stage: StageEnum = Field(..., description="단계 (PRE/CONTRACT/POST)")
-    title: str = Field(..., description="항목 제목")
-    content: dict[str, Any] = Field(..., description="항목 상세 내용")
-    priority: PriorityEnum = Field(
-        ..., description="중요도 (REQUIRED/RECOMMENDED/OPTIONAL)"
-    )
-
-
 class ChecklistStatusData(BaseModel):
     """
     체크리스트 진행 상황 응답 스키마입니다.

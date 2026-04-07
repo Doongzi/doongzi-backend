@@ -1,7 +1,7 @@
 """remove_input_snapshot_from_llm_report
 
 Revision ID: 13411b94aaf0
-Revises: d4b7c6e5f8a1
+Revises: g8b9c0d1e2f3
 Create Date: 2026-04-06 03:56:11.969576
 
 """
@@ -14,7 +14,7 @@ from sqlalchemy.dialects import postgresql
 
 # revision identifiers, used by Alembic.
 revision: str = "13411b94aaf0"
-down_revision: Union[str, Sequence[str], None] = "d4b7c6e5f8a1"
+down_revision: Union[str, Sequence[str], None] = "g8b9c0d1e2f3"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 
