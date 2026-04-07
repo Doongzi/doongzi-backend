@@ -51,12 +51,12 @@ class ChecklistStatus(Base, TimestampMixin):
     )
     # 팩토리 파이프라인 기반 항목 식별 키. 마이그레이션 기간 동안 nullable 허용.
     item_key: Mapped[str | None] = mapped_column(String(50), nullable=True)
-    # 체크리스트 진행 상태. 마이그레이션 기간 동안 nullable 허용.
-    status: Mapped[ChecklistStatusEnum | None] = mapped_column(
-        Enum(ChecklistStatusEnum, native_enum=False, length=10), nullable=True
+    # 체크리스트 진행 상태.
+    status: Mapped[ChecklistStatusEnum] = mapped_column(
+        Enum(ChecklistStatusEnum, native_enum=False, length=10),
+        default=ChecklistStatusEnum.TODO,
+        server_default=f"'{ChecklistStatusEnum.TODO.value}'",
     )
-
-    is_checked: Mapped[bool] = mapped_column(default=False, server_default="false")
 
     # 특정 체크리스트 상태에 속한 둥지 정보 (양방향)
     nest: Mapped["Nest"] = relationship(back_populates="statuses")

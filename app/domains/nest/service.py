@@ -217,7 +217,6 @@ async def initialize_checklist_for_nest(
                 if PREREQUISITE_MAP.get(key) in keys_set
                 else ChecklistStatusEnum.TODO
             ),
-            is_checked=False,
         )
         for key in keys
     ]
