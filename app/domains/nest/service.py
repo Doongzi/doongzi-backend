@@ -210,7 +210,6 @@ async def initialize_checklist_for_nest(
     statuses = [
         ChecklistStatus(
             nest_id=nest_id,
-            item_id=None,
             item_key=key,
             status=(
                 ChecklistStatusEnum.LOCKED
