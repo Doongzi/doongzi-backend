@@ -251,3 +251,85 @@ async def test_toggle_checklist_returns_422_without_body(client: AsyncClient) ->
     )
 
     assert response.status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_toggle_checklist_cascade_returns_multiple_updated(
+    client: AsyncClient,
+) -> None:
+    """
+    Input:
+        client (AsyncClient): Redis 의존성이 교체된 HTTP 테스트 클라이언트
+
+    Output:
+        없음
+
+    Exception:
+        AssertionError: updated 배열 크기 또는 내용이 예상과 다를 경우
+
+    Description:
+        서비스가 cascade로 여러 항목을 반환할 때 라우터가 전체 목록을 응답하는지 확인합니다.
+        (예: REGISTRY_ISSUE SUCCESS → REGISTRY_ANALYZE, INSURANCE_CHECK_OTHERS 잠금 해제)
+    """
+    nest_id = uuid.uuid4()
+    status_id = uuid.uuid4()
+    dep_id_1 = uuid.uuid4()
+    dep_id_2 = uuid.uuid4()
+
+    with patch(_SERVICE_PATH, new_callable=AsyncMock) as mock_svc:
+        mock_svc.return_value = [
+            (status_id, ChecklistStatusEnum.SUCCESS),
+            (dep_id_1, ChecklistStatusEnum.TODO),
+            (dep_id_2, ChecklistStatusEnum.TODO),
+        ]
+        response = await client.patch(
+            _url(nest_id, status_id),
+            json={"status": "SUCCESS"},
+            headers=_auth_headers(),
+        )
+
+    assert response.status_code == 200
+    updated = response.json()["data"]["updated"]
+    assert len(updated) == 3
+    assert {"status_id": str(status_id), "status": "SUCCESS"} in updated
+    assert {"status_id": str(dep_id_1), "status": "TODO"} in updated
+    assert {"status_id": str(dep_id_2), "status": "TODO"} in updated
+
+
+@pytest.mark.asyncio
+async def test_toggle_checklist_cascade_relock_returns_locked_deps(
+    client: AsyncClient,
+) -> None:
+    """
+    Input:
+        client (AsyncClient): Redis 의존성이 교체된 HTTP 테스트 클라이언트
+
+    Output:
+        없음
+
+    Exception:
+        AssertionError: updated 배열에 LOCKED 항목이 없을 경우
+
+    Description:
+        서비스가 cascade 재잠금 결과를 반환할 때 라우터가 전체 목록을 응답하는지 확인합니다.
+        (예: REGISTRY_ISSUE TODO 복원 → REGISTRY_ANALYZE, INSURANCE_CHECK_OTHERS 재잠금)
+    """
+    nest_id = uuid.uuid4()
+    status_id = uuid.uuid4()
+    dep_id = uuid.uuid4()
+
+    with patch(_SERVICE_PATH, new_callable=AsyncMock) as mock_svc:
+        mock_svc.return_value = [
+            (status_id, ChecklistStatusEnum.TODO),
+            (dep_id, ChecklistStatusEnum.LOCKED),
+        ]
+        response = await client.patch(
+            _url(nest_id, status_id),
+            json={"status": "TODO"},
+            headers=_auth_headers(),
+        )
+
+    assert response.status_code == 200
+    updated = response.json()["data"]["updated"]
+    assert len(updated) == 2
+    assert {"status_id": str(dep_id), "status": "LOCKED"} in updated
