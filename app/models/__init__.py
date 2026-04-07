@@ -17,7 +17,7 @@ from .enums import (
 )
 
 from .user import User, Issue
-from .nest import Nest, PropertyType, TypeItemMapping
+from .nest import Nest, PropertyType
 from .checklist import ChecklistItem, ChecklistStatus
 from .analysis import File, LLMReport
 from .price import TradePrice, UnderwaterRiskReport
@@ -47,7 +47,6 @@ __all__ = [
     "Issue",
     "Nest",
     "PropertyType",
-    "TypeItemMapping",
     "ChecklistItem",
     "ChecklistStatus",
     "File",

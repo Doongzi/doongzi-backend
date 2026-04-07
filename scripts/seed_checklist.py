@@ -2,15 +2,13 @@
 체크리스트 마스터 데이터 시드 스크립트
 
 삽입 대상:
-  1. PropertyType       - 주택 유형 5종
-  2. ChecklistItem      - 마스터 체크리스트 항목 (CSV: references/checklist_items.csv)
-  3. TypeItemMapping    - PropertyType × ChecklistItem N:N 연결 테이블
-  4. ChecklistStatus    - ChecklistStatus가 없는 기존 둥지 초기화
+  1. PropertyType    - 주택 유형 5종
+  2. ChecklistItem   - 마스터 체크리스트 항목 (CSV: references/checklist_items.csv)
+  3. ChecklistStatus - ChecklistStatus가 없는 기존 둥지 초기화 (팩토리 파이프라인)
 
 멱등성:
   - PropertyType   : code 기준 upsert
   - ChecklistItem  : title + stage 기준으로 이미 존재하면 건너뜀
-  - TypeItemMapping: type_id + item_id 기준으로 이미 존재하면 건너뜀
   - ChecklistStatus: 이미 존재하는 둥지는 건너뜀
 
 실행:
@@ -19,12 +17,19 @@
 
 import asyncio
 from dataclasses import dataclass, field
-from sqlalchemy import select, tuple_
+from sqlalchemy import select
 
 from app.db.session import async_session_factory
+from app.domains.checklist.factory import NestContext, build_checklist_keys
+from app.domains.checklist.factory.pipeline import PREREQUISITE_MAP
 from app.models.checklist import ChecklistItem, ChecklistStatus
-from app.models.enums import PriorityEnum, PropertyTypeEnum, StageEnum
-from app.models.nest import Nest, PropertyType, TypeItemMapping
+from app.models.enums import (
+    ChecklistStatusEnum,
+    PriorityEnum,
+    PropertyTypeEnum,
+    StageEnum,
+)
+from app.models.nest import Nest, PropertyType
 
 # ---------------------------------------------------------------------------
 # PropertyType 시드
@@ -903,44 +908,16 @@ async def main() -> None:
                     f"  [ChecklistItem] parent_id 설정: {seed.key} → {seed.parent_key}"
                 )
 
-        await session.flush()
-
-        # 4. TypeItemMapping 삽입
-        #    applies_to=None → 전체 주택 유형에 매핑
-        mapping_pairs: list[tuple[int, int]] = []
-
-        for seed in ITEM_SEEDS:
-            targets = (
-                seed.applies_to
-                if seed.applies_to is not None
-                else list(PropertyTypeEnum)
-            )
-            item_id = item_id_by_key[seed.key]
-            for code in targets:
-                mapping_pairs.append((type_id_by_code[code], item_id))
-
-        # 이미 존재하는 매핑 조회
-        existing_result = await session.execute(
-            select(TypeItemMapping.type_id, TypeItemMapping.item_id).where(
-                tuple_(TypeItemMapping.type_id, TypeItemMapping.item_id).in_(
-                    mapping_pairs
-                )
-            )
-        )
-        existing_pairs: set[tuple[int, int]] = {
-            (r.type_id, r.item_id) for r in existing_result
-        }
-
-        new_count = 0
-        for type_id, item_id in mapping_pairs:
-            if (type_id, item_id) not in existing_pairs:
-                session.add(TypeItemMapping(type_id=type_id, item_id=item_id))
-                new_count += 1
-
         await session.commit()
 
-        # 5. 기존 둥지 중 ChecklistStatus가 없는 둥지 초기화
-        nests = (await session.scalars(select(Nest))).all()
+        # 4. 기존 둥지 중 ChecklistStatus가 없는 둥지 초기화 (팩토리 파이프라인)
+        from sqlalchemy.orm import selectinload
+
+        nests = (
+            await session.scalars(
+                select(Nest).options(selectinload(Nest.property_type))
+            )
+        ).all()
         checklist_init_count = 0
         for nest in nests:
             existing_status = await session.scalar(
@@ -951,23 +928,32 @@ async def main() -> None:
             if existing_status is not None:
                 continue
 
-            nest_mappings = (
-                await session.scalars(
-                    select(TypeItemMapping).where(
-                        TypeItemMapping.type_id == nest.type_id
-                    )
-                )
-            ).all()
-            if not nest_mappings:
-                print(f"  [경고] 둥지 {nest.id} — TypeItemMapping 없음, 건너뜀")
+            if nest.property_type is None:
+                print(f"  [경고] 둥지 {nest.id} — property_type 없음, 건너뜀")
                 continue
 
+            ctx = NestContext(
+                property_type=nest.property_type.code,
+                contract_type=nest.contract_type,
+                deposit=nest.deposit // 10_000,
+                rent=nest.rent // 10_000,
+                address_road=nest.address_road,
+            )
+            keys = build_checklist_keys(ctx)
+            keys_set = set(keys)
             session.add_all(
                 [
                     ChecklistStatus(
-                        nest_id=nest.id, item_id=m.item_id, is_checked=False
+                        nest_id=nest.id,
+                        item_key=key,
+                        status=(
+                            ChecklistStatusEnum.LOCKED
+                            if PREREQUISITE_MAP.get(key) in keys_set
+                            else ChecklistStatusEnum.TODO
+                        ),
+                        is_checked=False,
                     )
-                    for m in nest_mappings
+                    for key in keys
                 ]
             )
             checklist_init_count += 1
@@ -976,8 +962,6 @@ async def main() -> None:
 
         print("\n시드 완료")
         print(f"  ChecklistItem 총 항목 수 : {len(ITEM_SEEDS)}개")
-        print(f"  TypeItemMapping 신규 생성: {new_count}건")
-        print(f"  TypeItemMapping 총 매핑 수: {len(mapping_pairs)}건")
         print(f"  ChecklistStatus 초기화 둥지: {checklist_init_count}개")
 
 
