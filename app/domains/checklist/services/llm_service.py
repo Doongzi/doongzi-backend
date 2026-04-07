@@ -15,11 +15,18 @@ import logging
 import uuid
 from typing import Any
 
+import openai
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
-from app.domains.checklist.exceptions import FileNotFoundException, OcrNotReadyException
+from app.domains.checklist.exceptions import (
+    FileNotFoundException,
+    LLMAPIException,
+    LLMRateLimitException,
+    LLMResponseParseException,
+    OcrNotReadyException,
+)
 from app.domains.checklist.llm.client import get_llm_client
 from app.domains.checklist.schemas import LLMReportData
 from app.domains.nest.exceptions import NestNotFoundException, NestPermissionException
@@ -521,14 +528,25 @@ async def analyze_registry_with_llm(
     compressed = _compress_ocr_json(file.ocr_text)
     messages = _build_messages(compressed)
 
-    response = await client.chat.completions.create(
-        model=settings.LLM_MODEL,
-        messages=messages,
-        temperature=0,
-        response_format={"type": "json_object"},
-    )
+    try:
+        response = await client.chat.completions.create(
+            model=settings.LLM_MODEL,
+            messages=messages,
+            temperature=0,
+            response_format={"type": "json_object"},
+        )
+    except openai.RateLimitError as e:
+        logger.warning("LLM rate limit exceeded: %s", e)
+        raise LLMRateLimitException()
+    except openai.APIError as e:
+        logger.error("LLM API error: %s", e)
+        raise LLMAPIException()
 
-    output_report = json.loads(response.choices[0].message.content or "{}")
+    try:
+        output_report = json.loads(response.choices[0].message.content or "{}")
+    except json.JSONDecodeError as e:
+        logger.error("LLM response parse error: %s", e)
+        raise LLMResponseParseException()
     summary: dict[str, Any] | None = output_report.get("사용자안내") or None
 
     report = LLMReport(
