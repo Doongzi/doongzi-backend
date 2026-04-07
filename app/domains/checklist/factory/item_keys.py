@@ -39,11 +39,14 @@ BUILDING_ANALYZE = "BUILDING_ANALYZE"
 
 # ── 계약 중 (CONTRACT) ─────────────────────────────────────────────────────────
 
-REGISTRY_REISSUE = "REGISTRY_REISSUE"
-"""등기부등본 재발급 (공통)"""
-
 REGISTRY_RECHECK = "REGISTRY_RECHECK"
-"""등기부등본 재확인 (공통, REGISTRY_REISSUE 이후)"""
+"""등기부등본 한 번 더 확인하기 (그룹)"""
+
+REGISTRY_REISSUE = "REGISTRY_REISSUE"
+"""등기부등본 재발급 (REGISTRY_RECHECK 하위)"""
+
+REGISTRY_REANALIZE = "REGISTRY_REANALIZE"
+"""등기부등본 변경사항 확인 (REGISTRY_RECHECK 하위)"""
 
 BROKERAGE_FEE = "BROKERAGE_FEE"
 """중개 수수료 확인"""
@@ -66,11 +69,14 @@ UNPAID_TAX = "UNPAID_TAX"
 RESIDENT_CHECK = "RESIDENT_CHECK"
 """선순위 세입자 확인 (단독·다가구 전용)"""
 
-CONTRACT_UPLOAD = "CONTRACT_UPLOAD"
-"""계약서 초안 검토 (그룹)"""
-
 CONTRACT_CHECK = "CONTRACT_CHECK"
-"""독소조항·특약 확인 (CONTRACT_UPLOAD 하위)"""
+"""계약서 검토·분석 (그룹)"""
+
+CONTRACT_UPLOAD = "CONTRACT_UPLOAD"
+"""계약서 업로드 (CONTRACT_CHECK 하위)"""
+
+CONTRACT_ANALYZE = "CONTRACT_ANALYZE"
+"""계약서 분석 (CONTRACT_CHECK 하위)"""
 
 MANAGEMENT_FEE_CHECK = "MANAGEMENT_FEE_CHECK"
 """관리비 내역 확인"""
@@ -78,7 +84,13 @@ MANAGEMENT_FEE_CHECK = "MANAGEMENT_FEE_CHECK"
 # ── 계약 후 (POST) ─────────────────────────────────────────────────────────────
 
 BALANCE_CHECK = "BALANCE_CHECK"
-"""잔금 전 최종 점검 (공통)"""
+"""잔금 전 최종 점검 (그룹)"""
+
+REGISTRY_FINAL_ISSUE = "REGISTRY_FINAL_ISSUE"
+"""등기부등본 최종 발급 (BALANCE_CHECK 하위)"""
+
+REGISTRY_FINAL_ANALIZE = "REGISTRY_FINAL_ANALIZE"
+"""등기부등본 최종 확인 (BALANCE_CHECK 하위)"""
 
 PHOTO = "PHOTO"
 """입주 전 사진 촬영 (공통)"""
@@ -104,8 +116,10 @@ GROUP_KEYS: frozenset[str] = frozenset(
     {
         TRUST_LANDLORD,
         ILLEGAL_BUILDING,
+        REGISTRY_RECHECK,
         LANDLORD_VERIFY,
-        CONTRACT_UPLOAD,
+        CONTRACT_CHECK,
+        BALANCE_CHECK,
     }
 )
 
@@ -123,8 +137,9 @@ ITEM_KEY_STAGE_MAP: dict[str, StageEnum] = {
     BUILDING_ISSUE: StageEnum.PRE,
     BUILDING_ANALYZE: StageEnum.PRE,
     # CONTRACT
-    REGISTRY_REISSUE: StageEnum.CONTRACT,
     REGISTRY_RECHECK: StageEnum.CONTRACT,
+    REGISTRY_REISSUE: StageEnum.CONTRACT,
+    REGISTRY_REANALIZE: StageEnum.CONTRACT,
     BROKERAGE_FEE: StageEnum.CONTRACT,
     BROKER_VERIFY: StageEnum.CONTRACT,
     LANDLORD_VERIFY: StageEnum.CONTRACT,
@@ -132,11 +147,14 @@ ITEM_KEY_STAGE_MAP: dict[str, StageEnum] = {
     PROXY_SEAL_VERIFY: StageEnum.CONTRACT,
     UNPAID_TAX: StageEnum.CONTRACT,
     RESIDENT_CHECK: StageEnum.CONTRACT,
-    CONTRACT_UPLOAD: StageEnum.CONTRACT,
     CONTRACT_CHECK: StageEnum.CONTRACT,
+    CONTRACT_UPLOAD: StageEnum.CONTRACT,
+    CONTRACT_ANALYZE: StageEnum.CONTRACT,
     MANAGEMENT_FEE_CHECK: StageEnum.CONTRACT,
     # POST
     BALANCE_CHECK: StageEnum.POST,
+    REGISTRY_FINAL_ISSUE: StageEnum.POST,
+    REGISTRY_FINAL_ANALIZE: StageEnum.POST,
     PHOTO: StageEnum.POST,
     LEASE_REPORT: StageEnum.POST,
     MOVE_IN: StageEnum.POST,
