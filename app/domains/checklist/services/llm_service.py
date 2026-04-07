@@ -34,6 +34,7 @@ logger = logging.getLogger("checklist.llm.service")
 # OCR JSON 전처리
 # ────────────────────────────────────────────────────────────────
 
+
 def _compress_cell(cell: dict, row_status: str) -> dict | None:
     text_active = cell.get("text_active", "").strip()
     text_canceled = cell.get("text_canceled", "").strip()
@@ -68,13 +69,17 @@ def _compress_ocr_json(ocr_json: dict) -> dict:
                     compressed_data[col_name] = value
 
             if compressed_data:
-                compressed_rows.append({"row_status": row_status, "data": compressed_data})
+                compressed_rows.append(
+                    {"row_status": row_status, "data": compressed_data}
+                )
 
         if compressed_rows:
-            compressed_sections.append({
-                "section": {"name": section["section"]["name"]},
-                "rows": compressed_rows,
-            })
+            compressed_sections.append(
+                {
+                    "section": {"name": section["section"]["name"]},
+                    "rows": compressed_rows,
+                }
+            )
 
     return {
         "document_id": ocr_json.get("document_id"),
@@ -85,6 +90,7 @@ def _compress_ocr_json(ocr_json: dict) -> dict:
 # ────────────────────────────────────────────────────────────────
 # 등기부 유형 판별
 # ────────────────────────────────────────────────────────────────
+
 
 def _detect_registry_type(ocr_json: dict) -> str:
     섹션명목록 = {s["section"]["name"] for s in ocr_json.get("sections", [])}
@@ -421,6 +427,7 @@ _SCHEMA_MAP = {
 # 프롬프트 구성
 # ────────────────────────────────────────────────────────────────
 
+
 def _build_messages(ocr_json: dict) -> list[dict]:
     등기부유형 = _detect_registry_type(ocr_json)
     출력스키마 = _SCHEMA_MAP[등기부유형]
@@ -458,6 +465,7 @@ def _build_messages(ocr_json: dict) -> list[dict]:
 # ────────────────────────────────────────────────────────────────
 # 서비스
 # ────────────────────────────────────────────────────────────────
+
 
 async def analyze_registry_with_llm(
     db: AsyncSession,

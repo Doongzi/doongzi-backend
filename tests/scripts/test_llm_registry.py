@@ -27,7 +27,9 @@ from app.models.enums import (
 from app.models.nest import Nest, PropertyType
 from app.models.user import User
 
-FIXTURE_PATH = Path(__file__).parent.parent / "clients" / "fixtures" / "registry" / "ocr_text.json"
+FIXTURE_PATH = (
+    Path(__file__).parent.parent / "clients" / "fixtures" / "registry" / "ocr_text.json"
+)
 
 SEED_EMAIL = "llm-test@example.com"
 SEED_PASSWORD = "Test1234!"
@@ -118,7 +120,9 @@ async def main() -> None:
     print(f"report_id : {report.id}")
     print(f"ai_model  : {report.ai_model}")
     print(f"summary   : {report.summary}")
-    print(f"output_report:\n{json.dumps(report.output_report, ensure_ascii=False, indent=2)}")
+    print(
+        f"output_report:\n{json.dumps(report.output_report, ensure_ascii=False, indent=2)}"
+    )
 
 
 if __name__ == "__main__":
