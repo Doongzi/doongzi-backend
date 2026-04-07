@@ -62,7 +62,7 @@ class LLMReportData(BaseModel):
     nest_id: uuid.UUID | None
     file_id: uuid.UUID | None
     output_report: dict[str, Any]
-    summary: str | None
+    summary: dict[str, Any] | None
     ai_model: str
     created_at: datetime
 
