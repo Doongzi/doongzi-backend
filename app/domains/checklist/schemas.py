@@ -81,7 +81,8 @@ class ChecklistToggleRequest(BaseModel):
     """
 
     status: Literal[ChecklistStatusEnum.TODO, ChecklistStatusEnum.SUCCESS] = Field(
-        ..., description="변경할 진행 상태 (TODO 또는 SUCCESS만 허용, LOCKED 직접 지정 불가)"
+        ...,
+        description="변경할 진행 상태 (TODO 또는 SUCCESS만 허용, LOCKED 직접 지정 불가)",
     )
 
 
