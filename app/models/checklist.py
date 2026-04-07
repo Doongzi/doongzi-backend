@@ -5,7 +5,7 @@ from sqlalchemy import String, ForeignKey, Enum, text
 from sqlalchemy.dialects.postgresql import UUID, JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
-from .enums import StageEnum, PriorityEnum
+from .enums import ChecklistStatusEnum, PriorityEnum, StageEnum
 from .base import TimestampMixin, Base
 
 # Nest 모델과의 순환 참조를 방지하기 위한 설정
@@ -47,6 +47,12 @@ class ChecklistStatus(Base, TimestampMixin):
     # 마스터 체크리스트 항목 삭제 시 연관된 진행 상황 데이터도 함께 삭제하도록 CASCADE로 설정
     item_id: Mapped[int] = mapped_column(
         ForeignKey("checklist_item.id", ondelete="CASCADE")
+    )
+    # 팩토리 파이프라인 기반 항목 식별 키. 마이그레이션 기간 동안 nullable 허용.
+    item_key: Mapped[str | None] = mapped_column(String(50), nullable=True)
+    # 체크리스트 진행 상태. 마이그레이션 기간 동안 nullable 허용.
+    status: Mapped[ChecklistStatusEnum | None] = mapped_column(
+        Enum(ChecklistStatusEnum, native_enum=False, length=10), nullable=True
     )
 
     is_checked: Mapped[bool] = mapped_column(default=False, server_default="false")
