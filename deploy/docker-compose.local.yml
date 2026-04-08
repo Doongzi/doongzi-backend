@@ -144,6 +144,9 @@ services:
       - KAKAO_CLIENT_ID=${KAKAO_CLIENT_ID}
       - NAVER_CLIENT_ID=${NAVER_CLIENT_ID}
       - NAVER_CLIENT_SECRET=${NAVER_CLIENT_SECRET}
+      # [LLM - OpenAI API]
+      - OPENAI_API_KEY=${OPENAI_API_KEY}
+      - LLM_MODEL=${LLM_MODEL}
     depends_on:
       redis:
         condition: service_healthy
