@@ -1,4 +1,9 @@
-from app.core.exceptions import NotFoundException
+from app.core.exceptions import (
+    BadRequestException,
+    InternalServerErrorException,
+    NotFoundException,
+    TooManyRequestsException,
+)
 
 
 class ChecklistStatusNotFoundException(NotFoundException):
@@ -26,4 +31,54 @@ class FileNotFoundException(NotFoundException):
     """대상 파일을 찾을 수 없는 경우 발생합니다."""
 
     def __init__(self, detail: str = "파일을 찾을 수 없습니다."):
+        super().__init__(detail=detail)
+
+
+class OcrNotReadyException(BadRequestException):
+    """OCR 텍스트가 아직 준비되지 않은 경우 발생합니다."""
+
+    def __init__(self, detail: str = "OCR 결과가 아직 준비되지 않았습니다."):
+        super().__init__(detail=detail)
+
+
+class LLMAPIException(InternalServerErrorException):
+    """LLM API 호출에 실패한 경우 발생합니다."""
+
+    def __init__(self, detail: str = "LLM API 호출에 실패했습니다."):
+        super().__init__(detail=detail)
+
+
+class LLMRateLimitException(TooManyRequestsException):
+    """LLM API 요청 한도를 초과한 경우 발생합니다."""
+
+    def __init__(
+        self,
+        detail: str = "LLM API 요청 한도를 초과했습니다. 잠시 후 다시 시도해주세요.",
+    ):
+        super().__init__(detail=detail)
+
+
+class LLMResponseParseException(InternalServerErrorException):
+    """LLM 응답을 파싱할 수 없는 경우 발생합니다."""
+
+    def __init__(self, detail: str = "LLM 응답을 파싱할 수 없습니다."):
+        super().__init__(detail=detail)
+
+
+class LLMCooldownException(TooManyRequestsException):
+    """같은 둥지에 대해 LLM 분석을 너무 짧은 간격으로 요청한 경우 발생합니다."""
+
+    def __init__(
+        self,
+        detail: str = "LLM 분석은 5분에 1회만 요청할 수 있습니다. 잠시 후 다시 시도해주세요.",
+    ):
+        super().__init__(detail=detail)
+
+
+class LLMUserRateLimitException(TooManyRequestsException):
+    """유저의 LLM 분석 요청 횟수가 1시간 제한을 초과한 경우 발생합니다."""
+
+    def __init__(
+        self, detail: str = "LLM 분석은 1시간에 최대 10회까지 요청할 수 있습니다."
+    ):
         super().__init__(detail=detail)

@@ -1,4 +1,6 @@
 import uuid
+from datetime import datetime
+from typing import Any
 
 from typing import Literal
 
@@ -52,6 +54,23 @@ class OcrStatusData(BaseModel):
     task_id: uuid.UUID
     status: TaskStatusEnum
     error_code: str | None = None
+
+
+class LLMReportData(BaseModel):
+    """
+    LLM 분석 보고서 응답 스키마입니다.
+
+    Description:
+        - POST /nests/{nestId}/analysis/registry/llm 응답에 사용합니다.
+    """
+
+    id: uuid.UUID
+    nest_id: uuid.UUID | None
+    file_id: uuid.UUID | None
+    output_report: dict[str, Any]
+    summary: dict[str, Any] | None
+    ai_model: str
+    created_at: datetime
 
 
 class ChecklistStatusData(BaseModel):

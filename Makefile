@@ -42,6 +42,10 @@ test:
 dispatch-ocr-task:
 	docker compose $(ENV_FILE) $(COMPOSE_BASE) $(COMPOSE_LOCAL) exec app uv run python -m tests.scripts.dispatch_ocr_task
 
+# 등기부등본 LLM 분석 테스트 (fixture ocr_text 주입 + 서비스 직접 호출)
+test-llm-registry:
+	docker compose $(ENV_FILE) $(COMPOSE_BASE) $(COMPOSE_LOCAL) exec app uv run python -m tests.scripts.test_llm_registry
+
 # 더미 데이터 주입
 seed:
 	MSYS_NO_PATHCONV=1 docker compose $(ENV_FILE) $(COMPOSE_BASE) $(COMPOSE_LOCAL) exec app sh -lc 'cd /app && uv run python -m scripts.seed'
