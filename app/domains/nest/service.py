@@ -111,18 +111,14 @@ async def validate_nest_address(
         )
 
         # 전유공용면적 API로 전용면적 조회 (실패해도 주소 검증 자체는 성공)
-        exclusive_area: float | None = None
-        try:
-            address_params = build_ledger_address_params(validated_address)
-            exclusive_area = await fetch_exclusive_area(
-                address_params=address_params,
-                http_client=http_client,
-                service_key=settings.BUILDING_REGISTER_SERVICE_KEY,
-                dong_nm=validated_address.dong,
-                ho_nm=validated_address.ho,
-            )
-        except Exception:
-            logger.warning("전용면적 조회 실패, None으로 진행")
+        address_params = build_ledger_address_params(validated_address)
+        exclusive_area = await fetch_exclusive_area(
+            address_params=address_params,
+            http_client=http_client,
+            service_key=settings.BUILDING_REGISTER_SERVICE_KEY,
+            dong_nm=validated_address.dong,
+            ho_nm=validated_address.ho,
+        )
 
         return _to_nest_address_validation_data(
             validated_address=validated_address,

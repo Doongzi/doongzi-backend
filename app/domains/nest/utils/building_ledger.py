@@ -832,18 +832,23 @@ async def fetch_exclusive_area(
         float | None: 전용면적(㎡). 조회 실패 또는 매칭 실패 시 None
 
     Description:
-        API의 dongNm/hoNm 쿼리 파라미터로 서버 측 필터링을 수행하므로
-        pagination 없이 단일 호출로 결과를 얻는다.
+        dongNm만 서버 측 필터링에 사용하고, hoNm은 서버에 보내지 않는다.
+        hoNm 형식이 건물마다 다르므로("301" vs "301호") 서버 정확 매칭이
+        불안정하여 클라이언트 측 _match_exclusive_use_items로 정규화 매칭한다.
         조회 실패 시 예외를 전파하지 않고 None을 반환한다 (선택적 enrichment).
     """
     if not ho_nm:
         return None
 
     params = _build_common_params(address_params, service_key)
-    norm_ho = _normalize_dong_ho(ho_nm)
-    params["hoNm"] = norm_ho
+    # dongNm: 서버 측 필터링 사용 (접미사 없이 보내야 매칭됨)
     if dong_nm:
         params["dongNm"] = _normalize_dong_ho(dong_nm)
+    # hoNm: 서버 파라미터로 보내지 않음
+    # - 건물에 따라 hoNm 형식이 다름 ("301" vs "301호")
+    # - 서버는 정확 매칭이라 한쪽 형식으로 고정 시 반대쪽 건물 실패
+    # - 대신 클라이언트 측 _match_exclusive_use_items의 정규화 매칭에 의존
+    params["numOfRows"] = 1000
 
     logger.info(
         "전유공용면적 조회: sigunguCd=%s bjdongCd=%s dong=%s ho=%s",
@@ -869,7 +874,8 @@ async def fetch_exclusive_area(
     matched = _match_exclusive_use_items(items, dong_nm, ho_nm)
     if matched:
         try:
-            return float(matched[0]["area"])
+            value = float(matched[0]["area"])
+            return value if value > 0 else None
         except (KeyError, ValueError, TypeError):
             logger.warning("전유공용면적 area 파싱 실패: %s", matched[0])
             return None

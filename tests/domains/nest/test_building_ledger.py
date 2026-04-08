@@ -860,8 +860,8 @@ class TestFetchExclusiveArea:
         assert result == 15.28
 
     @pytest.mark.asyncio
-    async def test_dong_ho_params_passed_to_api(self):
-        """dongNm/hoNm 파라미터가 API 호출에 전달되는지 확인."""
+    async def test_dong_param_passed_ho_not_passed_to_api(self):
+        """dongNm은 정규화되어 API에 전달되고, hoNm은 전달되지 않는다."""
         items = [
             _make_exclusive_use_item(dong_nm="A", ho_nm="301", area=15.28, gb_cd="1"),
         ]
@@ -873,11 +873,11 @@ class TestFetchExclusiveArea:
         )
         assert result == 15.28
 
-        # API 호출 시 정규화된 dongNm/hoNm이 params에 포함되었는지 확인
+        # dongNm은 정규화되어 전달, hoNm은 서버에 보내지 않음
         call_kwargs = client.get.call_args
         params = call_kwargs.kwargs.get("params") or call_kwargs[1].get("params")
-        assert params["hoNm"] == "301"
         assert params["dongNm"] == "A"
+        assert "hoNm" not in params
 
     @pytest.mark.asyncio
     async def test_no_ho_returns_none(self):
