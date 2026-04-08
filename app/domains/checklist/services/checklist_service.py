@@ -174,7 +174,8 @@ async def toggle_checklist_item(
         LOCKED 상태는 요청으로 직접 지정할 수 없으며, TODO·SUCCESS만 허용합니다.
 
         Cascade 규칙 (PREREQUISITE_MAP 기준):
-        - SUCCESS 전환 시: 해당 item_key를 선행 조건으로 가진 LOCKED 항목 → TODO
+        - SUCCESS 전환 시: 해당 item_key를 선행 조건으로 가진 LOCKED 항목 중,
+          나머지 선행 조건이 모두 SUCCESS인 경우에만 → TODO (다중 선행 조건 지원)
         - TODO 전환 시: 해당 item_key를 선행 조건으로 가진 TODO·SUCCESS 항목 → LOCKED
     """
     from app.domains.checklist.factory.pipeline import PREREQUISITE_MAP
