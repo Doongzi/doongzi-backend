@@ -580,12 +580,15 @@ async def analyze_registry_with_llm(
         raise LLMCooldownException()
 
     # 유저당 1시간 10회 rate limit (Redis)
+    # INCR 전에 현재 카운트 확인하여 초과 시 카운트 누수 방지
     rate_key = f"llm:rate:user:{user_id}"
+    current = await redis.get(rate_key)
+    if current is not None and int(current) >= 10:
+        raise LLMUserRateLimitException()
+
     count = await redis.incr(rate_key)
     if count == 1:
         await redis.expire(rate_key, 3600)
-    if count > 10:
-        raise LLMUserRateLimitException()
 
     file_result = await db.execute(
         select(File)
