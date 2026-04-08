@@ -4,7 +4,10 @@ from fastapi import APIRouter, Depends, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from redis.asyncio import Redis
+
 from app.core.dependencies import get_current_user_uuid
+from app.core.redis import get_cache_redis
 from app.core.s3 import generate_presigned_url
 from app.core.schemas import BaseResponse
 from app.db.session import get_db
@@ -242,12 +245,14 @@ async def get_registry_ocr_status(
 async def analyze_registry_llm(
     nestId: uuid.UUID,
     db: AsyncSession = Depends(get_db),
+    redis: Redis = Depends(get_cache_redis),
     user_id: uuid.UUID = Depends(get_current_user_uuid),
 ) -> BaseResponse[LLMReportData]:
     """
     Input:
         nestId (uuid.UUID): LLM 분석 대상 둥지 ID
         db (AsyncSession): 비동기 데이터베이스 세션
+        redis (Redis): 비동기 Redis 클라이언트
         user_id (uuid.UUID): JWT access token에서 추출한 현재 사용자 ID
 
     Output:
@@ -261,12 +266,16 @@ async def analyze_registry_llm(
         NestPermissionException(403): 요청 사용자가 둥지 소유자가 아닌 경우
         FileNotFoundException(404): 해당 둥지의 등기부등본 파일이 없는 경우
         OcrNotReadyException(400): OCR 결과가 아직 준비되지 않은 경우
+        LLMCooldownException(429): 같은 둥지의 동일 문서 유형에 대해 5분 이내 재요청한 경우
+        LLMUserRateLimitException(429): 유저의 1시간 요청 횟수(10회) 초과 시
 
     Description:
         - 등기부등본 OCR 텍스트를 LLM에 전달하여 권리 분석 보고서를 생성합니다.
         - 생성된 보고서는 LLMReport 테이블에 저장됩니다.
     """
-    report = await analyze_registry_with_llm(db=db, nest_id=nestId, user_id=user_id)
+    report = await analyze_registry_with_llm(
+        db=db, redis=redis, nest_id=nestId, user_id=user_id
+    )
     return BaseResponse(
         status=status.HTTP_201_CREATED,
         message="Created",

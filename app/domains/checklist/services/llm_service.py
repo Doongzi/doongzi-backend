@@ -16,6 +16,7 @@ import uuid
 from typing import Any
 
 import openai
+from redis.asyncio import Redis
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -23,8 +24,10 @@ from app.core.config import get_settings
 from app.domains.checklist.exceptions import (
     FileNotFoundException,
     LLMAPIException,
+    LLMCooldownException,
     LLMRateLimitException,
     LLMResponseParseException,
+    LLMUserRateLimitException,
     OcrNotReadyException,
 )
 from app.domains.checklist.llm.client import get_llm_client
@@ -528,12 +531,14 @@ def _build_messages(ocr_json: dict) -> list[dict]:
 
 async def analyze_registry_with_llm(
     db: AsyncSession,
+    redis: Redis,
     nest_id: uuid.UUID,
     user_id: uuid.UUID,
 ) -> LLMReportData:
     """
     Input:
         db (AsyncSession): 비동기 데이터베이스 세션
+        redis (Redis): 비동기 Redis 클라이언트 (유저 rate limit 관리)
         nest_id (uuid.UUID): 분석 대상 둥지 ID
         user_id (uuid.UUID): JWT access token에서 추출한 현재 사용자 ID
 
@@ -545,13 +550,20 @@ async def analyze_registry_with_llm(
         NestPermissionException(403): 요청 사용자가 둥지 소유자가 아닌 경우
         FileNotFoundException(404): 해당 둥지의 등기부등본 파일이 없는 경우
         OcrNotReadyException(400): OCR 결과(ocr_text)가 아직 없는 경우
+        LLMCooldownException(429): 같은 둥지의 동일 문서 유형에 대해 5분 이내 재요청한 경우
+        LLMUserRateLimitException(429): 유저의 1시간 요청 횟수(10회)를 초과한 경우
+        LLMRateLimitException(429): OpenAI API rate limit 초과 시
+        LLMAPIException(500): OpenAI API 호출 실패 시
+        LLMResponseParseException(500): LLM 응답 JSON 파싱 실패 시
 
     Description:
         - 둥지 소유 권한을 검증합니다.
+        - 같은 둥지의 동일 문서 유형에 대해 5분 쿨다운을 적용합니다. (Redis)
+        - 유저당 1시간 10회 rate limit을 적용합니다. (Redis)
         - 해당 둥지의 REGISTRY 타입 파일을 조회하고 ocr_text 유무를 확인합니다.
         - OCR JSON을 압축하여 LLM 호출 토큰을 절감합니다.
         - 등기부 유형을 판별하여 유형별 프롬프트를 구성합니다.
-        - GMS OpenAI-compatible API로 분석을 요청합니다.
+        - OpenAI API로 분석을 요청합니다.
         - LLMReport 레코드를 생성하고 저장합니다.
     """
     nest = await db.get(Nest, nest_id)
@@ -559,6 +571,20 @@ async def analyze_registry_with_llm(
         raise NestNotFoundException()
     if nest.user_id != user_id:
         raise NestPermissionException()
+
+    # 같은 둥지 5분 쿨다운 (Redis) — 분석 유형별로 독립 관리
+    cooldown_key = f"llm:cooldown:nest:{nest_id}:registry"
+    if await redis.exists(cooldown_key):
+        raise LLMCooldownException()
+    await redis.set(cooldown_key, 1, ex=300)
+
+    # 유저당 1시간 10회 rate limit (Redis)
+    rate_key = f"llm:rate:user:{user_id}"
+    count = await redis.incr(rate_key)
+    if count == 1:
+        await redis.expire(rate_key, 3600)
+    if count > 10:
+        raise LLMUserRateLimitException()
 
     file_result = await db.execute(
         select(File)
