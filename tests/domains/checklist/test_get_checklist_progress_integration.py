@@ -12,8 +12,8 @@ from app.domains.checklist.factory.item_keys import (
     BROKERAGE_FEE,
     BUILDING_ISSUE,
     REGISTRY_ANALYZE,
+    REGISTRY_CHECK,
     REGISTRY_ISSUE,
-    TRUST_LANDLORD,
 )
 from app.models.checklist import ChecklistStatus
 from app.models.enums import (
@@ -335,7 +335,7 @@ async def test_get_checklist_progress_integration_excludes_group_items(
         AssertionError: 그룹 항목이 집계에 포함되는 경우
 
     Description:
-        GROUP_KEYS(TRUST_LANDLORD 등)는 progress 집계에서 제외되고,
+        GROUP_KEYS(REGISTRY_CHECK 등)는 progress 집계에서 제외되고,
         그 하위 항목(REGISTRY_ISSUE, REGISTRY_ANALYZE)만 total에 포함되는지 확인합니다.
     """
     user = await _create_user(db_session)
@@ -343,7 +343,7 @@ async def test_get_checklist_progress_integration_excludes_group_items(
 
     # 그룹 항목 (집계 제외)
     await _create_checklist_status(
-        db_session, nest.id, TRUST_LANDLORD, ChecklistStatusEnum.SUCCESS
+        db_session, nest.id, REGISTRY_CHECK, ChecklistStatusEnum.SUCCESS
     )
     # 하위 항목 2개
     await _create_checklist_status(

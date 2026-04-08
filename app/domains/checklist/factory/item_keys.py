@@ -10,14 +10,17 @@ INSURANCE_CHECK_DAGAGU = "INSURANCE_CHECK_DAGAGU"
 INSURANCE_CHECK_OTHERS = "INSURANCE_CHECK_OTHERS"
 """아파트·오피스텔·연립다세대·단독 보증보험 확인"""
 
-TRUST_LANDLORD = "TRUST_LANDLORD"
-"""신탁 등기 및 집주인 소유권 확인 (공통, 그룹)"""
+REGISTRY_CHECK = "REGISTRY_CHECK"
+"""등기부등본 발급 및 분석 (공통, 그룹)"""
 
 REGISTRY_ISSUE = "REGISTRY_ISSUE"
-"""등기부등본 발급 (TRUST_LANDLORD 하위)"""
+"""등기부등본 발급 (REGISTRY_CHECK 하위)"""
 
 REGISTRY_ANALYZE = "REGISTRY_ANALYZE"
-"""등기부등본 분석 (TRUST_LANDLORD 하위)"""
+"""등기부등본 분석 (REGISTRY_CHECK 하위)"""
+
+TRUST_LANDLORD = "TRUST_LANDLORD"
+"""신탁등기 여부 확인 (공통)"""
 
 EMPTY_JEONSE_DAGAGU = "EMPTY_JEONSE_DAGAGU"
 """다가구 깡통전세 분석 (다가구 전용)"""
@@ -114,7 +117,7 @@ DEPOSIT_INSURANCE = "DEPOSIT_INSURANCE"
 # 하위 항목을 포함하는 그룹 키 — progress 집계에서 제외
 GROUP_KEYS: frozenset[str] = frozenset(
     {
-        TRUST_LANDLORD,
+        REGISTRY_CHECK,
         ILLEGAL_BUILDING,
         REGISTRY_RECHECK,
         LANDLORD_VERIFY,
@@ -127,9 +130,10 @@ ITEM_KEY_STAGE_MAP: dict[str, StageEnum] = {
     # PRE
     INSURANCE_CHECK_DAGAGU: StageEnum.PRE,
     INSURANCE_CHECK_OTHERS: StageEnum.PRE,
-    TRUST_LANDLORD: StageEnum.PRE,
+    REGISTRY_CHECK: StageEnum.PRE,
     REGISTRY_ISSUE: StageEnum.PRE,
     REGISTRY_ANALYZE: StageEnum.PRE,
+    TRUST_LANDLORD: StageEnum.PRE,
     EMPTY_JEONSE_DAGAGU: StageEnum.PRE,
     EMPTY_JEONSE_YEONLIP: StageEnum.PRE,
     EMPTY_JEONSE_APT_OFFICE: StageEnum.PRE,
