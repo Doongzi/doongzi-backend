@@ -31,6 +31,7 @@ from .item_keys import (
     PROXY_AUTHORIZATION,
     PROXY_SEAL_VERIFY,
     REGISTRY_ANALYZE,
+    REGISTRY_CHECK,
     REGISTRY_FINAL_ANALYZE,
     REGISTRY_FINAL_ISSUE,
     REGISTRY_ISSUE,
@@ -102,9 +103,10 @@ def build_checklist_keys(context: NestContext) -> list[str]:
     # ── 1. BaseBuilder ────────────────────────────────────────────────────────
     # 계약 전 (PRE)
     keys += [
-        TRUST_LANDLORD,
+        REGISTRY_CHECK,
         REGISTRY_ISSUE,
         REGISTRY_ANALYZE,
+        TRUST_LANDLORD,
         ILLEGAL_BUILDING,
         BUILDING_ISSUE,
         BUILDING_ANALYZE,
