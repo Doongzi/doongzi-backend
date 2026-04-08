@@ -143,12 +143,12 @@ def _detect_registry_type(ocr_json: dict) -> str:
         - 토지: "표제부(토지의 표시)" 존재
         - 위 섹션명이 모두 없으면 "미확정" 반환 (OCR 인식 실패 가능성)
     """
-    섹션명목록 = {s["section"]["name"] for s in ocr_json.get("sections", [])}
-    if "표제부(전유부분의 건물의 표시)" in 섹션명목록:
+    section_names = {s["section"]["name"] for s in ocr_json.get("sections", [])}
+    if "표제부(전유부분의 건물의 표시)" in section_names:
         return "집합건물"
-    if "표제부(건물의 표시)" in 섹션명목록:
+    if "표제부(건물의 표시)" in section_names:
         return "일반건물"
-    if "표제부(토지의 표시)" in 섹션명목록:
+    if "표제부(토지의 표시)" in section_names:
         return "토지"
     return "미확정"
 
@@ -226,7 +226,7 @@ _SECTION_DESCRIPTION = """
   • 이 섹션이 존재하면 공유지분 거래임을 의미
 """
 
-_판단기준 = """
+_JUDGMENT_CRITERIA = """
 ※ 이 분석은 OCR 결과를 구조화하고 위험 신호를 요약하는 참고용입니다. 법률 자문이 아니며, 권리의 우선순위·보증금 회수 가능성은 전문가 검토가 필요할 수 있습니다.
 
 [생성 순서]
@@ -512,7 +512,7 @@ def _build_messages(ocr_json: dict) -> list[dict]:
 
 === 섹션별 역할 ==={_SECTION_DESCRIPTION}
 === 출력 형식 ==={출력스키마}
-=== 판단 기준 ==={_판단기준}"""
+=== 판단 기준 ==={_JUDGMENT_CRITERIA}"""
 
     user_prompt = f"""다음 등기부등본 OCR 결과를 분석하여 지정된 JSON 구조로 반환하세요.
 
