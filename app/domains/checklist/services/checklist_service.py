@@ -202,7 +202,7 @@ async def toggle_checklist_item(
     # cascade: 이 item_key를 prerequisite로 갖는 의존 항목들을 조회
     toggled_key = checklist_status.item_key
     dependent_keys = [
-        k for k, prereq in PREREQUISITE_MAP.items() if prereq == toggled_key
+        k for k, prereqs in PREREQUISITE_MAP.items() if toggled_key in prereqs
     ]
 
     if dependent_keys:
@@ -217,10 +217,29 @@ async def toggle_checklist_item(
 
         for dep in dependents:
             if status == ChecklistStatusEnum.SUCCESS:
-                # 선행 완료 → LOCKED 항목 잠금 해제
+                # 선행 완료 → 나머지 선행 조건도 모두 SUCCESS인 경우에만 잠금 해제
                 if dep.status == ChecklistStatusEnum.LOCKED:
-                    dep.status = ChecklistStatusEnum.TODO
-                    changed.append((dep.id, dep.status))
+                    other_prereqs = [
+                        p for p in PREREQUISITE_MAP[dep.item_key] if p != toggled_key
+                    ]
+                    if other_prereqs:
+                        other_statuses = (
+                            await db.scalars(
+                                select(ChecklistStatus).where(
+                                    ChecklistStatus.nest_id == nest_id,
+                                    ChecklistStatus.item_key.in_(other_prereqs),
+                                )
+                            )
+                        ).all()
+                        all_done = all(
+                            s.status == ChecklistStatusEnum.SUCCESS
+                            for s in other_statuses
+                        )
+                    else:
+                        all_done = True
+                    if all_done:
+                        dep.status = ChecklistStatusEnum.TODO
+                        changed.append((dep.id, dep.status))
             else:
                 # 선행 미완료 → TODO·SUCCESS 항목 재잠금
                 if dep.status in (

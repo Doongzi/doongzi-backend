@@ -230,7 +230,7 @@ async def initialize_checklist_for_nest(
             item_key=key,
             status=(
                 ChecklistStatusEnum.LOCKED
-                if PREREQUISITE_MAP.get(key) in keys_set
+                if any(p in keys_set for p in PREREQUISITE_MAP.get(key, []))
                 else ChecklistStatusEnum.TODO
             ),
         )

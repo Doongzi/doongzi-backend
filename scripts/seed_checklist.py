@@ -155,10 +155,12 @@ async def seed_sample_nest(session) -> None:
     for key in keys:
         if key in _SCENARIO_A_SUCCESS_KEYS:
             status = ChecklistStatusEnum.SUCCESS
-        elif PREREQUISITE_MAP.get(key) in _SCENARIO_A_SUCCESS_KEYS:
-            # 선행 항목이 SUCCESS이므로 잠금 해제
+        elif all(
+            p in _SCENARIO_A_SUCCESS_KEYS for p in PREREQUISITE_MAP.get(key, [])
+        ) and PREREQUISITE_MAP.get(key):
+            # 선행 항목이 모두 SUCCESS이므로 잠금 해제
             status = ChecklistStatusEnum.TODO
-        elif PREREQUISITE_MAP.get(key) in keys_set:
+        elif any(p in keys_set for p in PREREQUISITE_MAP.get(key, [])):
             status = ChecklistStatusEnum.LOCKED
         else:
             status = ChecklistStatusEnum.TODO
@@ -223,7 +225,7 @@ async def main() -> None:
                         item_key=key,
                         status=(
                             ChecklistStatusEnum.LOCKED
-                            if PREREQUISITE_MAP.get(key) in keys_set
+                            if any(p in keys_set for p in PREREQUISITE_MAP.get(key, []))
                             else ChecklistStatusEnum.TODO
                         ),
                     )

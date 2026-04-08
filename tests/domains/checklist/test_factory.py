@@ -360,30 +360,33 @@ class TestPrerequisiteMap:
     """PREREQUISITE_MAP이 의존 관계를 올바르게 정의해야 한다."""
 
     def test_registry_analyze_requires_registry_issue(self):
-        assert PREREQUISITE_MAP[REGISTRY_ANALYZE] == REGISTRY_ISSUE
+        assert REGISTRY_ISSUE in PREREQUISITE_MAP[REGISTRY_ANALYZE]
 
-    def test_insurance_check_others_requires_registry_issue(self):
-        assert PREREQUISITE_MAP[INSURANCE_CHECK_OTHERS] == REGISTRY_ISSUE
+    def test_insurance_check_others_requires_registry_issue_and_building_issue(self):
+        assert REGISTRY_ISSUE in PREREQUISITE_MAP[INSURANCE_CHECK_OTHERS]
+        assert BUILDING_ISSUE in PREREQUISITE_MAP[INSURANCE_CHECK_OTHERS]
 
-    def test_insurance_check_dagagu_requires_registry_issue(self):
-        assert PREREQUISITE_MAP[INSURANCE_CHECK_DAGAGU] == REGISTRY_ISSUE
+    def test_insurance_check_dagagu_requires_registry_issue_and_building_issue(self):
+        assert REGISTRY_ISSUE in PREREQUISITE_MAP[INSURANCE_CHECK_DAGAGU]
+        assert BUILDING_ISSUE in PREREQUISITE_MAP[INSURANCE_CHECK_DAGAGU]
 
     def test_building_analyze_requires_building_issue(self):
-        assert PREREQUISITE_MAP[BUILDING_ANALYZE] == BUILDING_ISSUE
+        assert BUILDING_ISSUE in PREREQUISITE_MAP[BUILDING_ANALYZE]
 
     def test_registry_reanalize_requires_registry_reissue(self):
-        assert PREREQUISITE_MAP[REGISTRY_REANALYZE] == REGISTRY_REISSUE
+        assert REGISTRY_REISSUE in PREREQUISITE_MAP[REGISTRY_REANALYZE]
 
     def test_contract_analyze_requires_contract_upload(self):
-        assert PREREQUISITE_MAP[CONTRACT_ANALYZE] == CONTRACT_UPLOAD
+        assert CONTRACT_UPLOAD in PREREQUISITE_MAP[CONTRACT_ANALYZE]
 
     def test_registry_final_analize_requires_registry_final_issue(self):
-        assert PREREQUISITE_MAP[REGISTRY_FINAL_ANALYZE] == REGISTRY_FINAL_ISSUE
+        assert REGISTRY_FINAL_ISSUE in PREREQUISITE_MAP[REGISTRY_FINAL_ANALYZE]
 
     def test_no_self_reference(self):
         """어떤 항목도 자기 자신을 선행 조건으로 가질 수 없다."""
-        for key, prereq in PREREQUISITE_MAP.items():
-            assert key != prereq, f"{key}이 자기 자신을 선행 조건으로 참조합니다."
+        for key, prereqs in PREREQUISITE_MAP.items():
+            for prereq in prereqs:
+                assert key != prereq, f"{key}이 자기 자신을 선행 조건으로 참조합니다."
 
     def test_all_prerequisites_are_valid_keys(self):
         """선행 항목 값이 모두 실제 파이프라인에 존재하는 item_key여야 한다."""
@@ -395,10 +398,11 @@ class TestPrerequisiteMap:
             address_road=_SEOUL,
         )
         all_keys = set(build_checklist_keys(ctx))
-        for dependent, prereq in PREREQUISITE_MAP.items():
-            assert prereq in all_keys, (
-                f"PREREQUISITE_MAP[{dependent}]의 선행 항목 '{prereq}'이 파이프라인에 없습니다."
-            )
+        for dependent, prereqs in PREREQUISITE_MAP.items():
+            for prereq in prereqs:
+                assert prereq in all_keys, (
+                    f"PREREQUISITE_MAP[{dependent}]의 선행 항목 '{prereq}'이 파이프라인에 없습니다."
+                )
 
 
 class TestInitialStatus:
@@ -409,7 +413,11 @@ class TestInitialStatus:
         keys = build_checklist_keys(ctx)
         keys_set = set(keys)
         return {
-            key: ("LOCKED" if PREREQUISITE_MAP.get(key) in keys_set else "TODO")
+            key: (
+                "LOCKED"
+                if any(p in keys_set for p in PREREQUISITE_MAP.get(key, []))
+                else "TODO"
+            )
             for key in keys
         }
 
