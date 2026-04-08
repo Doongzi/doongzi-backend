@@ -143,12 +143,12 @@ def _detect_registry_type(ocr_json: dict) -> str:
         - 토지: "표제부(토지의 표시)" 존재
         - 위 섹션명이 모두 없으면 "미확정" 반환 (OCR 인식 실패 가능성)
     """
-    섹션명목록 = {s["section"]["name"] for s in ocr_json.get("sections", [])}
-    if "표제부(전유부분의 건물의 표시)" in 섹션명목록:
+    section_names = {s["section"]["name"] for s in ocr_json.get("sections", [])}
+    if "표제부(전유부분의 건물의 표시)" in section_names:
         return "집합건물"
-    if "표제부(건물의 표시)" in 섹션명목록:
+    if "표제부(건물의 표시)" in section_names:
         return "일반건물"
-    if "표제부(토지의 표시)" in 섹션명목록:
+    if "표제부(토지의 표시)" in section_names:
         return "토지"
     return "미확정"
 
@@ -226,7 +226,7 @@ _SECTION_DESCRIPTION = """
   • 이 섹션이 존재하면 공유지분 거래임을 의미
 """
 
-_판단기준 = """
+_JUDGMENT_CRITERIA = """
 ※ 이 분석은 OCR 결과를 구조화하고 위험 신호를 요약하는 참고용입니다. 법률 자문이 아니며, 권리의 우선순위·보증금 회수 가능성은 전문가 검토가 필요할 수 있습니다.
 
 [생성 순서]
@@ -491,12 +491,12 @@ def _build_messages(ocr_json: dict) -> list[dict]:
         - developer 메시지에 섹션 설명, 출력 스키마, 판단 기준을 포함합니다.
         - user 메시지에 압축된 OCR JSON을 포함합니다.
     """
-    등기부유형 = _detect_registry_type(ocr_json)
-    출력스키마 = _SCHEMA_MAP[등기부유형]
+    registry_type = _detect_registry_type(ocr_json)
+    output_schema = _SCHEMA_MAP[registry_type]
 
     developer_prompt = f"""당신은 등기부등본 OCR 결과를 구조화하고 위험 신호를 요약하는 분석기입니다.
 법률 자문을 제공하지 않으며, 분석 결과는 참고용입니다.
-이 등기부는 [{등기부유형}] 유형입니다.
+이 등기부는 [{registry_type}] 유형입니다.
 
 === 입력 JSON 구조 ===
 - sections: 등기부등본 섹션 목록
@@ -511,8 +511,8 @@ def _build_messages(ocr_json: dict) -> list[dict]:
       - row_status가 "partial"인 행  → 셀마다 독립적으로 판단. 해당 셀에 유효한 내용과 말소된 내용이 모두 있으면 {{"현재유효": "...", "말소내용": "..."}}, 한쪽만 OCR에서 인식된 경우 해당 키만 존재
 
 === 섹션별 역할 ==={_SECTION_DESCRIPTION}
-=== 출력 형식 ==={출력스키마}
-=== 판단 기준 ==={_판단기준}"""
+=== 출력 형식 ==={output_schema}
+=== 판단 기준 ==={_JUDGMENT_CRITERIA}"""
 
     user_prompt = f"""다음 등기부등본 OCR 결과를 분석하여 지정된 JSON 구조로 반환하세요.
 
@@ -573,18 +573,22 @@ async def analyze_registry_with_llm(
         raise NestPermissionException()
 
     # 같은 둥지 5분 쿨다운 (Redis) — 분석 유형별로 독립 관리
+    # SET NX EX로 존재 확인과 키 생성을 원자적으로 처리 (TOCTOU 방지)
     cooldown_key = f"llm:cooldown:nest:{nest_id}:registry"
-    if await redis.exists(cooldown_key):
+    is_new = await redis.set(cooldown_key, 1, nx=True, ex=300)
+    if not is_new:
         raise LLMCooldownException()
-    await redis.set(cooldown_key, 1, ex=300)
 
     # 유저당 1시간 10회 rate limit (Redis)
+    # INCR 전에 현재 카운트 확인하여 초과 시 카운트 누수 방지
     rate_key = f"llm:rate:user:{user_id}"
+    current = await redis.get(rate_key)
+    if current is not None and int(current) >= 10:
+        raise LLMUserRateLimitException()
+
     count = await redis.incr(rate_key)
     if count == 1:
         await redis.expire(rate_key, 3600)
-    if count > 10:
-        raise LLMUserRateLimitException()
 
     file_result = await db.execute(
         select(File)

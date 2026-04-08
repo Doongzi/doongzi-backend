@@ -237,6 +237,10 @@ services:
         target: NAVER_CLIENT_SECRET
         uid: '1000'
         mode: 0400
+      - source: OPENAI_API_KEY
+        target: OPENAI_API_KEY
+        uid: '1000'
+        mode: 0400
 
     environment:
       - ENV_MODE=${ENV_MODE}
@@ -253,6 +257,8 @@ services:
       - SMTP_HOST=${SMTP_HOST}
       - SMTP_PORT=${SMTP_PORT}
       - SMTP_USER=${SMTP_USER}
+      # [LLM - OpenAI API]
+      - LLM_MODEL=${LLM_MODEL}
     deploy:
       resources:
         reservations:
