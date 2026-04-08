@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
 from dataclasses import dataclass
@@ -69,6 +70,7 @@ class PropertyTypeResolutionResult:
     candidates: list[PropertyTypeEnum]
     raw_title_response: dict | None = None
     raw_floor_response: dict | None = None
+    corrected_address_params: LedgerAddressParams | None = None
 
 
 def build_ledger_address_params(
@@ -565,6 +567,7 @@ def _build_result(
     candidates: list[PropertyTypeEnum],
     raw_title_response: dict | None,
     raw_floor_response: dict | None,
+    corrected_address_params: LedgerAddressParams | None = None,
 ) -> PropertyTypeResolutionResult:
     """
     판정 결과를 로깅하고 PropertyTypeResolutionResult를 생성한다.
@@ -575,6 +578,8 @@ def _build_result(
         candidates (list[PropertyTypeEnum]): 주택 유형 후보 목록
         raw_title_response (dict | None): 표제부 API 원본 응답
         raw_floor_response (dict | None): 층별개요 API 원본 응답
+        corrected_address_params (LedgerAddressParams | None): 주변 필지 fallback으로
+            보정된 주소 파라미터. fallback 미사용 시 None.
 
     Output:
         PropertyTypeResolutionResult: 판정 결과 데이터클래스
@@ -591,6 +596,63 @@ def _build_result(
         candidates=candidates,
         raw_title_response=raw_title_response,
         raw_floor_response=raw_floor_response,
+        corrected_address_params=corrected_address_params,
+    )
+
+
+def _resolve_without_floor(
+    *,
+    title_item: dict | None,
+    raw_title_response: dict | None,
+    raw_floor_response: dict | None,
+    corrected_address_params: LedgerAddressParams | None = None,
+) -> PropertyTypeResolutionResult:
+    """
+    층 정보가 없을 때 표제부 기반으로 판정한다.
+
+    Input:
+        title_item (dict | None): 표제부 대표 item
+        raw_title_response (dict | None): 표제부 API 원본 응답
+        raw_floor_response (dict | None): 층별개요 API 원본 응답
+        corrected_address_params (LedgerAddressParams | None): 주변 필지 fallback으로
+            보정된 주소 파라미터. fallback 미사용 시 None.
+
+    Output:
+        PropertyTypeResolutionResult: 판정 결과 데이터클래스
+
+    Description:
+        표제부 용도 기반으로 주택 유형을 판정한다.
+        단일 후보면 확정, 복수 후보면 MULTIPLE_RESIDENTIAL_CANDIDATES,
+        후보 없으면 NO_FLOOR_INFO를 반환한다.
+    """
+    title_property_type, title_candidates = _resolve_property_type_from_title(
+        title_item
+    )
+    if title_property_type is not None:
+        return _build_result(
+            property_type=title_property_type,
+            reason=REASON_TITLE_SINGLE_MATCH,
+            candidates=title_candidates,
+            raw_title_response=raw_title_response,
+            raw_floor_response=raw_floor_response,
+            corrected_address_params=corrected_address_params,
+        )
+    if title_candidates:
+        return _build_result(
+            property_type=None,
+            reason=REASON_MULTIPLE_RESIDENTIAL_CANDIDATES,
+            candidates=title_candidates,
+            raw_title_response=raw_title_response,
+            raw_floor_response=raw_floor_response,
+            corrected_address_params=corrected_address_params,
+        )
+    return _build_result(
+        property_type=None,
+        reason=REASON_NO_FLOOR_INFO,
+        candidates=[],
+        raw_title_response=raw_title_response,
+        raw_floor_response=raw_floor_response,
+        corrected_address_params=corrected_address_params,
     )
 
 
@@ -616,9 +678,12 @@ async def resolve_property_type_from_validated_address(
     Description:
         표제부·층별개요 API를 조회하여 주택 유형을 자동 판정한다.
         층 정보가 없으면 표제부 용도 기반, 있으면 층별개요 기반으로 판정한다.
+        표제부·층별개요 모두 0건이면 주변 필지 fallback(ji ±10)을 시도한다.
     """
 
     address_params = build_ledger_address_params(validated_address)
+    corrected_params: LedgerAddressParams | None = None
+
     raw_title_response = await call_building_ledger_title(
         address_params=address_params,
         http_client=http_client,
@@ -632,37 +697,54 @@ async def resolve_property_type_from_validated_address(
 
     title_item = _select_title_item(raw_title_response)
     all_floor_items = _extract_items(raw_floor_response)
+
+    # 표제부·층별개요 모두 0건 → 주변 필지 fallback (ji ±10, 도로명주소 exact match)
+    if not all_floor_items and title_item is None:
+        try:
+            async with asyncio.timeout(_FALLBACK_TIMEOUT):
+                fallback_params = await find_fallback_address_params(
+                    address_params=address_params,
+                    http_client=http_client,
+                    service_key=service_key,
+                )
+                if fallback_params is not None:
+                    raw_title_response = await call_building_ledger_title(
+                        address_params=fallback_params,
+                        http_client=http_client,
+                        service_key=service_key,
+                    )
+                    raw_floor_response = await call_floor_outline(
+                        address_params=fallback_params,
+                        http_client=http_client,
+                        service_key=service_key,
+                    )
+                    title_item = _select_title_item(raw_title_response)
+                    all_floor_items = _extract_items(raw_floor_response)
+                    corrected_params = fallback_params
+        except TimeoutError:
+            logger.warning("주변 필지 fallback 타임아웃 (%.0fs)", _FALLBACK_TIMEOUT)
+
+        if corrected_params is None:
+            return _build_result(
+                property_type=None,
+                reason=REASON_LEDGER_LOOKUP_NO_RESULT,
+                candidates=[],
+                raw_title_response=raw_title_response,
+                raw_floor_response=raw_floor_response,
+            )
+
     floor_no = extract_floor_no_from_validated_address(validated_address)
 
     if floor_no is None:
-        title_property_type, title_candidates = _resolve_property_type_from_title(
-            title_item
-        )
-        if title_property_type is not None:
-            return _build_result(
-                property_type=title_property_type,
-                reason=REASON_TITLE_SINGLE_MATCH,
-                candidates=title_candidates,
-                raw_title_response=raw_title_response,
-                raw_floor_response=raw_floor_response,
-            )
-        if title_candidates:
-            return _build_result(
-                property_type=None,
-                reason=REASON_MULTIPLE_RESIDENTIAL_CANDIDATES,
-                candidates=title_candidates,
-                raw_title_response=raw_title_response,
-                raw_floor_response=raw_floor_response,
-            )
-        return _build_result(
-            property_type=None,
-            reason=REASON_NO_FLOOR_INFO,
-            candidates=[],
+        return _resolve_without_floor(
+            title_item=title_item,
             raw_title_response=raw_title_response,
             raw_floor_response=raw_floor_response,
+            corrected_address_params=corrected_params,
         )
 
     matching_floor_items = select_matching_floor_items(raw_floor_response, floor_no)
+
     if not matching_floor_items:
         if not all_floor_items and title_item is None:
             return _build_result(
@@ -671,6 +753,7 @@ async def resolve_property_type_from_validated_address(
                 candidates=[],
                 raw_title_response=raw_title_response,
                 raw_floor_response=raw_floor_response,
+                corrected_address_params=corrected_params,
             )
         if not all_floor_items and _is_title_non_residential(title_item):
             return _build_result(
@@ -679,6 +762,7 @@ async def resolve_property_type_from_validated_address(
                 candidates=[],
                 raw_title_response=raw_title_response,
                 raw_floor_response=raw_floor_response,
+                corrected_address_params=corrected_params,
             )
         # 층별개요에서 해당 층을 찾지 못했지만 표제부로 판정 가능할 수 있다
         title_property_type, title_candidates = _resolve_property_type_from_title(
@@ -691,6 +775,7 @@ async def resolve_property_type_from_validated_address(
                 candidates=title_candidates,
                 raw_title_response=raw_title_response,
                 raw_floor_response=raw_floor_response,
+                corrected_address_params=corrected_params,
             )
         if title_candidates:
             return _build_result(
@@ -699,6 +784,7 @@ async def resolve_property_type_from_validated_address(
                 candidates=title_candidates,
                 raw_title_response=raw_title_response,
                 raw_floor_response=raw_floor_response,
+                corrected_address_params=corrected_params,
             )
         return _build_result(
             property_type=None,
@@ -706,6 +792,7 @@ async def resolve_property_type_from_validated_address(
             candidates=[],
             raw_title_response=raw_title_response,
             raw_floor_response=raw_floor_response,
+            corrected_address_params=corrected_params,
         )
 
     resolved_property_type, candidates = resolve_property_type_from_floor_items(
@@ -718,6 +805,7 @@ async def resolve_property_type_from_validated_address(
             candidates=candidates,
             raw_title_response=raw_title_response,
             raw_floor_response=raw_floor_response,
+            corrected_address_params=corrected_params,
         )
 
     if len(candidates) >= 2:
@@ -727,6 +815,7 @@ async def resolve_property_type_from_validated_address(
             candidates=candidates,
             raw_title_response=raw_title_response,
             raw_floor_response=raw_floor_response,
+            corrected_address_params=corrected_params,
         )
 
     reason = (
@@ -740,7 +829,95 @@ async def resolve_property_type_from_validated_address(
         candidates=[],
         raw_title_response=raw_title_response,
         raw_floor_response=raw_floor_response,
+        corrected_address_params=corrected_params,
     )
+
+
+# ---------------------------------------------------------------------------
+# 주변 필지 fallback — JUSO 대표 지번과 건축물대장 등록 필지 불일치 대응
+# ---------------------------------------------------------------------------
+
+_FALLBACK_JI_RANGE = 10
+_FALLBACK_TIMEOUT = 15.0
+
+
+def _normalize_road_address(raw: str) -> str:
+    """도로명주소에서 괄호 이후를 제거하고 정규화한다."""
+    idx = raw.find("(")
+    base = raw[:idx] if idx != -1 else raw
+    return base.strip()
+
+
+async def find_fallback_address_params(
+    address_params: LedgerAddressParams,
+    http_client: httpx.AsyncClient,
+    service_key: str,
+) -> LedgerAddressParams | None:
+    """
+    표제부 0건일 때 같은 본번 내 ji ±10 범위에서 도로명주소가 일치하는 필지를 탐색한다.
+
+    Input:
+        address_params (LedgerAddressParams): 원본 주소 파라미터
+        http_client (httpx.AsyncClient): HTTP 클라이언트
+        service_key (str): 공공데이터포털 API 서비스 키
+
+    Output:
+        LedgerAddressParams | None: 일치하는 필지의 주소 파라미터. 없으면 None
+
+    Description:
+        ji를 가까운 순서(±1, ±2, ... ±10)로 탐색하여 표제부 응답의
+        newPlatPlc가 원본 도로명주소와 일치하는 첫 번째 필지를 반환한다.
+    """
+    original_ji = int((address_params.sub_address_no or "0"))
+    target_road = _normalize_road_address(address_params.road_address)
+
+    logger.info(
+        "주변 필지 fallback 시작: bun=%s, ji=%s, road_address=%s",
+        address_params.main_address_no,
+        address_params.sub_address_no,
+        target_road,
+    )
+
+    for offset in range(1, _FALLBACK_JI_RANGE + 1):
+        for candidate_ji in (original_ji + offset, original_ji - offset):
+            if candidate_ji < 0:
+                continue
+
+            candidate_params = LedgerAddressParams(
+                b_code=address_params.b_code,
+                main_address_no=address_params.main_address_no,
+                sub_address_no=str(candidate_ji),
+                mountain_yn=address_params.mountain_yn,
+                road_address=address_params.road_address,
+            )
+
+            try:
+                raw = await _call_ledger_api(
+                    url=TITLE_INFO_URL,
+                    api_name="건축물대장 표제부(fallback)",
+                    address_params=candidate_params,
+                    http_client=http_client,
+                    service_key=service_key,
+                )
+            except InternalServerErrorException:
+                continue
+
+            items = _extract_items(raw)
+            if not items:
+                continue
+
+            for item in items:
+                item_road = _normalize_road_address(str(item.get("newPlatPlc") or ""))
+                if item_road == target_road:
+                    logger.info(
+                        "주변 필지 fallback 성공: 원본 ji=%s -> 발견 ji=%s",
+                        original_ji,
+                        candidate_ji,
+                    )
+                    return candidate_params
+
+    logger.info("주변 필지 fallback 실패: 범위 내 일치 필지 없음")
+    return None
 
 
 # ---------------------------------------------------------------------------
