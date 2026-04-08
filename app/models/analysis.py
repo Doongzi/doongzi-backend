@@ -1,7 +1,7 @@
 from __future__ import annotations
 from typing import TYPE_CHECKING, Any
 import uuid
-from sqlalchemy import String, ForeignKey, Text, Enum, text
+from sqlalchemy import String, ForeignKey, Enum, text
 from sqlalchemy.dialects.postgresql import UUID, JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -61,9 +61,8 @@ class LLMReport(Base, TimestampMixin):
         ForeignKey("file.id", ondelete="SET NULL")
     )
 
-    input_snapshot: Mapped[dict[str, Any]] = mapped_column(JSONB)
     output_report: Mapped[dict[str, Any]] = mapped_column(JSONB)
-    summary: Mapped[str | None] = mapped_column(Text)
+    summary: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
     ai_model: Mapped[str] = mapped_column(String(50))
 
     # 특정 보고서에 속한 둥지 정보와 파일 정보 (양방향)

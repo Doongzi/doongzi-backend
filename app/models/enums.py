@@ -71,6 +71,12 @@ class EmailPurposeEnum(KoreanEnum):
     PASSWORD_RESET = ("PASSWORD_RESET", "비밀번호 재설정")
 
 
+class ChecklistStatusEnum(KoreanEnum):
+    LOCKED = ("LOCKED", "잠김")
+    TODO = ("TODO", "미완료")
+    SUCCESS = ("SUCCESS", "완료")
+
+
 class TaskStatusEnum(KoreanEnum):
     PENDING = ("PENDING", "대기 중")
     PROCESSING = ("PROCESSING", "처리 중")

@@ -123,21 +123,13 @@ class NestCreateRequest(BaseModel):
 
 
 class NestUpdateRequest(BaseModel):
-    """둥지 수정 요청. None 필드는 변경 없음."""
+    """둥지 수정 요청. name·memo만 변경 가능. None 필드는 변경 없음."""
 
     model_config = ConfigDict(str_strip_whitespace=True, extra="ignore")
 
     name: str | None = Field(
         default=None, min_length=1, max_length=100, description="둥지 이름"
     )
-    property_type: PropertyTypeEnum | None = Field(
-        default=None, description="주택 유형 (수동 교정용)"
-    )
-    contract_type: ContractTypeEnum | None = Field(
-        default=None, description="계약 유형"
-    )
-    deposit: int | None = Field(default=None, ge=0, description="보증금")
-    rent: int | None = Field(default=None, ge=0, description="월세")
     memo: str | None = Field(default=None, description="메모")
 
 

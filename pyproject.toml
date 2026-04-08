@@ -6,6 +6,7 @@ readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
     "alembic==1.18.3",
+    "openai>=1.0.0",
     "asyncpg>=0.31.0",
     "bcrypt>=5.0.0",
     "beautifulsoup4>=4.14.3",

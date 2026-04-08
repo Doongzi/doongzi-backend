@@ -102,6 +102,10 @@ class Settings(BaseSettings):
     EAIS_ID: str
     EAIS_PASSWORD: str
 
+    # [LLM - OpenAI API]
+    OPENAI_API_KEY: str
+    LLM_MODEL: str = "gpt-5.2-mini"
+
     # [CORS]
     ALL_CORS_ORIGINS: str | list[str] = []
 
