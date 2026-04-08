@@ -491,12 +491,12 @@ def _build_messages(ocr_json: dict) -> list[dict]:
         - developer 메시지에 섹션 설명, 출력 스키마, 판단 기준을 포함합니다.
         - user 메시지에 압축된 OCR JSON을 포함합니다.
     """
-    등기부유형 = _detect_registry_type(ocr_json)
-    출력스키마 = _SCHEMA_MAP[등기부유형]
+    registry_type = _detect_registry_type(ocr_json)
+    output_schema = _SCHEMA_MAP[registry_type]
 
     developer_prompt = f"""당신은 등기부등본 OCR 결과를 구조화하고 위험 신호를 요약하는 분석기입니다.
 법률 자문을 제공하지 않으며, 분석 결과는 참고용입니다.
-이 등기부는 [{등기부유형}] 유형입니다.
+이 등기부는 [{registry_type}] 유형입니다.
 
 === 입력 JSON 구조 ===
 - sections: 등기부등본 섹션 목록
@@ -511,7 +511,7 @@ def _build_messages(ocr_json: dict) -> list[dict]:
       - row_status가 "partial"인 행  → 셀마다 독립적으로 판단. 해당 셀에 유효한 내용과 말소된 내용이 모두 있으면 {{"현재유효": "...", "말소내용": "..."}}, 한쪽만 OCR에서 인식된 경우 해당 키만 존재
 
 === 섹션별 역할 ==={_SECTION_DESCRIPTION}
-=== 출력 형식 ==={출력스키마}
+=== 출력 형식 ==={output_schema}
 === 판단 기준 ==={_JUDGMENT_CRITERIA}"""
 
     user_prompt = f"""다음 등기부등본 OCR 결과를 분석하여 지정된 JSON 구조로 반환하세요.
