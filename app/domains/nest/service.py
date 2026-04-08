@@ -187,6 +187,7 @@ def _to_nest_data(nest: Nest) -> NestData:
         deposit=nest.deposit,
         rent=nest.rent,
         exclusive_area=nest.exclusive_area,
+        is_violation_building=nest.is_violation_building,
         memo=nest.memo,
         created_at=nest.created_at,
         updated_at=nest.updated_at,
