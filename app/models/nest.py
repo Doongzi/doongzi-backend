@@ -1,7 +1,7 @@
 from __future__ import annotations
 from typing import TYPE_CHECKING
 import uuid
-from sqlalchemy import BigInteger, String, Text, ForeignKey, Enum, Float, text
+from sqlalchemy import BigInteger, Boolean, String, Text, ForeignKey, Enum, Float, text
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -55,6 +55,7 @@ class Nest(Base, TimestampMixin):
     deposit: Mapped[int] = mapped_column(BigInteger)
     rent: Mapped[int] = mapped_column(BigInteger)
     exclusive_area: Mapped[float | None] = mapped_column(Float)
+    is_violation_building: Mapped[bool | None] = mapped_column(Boolean, default=None)
     memo: Mapped[str | None] = mapped_column(Text)
 
     # 특정 둥지에 속한 사용자 정보, 체크리스트 진행 상황 정보, 파일 정보, AI 보고서 정보 (양방향)

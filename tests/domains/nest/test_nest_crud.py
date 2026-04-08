@@ -84,6 +84,7 @@ class _FakeNest:
         self.deposit = 50000000
         self.rent = 500000
         self.exclusive_area = None
+        self.is_violation_building = None
         self.memo = "테스트"
         self.created_at = NOW
         self.updated_at = None

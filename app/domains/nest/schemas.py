@@ -147,6 +147,7 @@ class NestData(BaseModel):
     deposit: int
     rent: int
     exclusive_area: float | None
+    is_violation_building: bool | None = None
     memo: str | None
     created_at: datetime
     updated_at: datetime | None
