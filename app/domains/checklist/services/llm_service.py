@@ -573,10 +573,11 @@ async def analyze_registry_with_llm(
         raise NestPermissionException()
 
     # 같은 둥지 5분 쿨다운 (Redis) — 분석 유형별로 독립 관리
+    # SET NX EX로 존재 확인과 키 생성을 원자적으로 처리 (TOCTOU 방지)
     cooldown_key = f"llm:cooldown:nest:{nest_id}:registry"
-    if await redis.exists(cooldown_key):
+    is_new = await redis.set(cooldown_key, 1, nx=True, ex=300)
+    if not is_new:
         raise LLMCooldownException()
-    await redis.set(cooldown_key, 1, ex=300)
 
     # 유저당 1시간 10회 rate limit (Redis)
     rate_key = f"llm:rate:user:{user_id}"
