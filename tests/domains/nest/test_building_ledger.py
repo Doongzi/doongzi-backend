@@ -5,13 +5,14 @@
 
 from __future__ import annotations
 
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
 import pytest
 
 from app.domains.nest.utils.address_validation import ValidatedNestAddress
 from app.domains.nest.utils.building_ledger import (
+    LedgerAddressParams,
     REASON_FLOOR_NOT_FOUND,
     REASON_LEDGER_LOOKUP_NO_RESULT,
     REASON_MULTIPLE_RESIDENTIAL_CANDIDATES,
@@ -20,8 +21,11 @@ from app.domains.nest.utils.building_ledger import (
     REASON_SINGLE_RESIDENTIAL_MATCH,
     REASON_TITLE_NON_RESIDENTIAL,
     REASON_TITLE_SINGLE_MATCH,
+    _match_exclusive_use_items,
+    _normalize_dong_ho,
     build_ledger_address_params,
     extract_floor_no_from_validated_address,
+    fetch_exclusive_area,
     map_floor_item_to_property_candidate,
     resolve_property_type_from_floor_items,
     resolve_property_type_from_validated_address,
@@ -705,3 +709,224 @@ class TestResolvePropertyTypeFromValidatedAddress:
             )
 
         assert result.reason == REASON_LEDGER_LOOKUP_NO_RESULT
+
+
+# ===========================================================================
+# 전유공용면적 — _normalize_dong_ho / _match_exclusive_use_items
+# ===========================================================================
+
+
+class TestNormalizeDongHo:
+    @pytest.mark.parametrize(
+        ("raw", "expected"),
+        [
+            ("403호", "403"),
+            ("403", "403"),
+            ("101동", "101"),
+            ("A동", "A"),
+            ("  301호 ", "301"),
+            ("B동 ", "B"),
+        ],
+    )
+    def test_strips_suffixes(self, raw: str, expected: str):
+        assert _normalize_dong_ho(raw) == expected
+
+
+def _make_exclusive_use_item(
+    *,
+    ho_nm: str = "301",
+    dong_nm: str = "",
+    area: float = 15.28,
+    gb_cd: str = "1",
+) -> dict:
+    """테스트용 전유공용면적 item."""
+    return {
+        "hoNm": ho_nm,
+        "dongNm": dong_nm,
+        "area": area,
+        "exposPubuseGbCd": gb_cd,
+        "exposPubuseGbCdNm": "전유" if gb_cd == "1" else "공용",
+        "mainPurpsCdNm": "아파트",
+    }
+
+
+class TestMatchExclusiveUseItems:
+    def test_filters_exclusive_only(self):
+        """exposPubuseGbCd=="1"(전유부)만 매칭한다."""
+        items = [
+            _make_exclusive_use_item(ho_nm="301", gb_cd="1", area=15.28),
+            _make_exclusive_use_item(ho_nm="301", gb_cd="2", area=14.50),
+        ]
+        matched = _match_exclusive_use_items(items, dong_nm=None, ho_nm="301")
+        assert len(matched) == 1
+        assert matched[0]["area"] == 15.28
+
+    def test_ho_normalized_matching(self):
+        """'403호' vs '403' 정규화 매칭."""
+        items = [_make_exclusive_use_item(ho_nm="403호", area=16.72)]
+        matched = _match_exclusive_use_items(items, dong_nm=None, ho_nm="403")
+        assert len(matched) == 1
+
+    def test_dong_filtering(self):
+        """동 명칭이 있으면 추가 필터링한다."""
+        items = [
+            _make_exclusive_use_item(ho_nm="301", dong_nm="101동", area=15.28),
+            _make_exclusive_use_item(ho_nm="301", dong_nm="102동", area=16.00),
+        ]
+        matched = _match_exclusive_use_items(items, dong_nm="101", ho_nm="301")
+        assert len(matched) == 1
+        assert matched[0]["area"] == 15.28
+
+    def test_dong_filter_no_match_keeps_ho_results(self):
+        """동 필터 매칭 실패 시 호수만 매칭된 결과를 유지한다."""
+        items = [
+            _make_exclusive_use_item(ho_nm="301", dong_nm="101동", area=15.28),
+        ]
+        matched = _match_exclusive_use_items(items, dong_nm="999", ho_nm="301")
+        assert len(matched) == 1
+
+    def test_no_ho_returns_all_exclusive(self):
+        """호수가 None이면 전유부 전체가 매칭된다."""
+        items = [
+            _make_exclusive_use_item(ho_nm="301", area=15.28),
+            _make_exclusive_use_item(ho_nm="302", area=16.00),
+        ]
+        matched = _match_exclusive_use_items(items, dong_nm=None, ho_nm=None)
+        assert len(matched) == 2
+
+
+# ===========================================================================
+# fetch_exclusive_area
+# ===========================================================================
+
+_DEFAULT_ADDR_PARAMS = LedgerAddressParams(
+    b_code="1123010300",
+    main_address_no="1213",
+    sub_address_no="0",
+    mountain_yn="0",
+    road_address="서울특별시 동대문구 회기로 14",
+)
+
+
+def _wrap_exclusive_use_response(
+    items: list[dict],
+    total_count: int | None = None,
+    num_of_rows: int = 100,
+) -> dict:
+    """전유공용면적 API 응답을 감싼다."""
+    count = total_count if total_count is not None else len(items)
+    return {
+        "response": {
+            "header": {"resultCode": "00"},
+            "body": {
+                "items": {"item": items if len(items) != 1 else items[0]},
+                "totalCount": count,
+                "numOfRows": num_of_rows,
+            },
+        }
+    }
+
+
+def _make_mock_http_response(json_data: dict) -> MagicMock:
+    """httpx.Response를 흉내 내는 MagicMock을 생성한다."""
+    resp = MagicMock()
+    resp.raise_for_status = MagicMock()
+    resp.json.return_value = json_data
+    return resp
+
+
+def _make_mock_http_client(response: MagicMock | None = None) -> MagicMock:
+    """httpx.AsyncClient를 흉내 내는 MagicMock을 생성한다."""
+    client = MagicMock()
+    client.get = AsyncMock(return_value=response)
+    return client
+
+
+class TestFetchExclusiveArea:
+    @pytest.mark.asyncio
+    async def test_single_page_match(self):
+        """단일 페이지에서 호수 매칭 -> area 반환."""
+        items = [
+            _make_exclusive_use_item(ho_nm="301", area=15.28, gb_cd="1"),
+            _make_exclusive_use_item(ho_nm="301", area=14.50, gb_cd="2"),
+            _make_exclusive_use_item(ho_nm="302", area=16.00, gb_cd="1"),
+        ]
+        resp = _make_mock_http_response(_wrap_exclusive_use_response(items))
+        client = _make_mock_http_client(resp)
+
+        result = await fetch_exclusive_area(
+            _DEFAULT_ADDR_PARAMS, client, "key", dong_nm=None, ho_nm="301"
+        )
+        assert result == 15.28
+
+    @pytest.mark.asyncio
+    async def test_dong_param_passed_ho_not_passed_to_api(self):
+        """dongNm은 정규화되어 API에 전달되고, hoNm은 전달되지 않는다."""
+        items = [
+            _make_exclusive_use_item(dong_nm="A", ho_nm="301", area=15.28, gb_cd="1"),
+        ]
+        resp = _make_mock_http_response(_wrap_exclusive_use_response(items))
+        client = _make_mock_http_client(resp)
+
+        result = await fetch_exclusive_area(
+            _DEFAULT_ADDR_PARAMS, client, "key", dong_nm="A동", ho_nm="301호"
+        )
+        assert result == 15.28
+
+        # dongNm은 정규화되어 전달, hoNm은 서버에 보내지 않음
+        call_kwargs = client.get.call_args
+        params = call_kwargs.kwargs.get("params") or call_kwargs[1].get("params")
+        assert params["dongNm"] == "A"
+        assert "hoNm" not in params
+
+    @pytest.mark.asyncio
+    async def test_no_ho_returns_none(self):
+        """ho_nm이 None이면 즉시 None 반환."""
+        client = MagicMock()
+        client.get = AsyncMock()
+        result = await fetch_exclusive_area(
+            _DEFAULT_ADDR_PARAMS, client, "key", dong_nm=None, ho_nm=None
+        )
+        assert result is None
+        client.get.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_no_match_returns_none(self):
+        """매칭되는 호수가 없으면 None."""
+        items = [_make_exclusive_use_item(ho_nm="999", area=20.0)]
+        resp = _make_mock_http_response(_wrap_exclusive_use_response(items))
+        client = _make_mock_http_client(resp)
+
+        result = await fetch_exclusive_area(
+            _DEFAULT_ADDR_PARAMS, client, "key", dong_nm=None, ho_nm="301"
+        )
+        assert result is None
+
+    @pytest.mark.asyncio
+    async def test_api_failure_returns_none(self):
+        """API 호출 실패 시 None 반환 (예외 전파하지 않음)."""
+        client = MagicMock()
+        client.get = AsyncMock(side_effect=httpx.HTTPError("connection failed"))
+
+        result = await fetch_exclusive_area(
+            _DEFAULT_ADDR_PARAMS, client, "key", dong_nm=None, ho_nm="301"
+        )
+        assert result is None
+
+    @pytest.mark.asyncio
+    async def test_empty_response_returns_none(self):
+        """응답에 항목이 없으면 None."""
+        resp = _make_mock_http_response(
+            {
+                "response": {
+                    "header": {"resultCode": "00"},
+                    "body": {"items": {}, "totalCount": 0},
+                }
+            }
+        )
+        client = _make_mock_http_client(resp)
+
+        result = await fetch_exclusive_area(
+            _DEFAULT_ADDR_PARAMS, client, "key", dong_nm=None, ho_nm="301"
+        )
+        assert result is None

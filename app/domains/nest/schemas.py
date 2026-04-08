@@ -91,6 +91,10 @@ class NestAddressValidationData(BaseModel):
         default_factory=list,
         description="자동 판정 과정에서 추출된 주택 유형 후보 목록",
     )
+    exclusive_area: float | None = Field(
+        default=None,
+        description="전용면적 (㎡). 건축물대장 전유공용면적 API 조회 결과",
+    )
 
 
 class NestCreateRequest(BaseModel):
@@ -112,6 +116,9 @@ class NestCreateRequest(BaseModel):
     contract_type: ContractTypeEnum = Field(..., description="계약 유형")
     deposit: int = Field(..., ge=0, description="보증금")
     rent: int = Field(..., ge=0, description="월세")
+    exclusive_area: float | None = Field(
+        default=None, gt=0, description="전용면적 (㎡)"
+    )
     memo: str | None = Field(default=None, description="메모")
 
 
@@ -139,6 +146,7 @@ class NestData(BaseModel):
     name: str
     deposit: int
     rent: int
+    exclusive_area: float | None
     memo: str | None
     created_at: datetime
     updated_at: datetime | None

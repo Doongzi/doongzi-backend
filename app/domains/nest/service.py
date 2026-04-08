@@ -23,6 +23,8 @@ from app.domains.nest.schemas import (
 from app.domains.nest.utils import NestJusoAddressValidator, ValidatedNestAddress
 from app.domains.nest.utils.building_ledger import (
     PropertyTypeResolutionResult,
+    build_ledger_address_params,
+    fetch_exclusive_area,
     resolve_property_type_from_validated_address,
 )
 from app.domains.checklist.factory import NestContext, build_checklist_keys
@@ -38,6 +40,7 @@ def _to_nest_address_validation_data(
     *,
     validated_address: ValidatedNestAddress,
     resolution_result: PropertyTypeResolutionResult,
+    exclusive_area: float | None = None,
 ) -> NestAddressValidationData:
     return NestAddressValidationData(
         road_address=validated_address.road_address,
@@ -59,6 +62,7 @@ def _to_nest_address_validation_data(
         property_type=resolution_result.property_type,
         property_type_reason=resolution_result.reason,
         property_type_candidates=resolution_result.candidates,
+        exclusive_area=exclusive_area,
     )
 
 
@@ -105,9 +109,21 @@ async def validate_nest_address(
             http_client=http_client,
             service_key=settings.BUILDING_REGISTER_SERVICE_KEY,
         )
+
+        # 전유공용면적 API로 전용면적 조회 (실패해도 주소 검증 자체는 성공)
+        address_params = build_ledger_address_params(validated_address)
+        exclusive_area = await fetch_exclusive_area(
+            address_params=address_params,
+            http_client=http_client,
+            service_key=settings.BUILDING_REGISTER_SERVICE_KEY,
+            dong_nm=validated_address.dong,
+            ho_nm=validated_address.ho,
+        )
+
         return _to_nest_address_validation_data(
             validated_address=validated_address,
             resolution_result=resolution_result,
+            exclusive_area=exclusive_area,
         )
     finally:
         if owns_client:
@@ -170,6 +186,7 @@ def _to_nest_data(nest: Nest) -> NestData:
         name=nest.name,
         deposit=nest.deposit,
         rent=nest.rent,
+        exclusive_area=nest.exclusive_area,
         memo=nest.memo,
         created_at=nest.created_at,
         updated_at=nest.updated_at,
@@ -317,6 +334,7 @@ async def create_nest(
         contract_type=payload.contract_type,
         deposit=payload.deposit,
         rent=payload.rent,
+        exclusive_area=payload.exclusive_area,
         memo=payload.memo,
     )
     db.add(nest)
