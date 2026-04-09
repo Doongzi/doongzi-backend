@@ -57,6 +57,7 @@ class _FakeUser:
         self.email = "user@example.com"
         self.nickname = "둥지새"
         self.profile_url = profile_url
+        self.provider = "LOCAL"
         self.deleted_at = deleted_at
         self.created_at = datetime(2026, 1, 29, 0, 0, 0, tzinfo=timezone.utc)
 
@@ -334,6 +335,7 @@ async def test_get_my_profile_response_schema(client: AsyncClient) -> None:
         "email",
         "nickname",
         "profile_url",
+        "provider",
         "created_at",
     }
 
