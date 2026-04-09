@@ -33,7 +33,12 @@ from app.domains.checklist.factory import NestContext, build_checklist_keys
 from app.domains.checklist.factory.pipeline import PREREQUISITE_MAP
 from app.models.analysis import File
 from app.models.checklist import ChecklistStatus
-from app.models.enums import ChecklistStatusEnum, DocumentTypeEnum, PropertyTypeEnum, TaskStatusEnum
+from app.models.enums import (
+    ChecklistStatusEnum,
+    DocumentTypeEnum,
+    PropertyTypeEnum,
+    TaskStatusEnum,
+)
 from app.models.issuance import IssuanceTask
 from app.models.nest import Nest, PropertyType
 
@@ -254,7 +259,11 @@ async def _build_issuance_map_for_nests(
     result: dict[uuid.UUID, dict[str, dict[str, Any]]] = {}
     for row in rows:
         nest_id = row.nest_id
-        doc_type_key = row.document_type if isinstance(row.document_type, str) else row.document_type.value
+        doc_type_key = (
+            row.document_type
+            if isinstance(row.document_type, str)
+            else row.document_type.value
+        )
         entry: dict[str, Any] = {
             "task_id": row.task_id,
             "status": row.status,
@@ -348,7 +357,9 @@ async def get_nests(db: AsyncSession, user_id: uuid.UUID) -> list[NestData]:
     nests = result.scalars().all()
 
     issuance_map = await _build_issuance_map_for_nests(
-        db, [n.id for n in nests], include_file_url=False,
+        db,
+        [n.id for n in nests],
+        include_file_url=False,
     )
 
     return [_to_nest_data(n, issuance_map.get(n.id)) for n in nests]
@@ -384,7 +395,9 @@ async def get_nest(
         raise NestPermissionException()
 
     issuance_map = await _build_issuance_map_for_nests(
-        db, [nest.id], include_file_url=True,
+        db,
+        [nest.id],
+        include_file_url=True,
     )
 
     return _to_nest_data(nest, issuance_map.get(nest.id), include_file_url=True)

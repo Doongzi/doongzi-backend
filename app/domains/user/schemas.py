@@ -69,7 +69,9 @@ class UserProfileData(BaseModel):
     email: str = Field(..., description="이메일")
     nickname: str = Field(..., description="닉네임")
     profile_url: str | None = Field(None, description="프로필 이미지 URL")
-    provider: ProviderEnum = Field(..., description="가입 방식 (LOCAL, GOOGLE, KAKAO, NAVER)")
+    provider: ProviderEnum = Field(
+        ..., description="가입 방식 (LOCAL, GOOGLE, KAKAO, NAVER)"
+    )
     created_at: datetime = Field(..., description="가입일시")
 
 
