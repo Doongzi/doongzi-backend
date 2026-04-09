@@ -3,6 +3,7 @@ from datetime import datetime
 from pydantic import BaseModel, Field, field_validator
 
 from app.core.validators import validate_nickname, validate_password
+from app.models.enums import ProviderEnum
 
 
 # 닉네임 변경
@@ -68,6 +69,7 @@ class UserProfileData(BaseModel):
     email: str = Field(..., description="이메일")
     nickname: str = Field(..., description="닉네임")
     profile_url: str | None = Field(None, description="프로필 이미지 URL")
+    provider: ProviderEnum = Field(..., description="가입 방식 (LOCAL, GOOGLE, KAKAO, NAVER)")
     created_at: datetime = Field(..., description="가입일시")
 
 
