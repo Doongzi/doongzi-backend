@@ -110,8 +110,13 @@ async def validate_nest_address(
             service_key=settings.BUILDING_REGISTER_SERVICE_KEY,
         )
 
+        # fallback으로 보정된 params가 있으면 사용, 없으면 원본
+        address_params = (
+            resolution_result.corrected_address_params
+            or build_ledger_address_params(validated_address)
+        )
+
         # 전유공용면적 API로 전용면적 조회 (실패해도 주소 검증 자체는 성공)
-        address_params = build_ledger_address_params(validated_address)
         exclusive_area = await fetch_exclusive_area(
             address_params=address_params,
             http_client=http_client,
