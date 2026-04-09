@@ -209,9 +209,7 @@ def _to_nest_data(
         memo=nest.memo,
         created_at=nest.created_at,
         updated_at=nest.updated_at,
-        latest_registry_task_id=registry.get("task_id"),
         latest_registry_status=registry.get("status"),
-        latest_ledger_task_id=ledger.get("task_id"),
         latest_ledger_status=ledger.get("status"),
         latest_registry_file_url=registry.get("file_url") if include_file_url else None,
         latest_ledger_file_url=ledger.get("file_url") if include_file_url else None,
@@ -232,7 +230,6 @@ async def _build_issuance_map_for_nests(
         select(
             IssuanceTask.nest_id,
             IssuanceTask.document_type,
-            IssuanceTask.id.label("task_id"),
             IssuanceTask.status,
             IssuanceTask.file_id,
             func.row_number()
@@ -249,7 +246,6 @@ async def _build_issuance_map_for_nests(
     query = select(
         ranked.c.nest_id,
         ranked.c.document_type,
-        ranked.c.task_id,
         ranked.c.status,
         ranked.c.file_id,
     ).where(ranked.c.rn == 1)
@@ -265,7 +261,6 @@ async def _build_issuance_map_for_nests(
             else row.document_type.value
         )
         entry: dict[str, Any] = {
-            "task_id": row.task_id,
             "status": row.status,
         }
 
