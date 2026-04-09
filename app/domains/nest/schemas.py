@@ -7,6 +7,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from app.models.enums import (
     ContractTypeEnum,
     PropertyTypeEnum,
+    TaskStatusEnum,
 )
 
 
@@ -151,3 +152,13 @@ class NestData(BaseModel):
     memo: str | None
     created_at: datetime
     updated_at: datetime | None
+
+    # 최신 발급 상태 (목록/상세 공통)
+    latest_registry_task_id: uuid.UUID | None = None
+    latest_registry_status: TaskStatusEnum | None = None
+    latest_ledger_task_id: uuid.UUID | None = None
+    latest_ledger_status: TaskStatusEnum | None = None
+
+    # 파일 URL (상세 전용 — 목록에서는 None)
+    latest_registry_file_url: str | None = None
+    latest_ledger_file_url: str | None = None

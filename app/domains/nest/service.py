@@ -1,12 +1,14 @@
 import logging
 import uuid
+from typing import Any
 
 import httpx
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.core.config import get_settings
+from app.core.s3 import generate_presigned_url
 from app.domains.nest.exceptions import (
     NestChecklistAlreadyInitializedException,
     NestNotFoundException,
@@ -29,8 +31,10 @@ from app.domains.nest.utils.building_ledger import (
 )
 from app.domains.checklist.factory import NestContext, build_checklist_keys
 from app.domains.checklist.factory.pipeline import PREREQUISITE_MAP
+from app.models.analysis import File
 from app.models.checklist import ChecklistStatus
-from app.models.enums import ChecklistStatusEnum, DocumentTypeEnum, PropertyTypeEnum
+from app.models.enums import ChecklistStatusEnum, DocumentTypeEnum, PropertyTypeEnum, TaskStatusEnum
+from app.models.issuance import IssuanceTask
 from app.models.nest import Nest, PropertyType
 
 logger = logging.getLogger("nest.service")
@@ -166,20 +170,24 @@ async def _get_property_type_id(
     return type_id
 
 
-def _to_nest_data(nest: Nest) -> NestData:
+def _to_nest_data(
+    nest: Nest,
+    issuance_map: dict[str, dict[str, Any]] | None = None,
+    include_file_url: bool = False,
+) -> NestData:
     """
     Input:
         nest (Nest): 둥지 ORM 객체
+        issuance_map (dict | None): document_type별 최신 발급 정보
+            예: {"REGISTRY": {"task_id": ..., "status": ..., "file_url": ...}, ...}
+        include_file_url (bool): True이면 file_url을 포함 (상세용)
 
     Output:
         NestData: API 응답용 Pydantic 스키마
-
-    Exception:
-        없음
-
-    Description:
-        Nest ORM 객체를 NestData Pydantic 스키마로 변환합니다.
     """
+    registry = (issuance_map or {}).get("REGISTRY", {})
+    ledger = (issuance_map or {}).get("LEDGER", {})
+
     return NestData(
         id=nest.id,
         user_id=nest.user_id,
@@ -196,7 +204,70 @@ def _to_nest_data(nest: Nest) -> NestData:
         memo=nest.memo,
         created_at=nest.created_at,
         updated_at=nest.updated_at,
+        latest_registry_task_id=registry.get("task_id"),
+        latest_registry_status=registry.get("status"),
+        latest_ledger_task_id=ledger.get("task_id"),
+        latest_ledger_status=ledger.get("status"),
+        latest_registry_file_url=registry.get("file_url") if include_file_url else None,
+        latest_ledger_file_url=ledger.get("file_url") if include_file_url else None,
     )
+
+
+async def _build_issuance_map_for_nests(
+    db: AsyncSession,
+    nest_ids: list[uuid.UUID],
+    include_file_url: bool = False,
+) -> dict[uuid.UUID, dict[str, dict[str, Any]]]:
+    """둥지 ID 목록에 대해 document_type별 최신 IssuanceTask를 조회한다."""
+    if not nest_ids:
+        return {}
+
+    # ROW_NUMBER window function으로 nest_id + document_type별 최신 1건 추출
+    ranked = (
+        select(
+            IssuanceTask.nest_id,
+            IssuanceTask.document_type,
+            IssuanceTask.id.label("task_id"),
+            IssuanceTask.status,
+            IssuanceTask.file_id,
+            func.row_number()
+            .over(
+                partition_by=[IssuanceTask.nest_id, IssuanceTask.document_type],
+                order_by=IssuanceTask.created_at.desc(),
+            )
+            .label("rn"),
+        )
+        .where(IssuanceTask.nest_id.in_(nest_ids))
+        .subquery()
+    )
+
+    query = select(
+        ranked.c.nest_id,
+        ranked.c.document_type,
+        ranked.c.task_id,
+        ranked.c.status,
+        ranked.c.file_id,
+    ).where(ranked.c.rn == 1)
+
+    rows = (await db.execute(query)).all()
+
+    result: dict[uuid.UUID, dict[str, dict[str, Any]]] = {}
+    for row in rows:
+        nest_id = row.nest_id
+        doc_type_key = row.document_type if isinstance(row.document_type, str) else row.document_type.value
+        entry: dict[str, Any] = {
+            "task_id": row.task_id,
+            "status": row.status,
+        }
+
+        if include_file_url and row.status == TaskStatusEnum.SUCCESS and row.file_id:
+            file_record = await db.get(File, row.file_id)
+            if file_record and file_record.s3_url:
+                entry["file_url"] = generate_presigned_url(file_record.s3_url)
+
+        result.setdefault(nest_id, {})[doc_type_key] = entry
+
+    return result
 
 
 async def initialize_checklist_for_nest(
@@ -259,13 +330,14 @@ async def get_nests(db: AsyncSession, user_id: uuid.UUID) -> list[NestData]:
         user_id (uuid.UUID): 조회 사용자 ID
 
     Output:
-        list[NestData]: 사용자의 둥지 목록 (생성일 오름차순)
+        list[NestData]: 사용자의 둥지 목록 (생성일 오름차순, 최신 발급 상태 포함)
 
     Exception:
         없음
 
     Description:
         인증된 사용자가 소유한 둥지 전체를 생성일 오름차순으로 조회합니다.
+        각 둥지의 최신 등기부등본/건축물대장 발급 상태(task_id, status)를 포함합니다.
     """
     result = await db.execute(
         select(Nest)
@@ -274,7 +346,12 @@ async def get_nests(db: AsyncSession, user_id: uuid.UUID) -> list[NestData]:
         .order_by(Nest.created_at.asc())
     )
     nests = result.scalars().all()
-    return [_to_nest_data(n) for n in nests]
+
+    issuance_map = await _build_issuance_map_for_nests(
+        db, [n.id for n in nests], include_file_url=False,
+    )
+
+    return [_to_nest_data(n, issuance_map.get(n.id)) for n in nests]
 
 
 async def get_nest(
@@ -287,7 +364,7 @@ async def get_nest(
         user_id (uuid.UUID): 조회 사용자 ID
 
     Output:
-        NestData: 둥지 상세 정보
+        NestData: 둥지 상세 정보 (최신 발급 상태 + presigned file URL 포함)
 
     Exception:
         NestNotFoundException(404): 둥지가 존재하지 않는 경우
@@ -295,6 +372,7 @@ async def get_nest(
 
     Description:
         둥지 ID로 단건 조회 후 소유권을 검증하여 상세 정보를 반환합니다.
+        최신 등기부등본/건축물대장 발급 상태와 presigned 다운로드 URL을 포함합니다.
     """
     result = await db.execute(
         select(Nest).options(selectinload(Nest.property_type)).where(Nest.id == nest_id)
@@ -304,7 +382,12 @@ async def get_nest(
         raise NestNotFoundException()
     if nest.user_id != user_id:
         raise NestPermissionException()
-    return _to_nest_data(nest)
+
+    issuance_map = await _build_issuance_map_for_nests(
+        db, [nest.id], include_file_url=True,
+    )
+
+    return _to_nest_data(nest, issuance_map.get(nest.id), include_file_url=True)
 
 
 async def create_nest(
