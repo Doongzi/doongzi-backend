@@ -94,7 +94,9 @@ class TradePrice(Base, TimestampMixin):
 
     # ── 거래 정보 ──
     trade_price: Mapped[int] = mapped_column(BigInteger, comment="매매가 (원 단위)")
-    trade_date: Mapped[date] = mapped_column(comment="매매일")
+    trade_date: Mapped[date | None] = mapped_column(
+        comment="매매일/기준일 (실거래가만 실제 거래일, 나머지 소스는 기준일 또는 NULL)"
+    )
     trade_year: Mapped[int] = mapped_column(comment="매매년도 (필터 편의)")
     trade_month: Mapped[int] = mapped_column(comment="매매월")
 
@@ -206,10 +208,9 @@ class UnderwaterRiskReport(Base, TimestampMixin):
     risk_description: Mapped[str | None] = mapped_column(Text, comment="판정 근거 설명")
 
     # ── 보증보험 가입 요건 판정 ──
-    insurance_eligible: Mapped[bool] = mapped_column(
-        default=False,
-        server_default="false",
-        comment="보증보험 가입 요건 충족 여부",
+    insurance_eligible: Mapped[bool | None] = mapped_column(
+        default=None,
+        comment="보증보험 가입 요건 충족 여부 (NULL=미확인, True=가능, False=불가)",
     )
 
     insurance_ineligible_reasons: Mapped[dict[str, Any] | None] = mapped_column(
