@@ -3,7 +3,7 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from app.models.enums import PriorityEnum, StageEnum, TaskStatusEnum
+from app.models.enums import PriorityEnum, RiskLevelEnum, StageEnum, TaskStatusEnum
 
 
 class IssuanceData(BaseModel):
@@ -146,3 +146,100 @@ class ChecklistProgressData(BaseModel):
     checked: int = Field(..., description="완료 항목 수")
     progress_percent: int = Field(..., description="전체 진행률 (0~100)")
     by_stage: list[StageProgressData] = Field(..., description="단계별 진행률")
+
+
+# ────────────────────────────────────────────────────────────────
+# 깡통전세 위험도 분석
+# ────────────────────────────────────────────────────────────────
+
+
+class RiskAnalysisRequest(BaseModel):
+    """
+    깡통전세 위험도 분석 요청 스키마입니다.
+
+    Description:
+        - POST /nests/{nestId}/analysis/risk 요청에 사용합니다.
+        - senior_claim_amount는 다가구 주택일 때만 선택적으로 입력합니다.
+        - 미입력 시 역산하여 "ㅇㅇ원 이상이면 위험" 형태로 안내합니다.
+    """
+
+    senior_claim_amount: int | None = Field(
+        default=None,
+        ge=0,
+        description="선순위채권 총액 (원). 다가구 주택일 때만 입력. 미입력 시 역산 안내.",
+    )
+
+
+class RiskInputsData(BaseModel):
+    """위험도 분석에 사용된 입력값 스냅샷."""
+
+    deposit: int = Field(..., description="보증금 (원)")
+    exclusive_area: float | None = Field(None, description="전용면적 (㎡)")
+    estimated_price: int = Field(..., description="산출 시세 (원)")
+    price_source: str = Field(..., description="시세 출처 (rtech, realtyprice 등)")
+    price_rank: int = Field(..., description="사용된 Waterfall Rank (1~6)")
+    senior_claim_amount: int | None = Field(
+        None, description="선순위채권 (원). 다가구만 해당."
+    )
+
+
+class RiskThresholdData(BaseModel):
+    """선순위채권 미입력 시 역산 결과."""
+
+    safe_threshold: int = Field(
+        ..., description="이 금액 이하면 SAFE (선순위+보증금 <= 시세×70%)"
+    )
+    caution_threshold: int = Field(
+        ..., description="이 금액 이하면 CAUTION (선순위+보증금 <= 시세×80%)"
+    )
+    danger_threshold: int = Field(
+        ..., description="이 금액 이하면 DANGER (선순위+보증금 <= 시세×90%)"
+    )
+    message: str = Field(
+        ..., description="사용자 안내 메시지 (예: '선순위채권 X원 이상이면 위험')"
+    )
+
+
+class RiskAnalysisData(BaseModel):
+    """
+    깡통전세 위험도 분석 응답 스키마입니다.
+
+    Description:
+        - POST /nests/{nestId}/analysis/risk 응답에 사용합니다.
+    """
+
+    # 입력값 스냅샷
+    inputs: RiskInputsData
+
+    # 핵심 지표
+    risk_ratio: float = Field(
+        ..., description="위험도: (선순위채권+보증금)/시세. 0~1+ (1 초과 시 깡통)"
+    )
+    gap_ratio: float = Field(
+        ..., description="안전마진: (시세-보증금)/시세×100 (%)"
+    )
+
+    # 판정 결과
+    risk_level: RiskLevelEnum = Field(
+        ..., description="위험 등급: SAFE, CAUTION, DANGER, CRITICAL"
+    )
+    risk_description: str = Field(..., description="판정 근거 설명")
+
+    # 보증보험 (미확인 시 NULL)
+    insurance_eligible: bool | None = Field(
+        None, description="보증보험 가입 요건 충족 여부 (NULL=미확인)"
+    )
+    insurance_ineligible_reasons: list[str] | None = Field(
+        None, description="보증보험 미충족 사유"
+    )
+
+    # 선순위채권 미입력 시 역산 결과 (다가구만)
+    threshold: RiskThresholdData | None = Field(
+        None, description="선순위채권 미입력 시 역산 결과. 다가구만 해당."
+    )
+
+    # 공식 설명
+    formula: str = Field(
+        default="(선순위채권 + 보증금) / 시세",
+        description="위험도 계산 공식",
+    )
