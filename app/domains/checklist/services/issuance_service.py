@@ -55,7 +55,7 @@ def _is_stale_pending_task(issuance_task: IssuanceTask, now: datetime) -> bool:
 def _maybe_upgrade_to_manual(
     task: IssuanceTask,
     triggered_by: IssuanceTriggeredByEnum,
-) -> None:
+) -> bool:
     """
     자동 발급 태스크를 수동 요청이 재사용할 때 triggered_by를 MANUAL로 승격합니다.
 
@@ -64,7 +64,7 @@ def _maybe_upgrade_to_manual(
         - triggered_by (IssuanceTriggeredByEnum): 현재 요청의 발급 구분
 
     Output:
-        - None
+        - bool: 승격이 실제로 수행되었으면 True
 
     Exception:
         - 없음
@@ -78,6 +78,8 @@ def _maybe_upgrade_to_manual(
         and task.triggered_by == IssuanceTriggeredByEnum.AUTO
     ):
         task.triggered_by = IssuanceTriggeredByEnum.MANUAL
+        return True
+    return False
 
 
 async def request_issuance(
@@ -105,7 +107,7 @@ async def request_issuance(
 
     Description:
         - 둥지 존재 여부와 소유 권한을 먼저 검증합니다.
-        - 같은 둥지와 문서 타입에 이미 SUCCESS인 작업이 있으면 해당 작업을 그대로 반환합니다.
+        - 건축물대장(LEDGER)은 이미 SUCCESS인 작업이 있으면 해당 작업을 그대로 반환합니다.
         - PROCESSING 작업이 있으면 해당 작업을 재사용합니다.
         - PENDING 작업이 있으면 stale 여부를 다시 확인해 재사용하거나 FAILED로 마감합니다.
         - 진행 중인 작업(PENDING/PROCESSING)을 수동 요청이 재사용하면 triggered_by를 MANUAL로 승격합니다.
@@ -164,8 +166,8 @@ async def request_issuance(
     active_task = active_task_result.scalar_one_or_none()
     if active_task is not None:
         if active_task.status == TaskStatusEnum.PROCESSING:
-            _maybe_upgrade_to_manual(active_task, triggered_by)
-            await db.commit()
+            if _maybe_upgrade_to_manual(active_task, triggered_by):
+                await db.commit()
             logger.info(
                 "Reusing processing issuance task: nest_id=%s, doc_type=%s, task_id=%s",
                 nest_id,
@@ -176,8 +178,8 @@ async def request_issuance(
 
         now = datetime.now(timezone.utc)
         if not _is_stale_pending_task(active_task, now):
-            _maybe_upgrade_to_manual(active_task, triggered_by)
-            await db.commit()
+            if _maybe_upgrade_to_manual(active_task, triggered_by):
+                await db.commit()
             logger.info(
                 "Reusing pending issuance task: nest_id=%s, doc_type=%s, task_id=%s",
                 nest_id,
@@ -194,8 +196,8 @@ async def request_issuance(
         stale_pending_task = stale_pending_task_result.scalar_one_or_none()
         if stale_pending_task is not None:
             if stale_pending_task.status == TaskStatusEnum.PROCESSING:
-                _maybe_upgrade_to_manual(stale_pending_task, triggered_by)
-                await db.commit()
+                if _maybe_upgrade_to_manual(stale_pending_task, triggered_by):
+                    await db.commit()
                 logger.info(
                     "Reusing processing issuance task after stale recheck: nest_id=%s, doc_type=%s, task_id=%s",
                     nest_id,
@@ -218,8 +220,8 @@ async def request_issuance(
                 stale_pending_task.status = TaskStatusEnum.FAILED
                 stale_pending_task.error_code = IssuanceErrorCodeEnum.STALE_PENDING
             elif stale_pending_task.status == TaskStatusEnum.PENDING:
-                _maybe_upgrade_to_manual(stale_pending_task, triggered_by)
-                await db.commit()
+                if _maybe_upgrade_to_manual(stale_pending_task, triggered_by):
+                    await db.commit()
                 logger.info(
                     "Reusing pending issuance task after stale recheck: nest_id=%s, doc_type=%s, task_id=%s",
                     nest_id,
