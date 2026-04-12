@@ -156,7 +156,10 @@ class TestIsStaleTask:
         task.status = TaskStatusEnum.PENDING
         task.created_at = datetime(2026, 1, 1, 12, 0, 0)  # naive
 
-        now = datetime(2026, 1, 1, 12, 0, 0, tzinfo=timezone.utc) + PENDING_ISSUANCE_TASK_TIMEOUT
+        now = (
+            datetime(2026, 1, 1, 12, 0, 0, tzinfo=timezone.utc)
+            + PENDING_ISSUANCE_TASK_TIMEOUT
+        )
         assert _is_stale_pending_task(task, now) is True
 
 
@@ -223,11 +226,17 @@ class TestRequestIssuance:
         user = await _create_user(db_session)
         nest = await _create_nest(db_session, user.id)
         existing = await _create_issuance_task(
-            db_session, nest.id, DocumentTypeEnum.LEDGER, TaskStatusEnum.SUCCESS,
+            db_session,
+            nest.id,
+            DocumentTypeEnum.LEDGER,
+            TaskStatusEnum.SUCCESS,
         )
 
         result = await request_issuance(
-            db_session, nest.id, user.id, DocumentTypeEnum.LEDGER,
+            db_session,
+            nest.id,
+            user.id,
+            DocumentTypeEnum.LEDGER,
         )
 
         assert result.id == existing.id
@@ -239,14 +248,22 @@ class TestRequestIssuance:
         user = await _create_user(db_session)
         nest = await _create_nest(db_session, user.id)
         existing = await _create_issuance_task(
-            db_session, nest.id, DocumentTypeEnum.REGISTRY, TaskStatusEnum.SUCCESS,
+            db_session,
+            nest.id,
+            DocumentTypeEnum.REGISTRY,
+            TaskStatusEnum.SUCCESS,
         )
 
-        with patch("app.domains.checklist.services.issuance_service.celery_app") as mock_celery:
+        with patch(
+            "app.domains.checklist.services.issuance_service.celery_app"
+        ) as mock_celery:
             mock_celery.send_task.return_value = MagicMock(id="celery-test-123")
 
             result = await request_issuance(
-                db_session, nest.id, user.id, DocumentTypeEnum.REGISTRY,
+                db_session,
+                nest.id,
+                user.id,
+                DocumentTypeEnum.REGISTRY,
             )
 
         assert result.id != existing.id
@@ -259,11 +276,17 @@ class TestRequestIssuance:
         user = await _create_user(db_session)
         nest = await _create_nest(db_session, user.id)
         existing = await _create_issuance_task(
-            db_session, nest.id, DocumentTypeEnum.REGISTRY, TaskStatusEnum.PROCESSING,
+            db_session,
+            nest.id,
+            DocumentTypeEnum.REGISTRY,
+            TaskStatusEnum.PROCESSING,
         )
 
         result = await request_issuance(
-            db_session, nest.id, user.id, DocumentTypeEnum.REGISTRY,
+            db_session,
+            nest.id,
+            user.id,
+            DocumentTypeEnum.REGISTRY,
         )
 
         assert result.id == existing.id
@@ -275,11 +298,17 @@ class TestRequestIssuance:
         user = await _create_user(db_session)
         nest = await _create_nest(db_session, user.id)
         existing = await _create_issuance_task(
-            db_session, nest.id, DocumentTypeEnum.REGISTRY, TaskStatusEnum.PENDING,
+            db_session,
+            nest.id,
+            DocumentTypeEnum.REGISTRY,
+            TaskStatusEnum.PENDING,
         )
 
         result = await request_issuance(
-            db_session, nest.id, user.id, DocumentTypeEnum.REGISTRY,
+            db_session,
+            nest.id,
+            user.id,
+            DocumentTypeEnum.REGISTRY,
         )
 
         assert result.id == existing.id
@@ -287,22 +316,35 @@ class TestRequestIssuance:
 
     @pytest.mark.asyncio
     async def test_stale_pending_task_gets_failed_and_new_task_created(
-        self, db_session: AsyncSession,
+        self,
+        db_session: AsyncSession,
     ) -> None:
         """타임아웃을 초과한 PENDING 태스크는 FAILED로 마킹하고 새 태스크를 생성합니다."""
         user = await _create_user(db_session)
         nest = await _create_nest(db_session, user.id)
-        stale_time = datetime.now(timezone.utc) - PENDING_ISSUANCE_TASK_TIMEOUT - timedelta(minutes=1)
+        stale_time = (
+            datetime.now(timezone.utc)
+            - PENDING_ISSUANCE_TASK_TIMEOUT
+            - timedelta(minutes=1)
+        )
         stale_task = await _create_issuance_task(
-            db_session, nest.id, DocumentTypeEnum.REGISTRY, TaskStatusEnum.PENDING,
+            db_session,
+            nest.id,
+            DocumentTypeEnum.REGISTRY,
+            TaskStatusEnum.PENDING,
             created_at=stale_time,
         )
 
-        with patch("app.domains.checklist.services.issuance_service.celery_app") as mock_celery:
+        with patch(
+            "app.domains.checklist.services.issuance_service.celery_app"
+        ) as mock_celery:
             mock_celery.send_task.return_value = MagicMock(id="celery-new-123")
 
             result = await request_issuance(
-                db_session, nest.id, user.id, DocumentTypeEnum.REGISTRY,
+                db_session,
+                nest.id,
+                user.id,
+                DocumentTypeEnum.REGISTRY,
             )
 
         assert result.id != stale_task.id
@@ -314,18 +356,25 @@ class TestRequestIssuance:
 
     @pytest.mark.asyncio
     async def test_manual_request_upgrades_auto_processing_task(
-        self, db_session: AsyncSession,
+        self,
+        db_session: AsyncSession,
     ) -> None:
         """수동 요청이 AUTO PROCESSING 태스크를 재사용하면 MANUAL로 승격합니다."""
         user = await _create_user(db_session)
         nest = await _create_nest(db_session, user.id)
         existing = await _create_issuance_task(
-            db_session, nest.id, DocumentTypeEnum.REGISTRY, TaskStatusEnum.PROCESSING,
+            db_session,
+            nest.id,
+            DocumentTypeEnum.REGISTRY,
+            TaskStatusEnum.PROCESSING,
             triggered_by=IssuanceTriggeredByEnum.AUTO,
         )
 
         result = await request_issuance(
-            db_session, nest.id, user.id, DocumentTypeEnum.REGISTRY,
+            db_session,
+            nest.id,
+            user.id,
+            DocumentTypeEnum.REGISTRY,
             triggered_by=IssuanceTriggeredByEnum.MANUAL,
         )
 
@@ -341,7 +390,10 @@ class TestRequestIssuance:
 
         with pytest.raises(NestNotFoundException):
             await request_issuance(
-                db_session, uuid.uuid4(), user.id, DocumentTypeEnum.REGISTRY,
+                db_session,
+                uuid.uuid4(),
+                user.id,
+                DocumentTypeEnum.REGISTRY,
             )
 
     @pytest.mark.asyncio
@@ -355,12 +407,16 @@ class TestRequestIssuance:
 
         with pytest.raises(NestPermissionException):
             await request_issuance(
-                db_session, nest.id, other.id, DocumentTypeEnum.REGISTRY,
+                db_session,
+                nest.id,
+                other.id,
+                DocumentTypeEnum.REGISTRY,
             )
 
     @pytest.mark.asyncio
     async def test_celery_dispatch_failure_marks_task_failed(
-        self, db_session: AsyncSession,
+        self,
+        db_session: AsyncSession,
     ) -> None:
         """Celery dispatch 실패 시 태스크를 FAILED로 마킹하고 예외를 발생시킵니다."""
         from app.core.exceptions import InternalServerErrorException
@@ -368,10 +424,15 @@ class TestRequestIssuance:
         user = await _create_user(db_session)
         nest = await _create_nest(db_session, user.id)
 
-        with patch("app.domains.checklist.services.issuance_service.celery_app") as mock_celery:
+        with patch(
+            "app.domains.checklist.services.issuance_service.celery_app"
+        ) as mock_celery:
             mock_celery.send_task.side_effect = ConnectionError("Redis down")
 
             with pytest.raises(InternalServerErrorException):
                 await request_issuance(
-                    db_session, nest.id, user.id, DocumentTypeEnum.REGISTRY,
+                    db_session,
+                    nest.id,
+                    user.id,
+                    DocumentTypeEnum.REGISTRY,
                 )

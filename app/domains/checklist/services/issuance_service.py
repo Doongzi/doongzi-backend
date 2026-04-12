@@ -13,7 +13,12 @@ from app.domains.checklist.exceptions import (
 )
 from app.models.ocr import OcrTask
 from app.domains.nest.exceptions import NestNotFoundException, NestPermissionException
-from app.models.enums import DocumentTypeEnum, IssuanceErrorCodeEnum, IssuanceTriggeredByEnum, TaskStatusEnum
+from app.models.enums import (
+    DocumentTypeEnum,
+    IssuanceErrorCodeEnum,
+    IssuanceTriggeredByEnum,
+    TaskStatusEnum,
+)
 from app.models.issuance import IssuanceTask
 from app.models.nest import Nest
 

@@ -455,7 +455,10 @@ async def create_nest(
         from app.models.enums import IssuanceTriggeredByEnum
 
         await request_issuance(
-            db, nest.id, user_id, DocumentTypeEnum.LEDGER,
+            db,
+            nest.id,
+            user_id,
+            DocumentTypeEnum.LEDGER,
             triggered_by=IssuanceTriggeredByEnum.AUTO,
         )
     except Exception:

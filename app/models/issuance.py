@@ -5,7 +5,12 @@ from sqlalchemy import String, ForeignKey, Enum, text
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
-from .enums import DocumentTypeEnum, TaskStatusEnum, IssuanceErrorCodeEnum, IssuanceTriggeredByEnum
+from .enums import (
+    DocumentTypeEnum,
+    TaskStatusEnum,
+    IssuanceErrorCodeEnum,
+    IssuanceTriggeredByEnum,
+)
 from .base import TimestampMixin, Base
 
 if TYPE_CHECKING:
