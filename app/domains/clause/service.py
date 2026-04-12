@@ -23,6 +23,7 @@ import uuid
 import openai
 from celery.result import AsyncResult
 from app.domains.checklist.llm.client import get_llm_client
+from redis.asyncio import Redis
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -30,7 +31,10 @@ from sqlalchemy.orm import selectinload
 from app.core.celery_app import celery_app
 from app.core.config import get_settings  # LLM_MODEL 참조용
 from app.core.exceptions import InternalServerErrorException
-from app.domains.clause.exceptions import ClauseTaskNotFoundException
+from app.domains.clause.exceptions import (
+    ClauseTaskNotFoundException,
+    ClauseUserRateLimitException,
+)
 from app.domains.clause.prompts import build_messages
 from app.domains.nest.exceptions import NestNotFoundException, NestPermissionException
 from app.models.clause import ClauseAnalysis, ClauseTask
@@ -44,6 +48,7 @@ CLAUSE_SEARCH_TASK = "clause.search"
 
 async def analyze_clauses(
     db: AsyncSession,
+    redis: Redis,
     nest_id: uuid.UUID,
     user_id: uuid.UUID,
     clauses: list[str],
@@ -51,6 +56,7 @@ async def analyze_clauses(
     """
     Input:
         - db: 비동기 세션
+        - redis: 비동기 Redis 클라이언트 (rate limit 관리)
         - nest_id: 분석 대상 둥지 ID
         - user_id: 요청 사용자 ID
         - clauses: 분석할 특약 문장 목록
@@ -61,6 +67,7 @@ async def analyze_clauses(
     Exception:
         - NestNotFoundException(404)
         - NestPermissionException(403)
+        - ClauseUserRateLimitException(429): 유저의 1시간 요청 횟수(10회) 초과
         - InternalServerErrorException(500): Celery dispatch 실패
     """
     nest = await db.get(Nest, nest_id)
@@ -68,6 +75,14 @@ async def analyze_clauses(
         raise NestNotFoundException()
     if nest.user_id != user_id:
         raise NestPermissionException()
+
+    # 유저당 1시간 10회 rate limit (Redis)
+    rate_key = f"clause:rate:user:{user_id}"
+    count = await redis.incr(rate_key)
+    if count == 1:
+        await redis.expire(rate_key, 3600)
+    if count > 10:
+        raise ClauseUserRateLimitException()
 
     tasks = []
     for clause_text in clauses:

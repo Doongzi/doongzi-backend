@@ -1,9 +1,11 @@
 import uuid
 
 from fastapi import APIRouter, Depends, status
+from redis.asyncio import Redis
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.dependencies import get_current_user_uuid
+from app.core.redis import get_cache_redis
 from app.core.schemas import BaseResponse
 from app.db.session import get_db
 from app.domains.clause.schemas import (
@@ -30,6 +32,7 @@ async def analyze_clauses_endpoint(
     nestId: uuid.UUID,
     payload: ClauseAnalyzeRequest,
     db: AsyncSession = Depends(get_db),
+    redis: Redis = Depends(get_cache_redis),
     user_id: uuid.UUID = Depends(get_current_user_uuid),
 ) -> BaseResponse[list[ClauseTaskData]]:
     """
@@ -47,14 +50,17 @@ async def analyze_clauses_endpoint(
         InvalidTokenException(401): 토큰이 유효하지 않거나 UUID 형식이 아닌 경우
         NestNotFoundException(404): 대상 둥지를 찾을 수 없는 경우
         NestPermissionException(403): 요청 사용자가 둥지 소유자가 아닌 경우
+        ClauseUserRateLimitException(429): 유저의 1시간 요청 횟수(10회) 초과
         InternalServerErrorException(500): Celery dispatch 실패
 
     Description:
         - 특약 문장 1개당 ClauseTask(PENDING) 1개 생성 후 clause-worker에 발행합니다.
+        - 유저당 1시간 10회 rate limit을 적용합니다. (Redis)
         - 클라이언트는 반환된 task_id로 상태를 폴링합니다.
     """
     tasks = await analyze_clauses(
         db=db,
+        redis=redis,
         nest_id=nestId,
         user_id=user_id,
         clauses=payload.clauses,
