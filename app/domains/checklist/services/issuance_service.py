@@ -52,6 +52,37 @@ def _is_stale_pending_task(issuance_task: IssuanceTask, now: datetime) -> bool:
     return now - created_at >= PENDING_ISSUANCE_TASK_TIMEOUT
 
 
+async def _maybe_upgrade_to_manual(
+    db: AsyncSession,
+    task: IssuanceTask,
+    triggered_by: IssuanceTriggeredByEnum,
+) -> None:
+    """
+    자동 발급 태스크를 수동 요청이 재사용할 때 triggered_by를 MANUAL로 승격합니다.
+
+    Input:
+        - db (AsyncSession): 데이터베이스 비동기 세션
+        - task (IssuanceTask): 승격 대상 발급 작업 레코드
+        - triggered_by (IssuanceTriggeredByEnum): 현재 요청의 발급 구분
+
+    Output:
+        - None
+
+    Exception:
+        - 없음
+
+    Description:
+        - triggered_by가 MANUAL이고 기존 태스크가 AUTO인 경우에만 MANUAL로 변경합니다.
+        - 승격 시 즉시 commit하여 알림 수신 대상에 반영합니다.
+    """
+    if (
+        triggered_by == IssuanceTriggeredByEnum.MANUAL
+        and task.triggered_by == IssuanceTriggeredByEnum.AUTO
+    ):
+        task.triggered_by = IssuanceTriggeredByEnum.MANUAL
+        await db.commit()
+
+
 async def request_issuance(
     db: AsyncSession,
     nest_id: uuid.UUID,
@@ -134,13 +165,7 @@ async def request_issuance(
     active_task = active_task_result.scalar_one_or_none()
     if active_task is not None:
         if active_task.status == TaskStatusEnum.PROCESSING:
-            # 수동 요청이 진행 중인 자동 발급 task를 재사용하면 MANUAL로 승격
-            if (
-                triggered_by == IssuanceTriggeredByEnum.MANUAL
-                and active_task.triggered_by == IssuanceTriggeredByEnum.AUTO
-            ):
-                active_task.triggered_by = IssuanceTriggeredByEnum.MANUAL
-                await db.commit()
+            await _maybe_upgrade_to_manual(db, active_task, triggered_by)
             logger.info(
                 "Reusing processing issuance task: nest_id=%s, doc_type=%s, task_id=%s",
                 nest_id,
@@ -151,13 +176,7 @@ async def request_issuance(
 
         now = datetime.now(timezone.utc)
         if not _is_stale_pending_task(active_task, now):
-            # 수동 요청이 대기 중인 자동 발급 task를 재사용하면 MANUAL로 승격
-            if (
-                triggered_by == IssuanceTriggeredByEnum.MANUAL
-                and active_task.triggered_by == IssuanceTriggeredByEnum.AUTO
-            ):
-                active_task.triggered_by = IssuanceTriggeredByEnum.MANUAL
-                await db.commit()
+            await _maybe_upgrade_to_manual(db, active_task, triggered_by)
             logger.info(
                 "Reusing pending issuance task: nest_id=%s, doc_type=%s, task_id=%s",
                 nest_id,
@@ -174,12 +193,7 @@ async def request_issuance(
         stale_pending_task = stale_pending_task_result.scalar_one_or_none()
         if stale_pending_task is not None:
             if stale_pending_task.status == TaskStatusEnum.PROCESSING:
-                if (
-                    triggered_by == IssuanceTriggeredByEnum.MANUAL
-                    and stale_pending_task.triggered_by == IssuanceTriggeredByEnum.AUTO
-                ):
-                    stale_pending_task.triggered_by = IssuanceTriggeredByEnum.MANUAL
-                    await db.commit()
+                await _maybe_upgrade_to_manual(db, stale_pending_task, triggered_by)
                 logger.info(
                     "Reusing processing issuance task after stale recheck: nest_id=%s, doc_type=%s, task_id=%s",
                     nest_id,
@@ -202,12 +216,7 @@ async def request_issuance(
                 stale_pending_task.status = TaskStatusEnum.FAILED
                 stale_pending_task.error_code = IssuanceErrorCodeEnum.STALE_PENDING
             elif stale_pending_task.status == TaskStatusEnum.PENDING:
-                if (
-                    triggered_by == IssuanceTriggeredByEnum.MANUAL
-                    and stale_pending_task.triggered_by == IssuanceTriggeredByEnum.AUTO
-                ):
-                    stale_pending_task.triggered_by = IssuanceTriggeredByEnum.MANUAL
-                    await db.commit()
+                await _maybe_upgrade_to_manual(db, stale_pending_task, triggered_by)
                 logger.info(
                     "Reusing pending issuance task after stale recheck: nest_id=%s, doc_type=%s, task_id=%s",
                     nest_id,
