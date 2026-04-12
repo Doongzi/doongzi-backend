@@ -123,26 +123,28 @@ async def request_issuance(
     if nest.user_id != user_id:
         raise NestPermissionException()
 
-    # 이미 성공한 발급 작업이 있으면 재사용
-    success_task_result = await db.execute(
-        select(IssuanceTask)
-        .where(
-            IssuanceTask.nest_id == nest_id,
-            IssuanceTask.document_type == doc_type,
-            IssuanceTask.status == TaskStatusEnum.SUCCESS,
+    # 건축물대장은 변경이 거의 없으므로 SUCCESS 태스크 재사용
+    # 등기부등본은 계약 과정에서 재발급이 필요하므로 재사용하지 않음
+    if doc_type == DocumentTypeEnum.LEDGER:
+        success_task_result = await db.execute(
+            select(IssuanceTask)
+            .where(
+                IssuanceTask.nest_id == nest_id,
+                IssuanceTask.document_type == doc_type,
+                IssuanceTask.status == TaskStatusEnum.SUCCESS,
+            )
+            .order_by(IssuanceTask.created_at.desc())
+            .limit(1)
         )
-        .order_by(IssuanceTask.created_at.desc())
-        .limit(1)
-    )
-    success_task = success_task_result.scalar_one_or_none()
-    if success_task is not None:
-        logger.info(
-            "Reusing successful issuance task: nest_id=%s, doc_type=%s, task_id=%s",
-            nest_id,
-            doc_type,
-            success_task.id,
-        )
-        return success_task
+        success_task = success_task_result.scalar_one_or_none()
+        if success_task is not None:
+            logger.info(
+                "Reusing successful issuance task: nest_id=%s, doc_type=%s, task_id=%s",
+                nest_id,
+                doc_type,
+                success_task.id,
+            )
+            return success_task
 
     active_task_result = await db.execute(
         select(IssuanceTask)
