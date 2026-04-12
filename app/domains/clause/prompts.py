@@ -2,6 +2,7 @@
 독소조항 판단용 LLM 프롬프트 구성.
 rag-poisonpill/llm/prompt_builder.py 기반.
 """
+
 from pathlib import Path
 
 _TOXIC_TYPES_PATH = Path(__file__).parent / "대표특약사항유형.md"

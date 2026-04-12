@@ -96,7 +96,9 @@ async def analyze_clauses(
             task.status = TaskStatusEnum.FAILED
             task.error_code = ClauseErrorCodeEnum.DISPATCH_FAILED
             logger.exception("clause dispatch failed: task_id=%s", task.id)
-            raise InternalServerErrorException("독소조항 분석 작업 생성에 실패했습니다.") from exc
+            raise InternalServerErrorException(
+                "독소조항 분석 작업 생성에 실패했습니다."
+            ) from exc
 
     await db.commit()
     return tasks
@@ -148,13 +150,15 @@ async def poll_and_process(
     chunks: list[dict] = celery_result.result or []
 
     try:
-        analysis = await _call_llm_and_save(db, task, chunks)
+        await _call_llm_and_save(db, task, chunks)
     except Exception as exc:
         task.status = TaskStatusEnum.FAILED
         task.error_code = ClauseErrorCodeEnum.SAVE_FAILED
         await db.commit()
         logger.exception("clause llm/save failed: task_id=%s", task.id)
-        raise InternalServerErrorException("독소조항 분석 결과 저장에 실패했습니다.") from exc
+        raise InternalServerErrorException(
+            "독소조항 분석 결과 저장에 실패했습니다."
+        ) from exc
 
     task.status = TaskStatusEnum.SUCCESS
     await db.commit()
