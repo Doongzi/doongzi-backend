@@ -13,7 +13,7 @@ from app.domains.checklist.exceptions import (
 )
 from app.models.ocr import OcrTask
 from app.domains.nest.exceptions import NestNotFoundException, NestPermissionException
-from app.models.enums import DocumentTypeEnum, IssuanceErrorCodeEnum, TaskStatusEnum
+from app.models.enums import DocumentTypeEnum, IssuanceErrorCodeEnum, IssuanceTriggeredByEnum, TaskStatusEnum
 from app.models.issuance import IssuanceTask
 from app.models.nest import Nest
 
@@ -57,6 +57,7 @@ async def request_issuance(
     nest_id: uuid.UUID,
     user_id: uuid.UUID,
     doc_type: DocumentTypeEnum,
+    triggered_by: IssuanceTriggeredByEnum = IssuanceTriggeredByEnum.AUTO,
 ) -> IssuanceTask:
     """
     Input:
@@ -64,6 +65,7 @@ async def request_issuance(
         - nest_id (uuid.UUID): 발급 대상 둥지 ID
         - user_id (uuid.UUID): 발급 요청 사용자 ID
         - doc_type (DocumentTypeEnum): 발급할 문서 종류
+        - triggered_by (IssuanceTriggeredByEnum): 자동(둥지 생성) 또는 수동(사용자 요청) 발급 구분
 
     Output:
         - IssuanceTask: 새로 생성했거나 재사용한 발급 작업 레코드
@@ -75,8 +77,10 @@ async def request_issuance(
 
     Description:
         - 둥지 존재 여부와 소유 권한을 먼저 검증합니다.
-        - 같은 둥지와 문서 타입에 대해 PROCESSING 작업이 있으면 해당 작업을 재사용합니다.
+        - 같은 둥지와 문서 타입에 이미 SUCCESS인 작업이 있으면 해당 작업을 그대로 반환합니다.
+        - PROCESSING 작업이 있으면 해당 작업을 재사용합니다.
         - PENDING 작업이 있으면 stale 여부를 다시 확인해 재사용하거나 FAILED로 마감합니다.
+        - 진행 중인 작업(PENDING/PROCESSING)을 수동 요청이 재사용하면 triggered_by를 MANUAL로 승격합니다.
         - 재사용 가능한 작업이 없으면 새 `IssuanceTask`를 생성하고 Celery 발급 작업을 dispatch합니다.
     """
     nest_result = await db.execute(
@@ -87,6 +91,27 @@ async def request_issuance(
         raise NestNotFoundException()
     if nest.user_id != user_id:
         raise NestPermissionException()
+
+    # 이미 성공한 발급 작업이 있으면 재사용
+    success_task_result = await db.execute(
+        select(IssuanceTask)
+        .where(
+            IssuanceTask.nest_id == nest_id,
+            IssuanceTask.document_type == doc_type,
+            IssuanceTask.status == TaskStatusEnum.SUCCESS,
+        )
+        .order_by(IssuanceTask.created_at.desc())
+        .limit(1)
+    )
+    success_task = success_task_result.scalar_one_or_none()
+    if success_task is not None:
+        logger.info(
+            "Reusing successful issuance task: nest_id=%s, doc_type=%s, task_id=%s",
+            nest_id,
+            doc_type,
+            success_task.id,
+        )
+        return success_task
 
     active_task_result = await db.execute(
         select(IssuanceTask)
@@ -109,6 +134,13 @@ async def request_issuance(
     active_task = active_task_result.scalar_one_or_none()
     if active_task is not None:
         if active_task.status == TaskStatusEnum.PROCESSING:
+            # 수동 요청이 진행 중인 자동 발급 task를 재사용하면 MANUAL로 승격
+            if (
+                triggered_by == IssuanceTriggeredByEnum.MANUAL
+                and active_task.triggered_by == IssuanceTriggeredByEnum.AUTO
+            ):
+                active_task.triggered_by = IssuanceTriggeredByEnum.MANUAL
+                await db.commit()
             logger.info(
                 "Reusing processing issuance task: nest_id=%s, doc_type=%s, task_id=%s",
                 nest_id,
@@ -119,6 +151,13 @@ async def request_issuance(
 
         now = datetime.now(timezone.utc)
         if not _is_stale_pending_task(active_task, now):
+            # 수동 요청이 대기 중인 자동 발급 task를 재사용하면 MANUAL로 승격
+            if (
+                triggered_by == IssuanceTriggeredByEnum.MANUAL
+                and active_task.triggered_by == IssuanceTriggeredByEnum.AUTO
+            ):
+                active_task.triggered_by = IssuanceTriggeredByEnum.MANUAL
+                await db.commit()
             logger.info(
                 "Reusing pending issuance task: nest_id=%s, doc_type=%s, task_id=%s",
                 nest_id,
@@ -135,6 +174,12 @@ async def request_issuance(
         stale_pending_task = stale_pending_task_result.scalar_one_or_none()
         if stale_pending_task is not None:
             if stale_pending_task.status == TaskStatusEnum.PROCESSING:
+                if (
+                    triggered_by == IssuanceTriggeredByEnum.MANUAL
+                    and stale_pending_task.triggered_by == IssuanceTriggeredByEnum.AUTO
+                ):
+                    stale_pending_task.triggered_by = IssuanceTriggeredByEnum.MANUAL
+                    await db.commit()
                 logger.info(
                     "Reusing processing issuance task after stale recheck: nest_id=%s, doc_type=%s, task_id=%s",
                     nest_id,
@@ -157,6 +202,12 @@ async def request_issuance(
                 stale_pending_task.status = TaskStatusEnum.FAILED
                 stale_pending_task.error_code = IssuanceErrorCodeEnum.STALE_PENDING
             elif stale_pending_task.status == TaskStatusEnum.PENDING:
+                if (
+                    triggered_by == IssuanceTriggeredByEnum.MANUAL
+                    and stale_pending_task.triggered_by == IssuanceTriggeredByEnum.AUTO
+                ):
+                    stale_pending_task.triggered_by = IssuanceTriggeredByEnum.MANUAL
+                    await db.commit()
                 logger.info(
                     "Reusing pending issuance task after stale recheck: nest_id=%s, doc_type=%s, task_id=%s",
                     nest_id,
@@ -169,6 +220,7 @@ async def request_issuance(
         nest_id=nest_id,
         document_type=doc_type,
         status=TaskStatusEnum.PENDING,
+        triggered_by=triggered_by,
     )
     db.add(issuance_task)
     await db.commit()

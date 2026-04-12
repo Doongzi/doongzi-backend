@@ -24,7 +24,7 @@ from app.domains.checklist.services.issuance_service import (
 )
 from app.domains.checklist.services.llm_service import analyze_registry_with_llm
 from app.models.analysis import File as FileModel
-from app.models.enums import DocumentTypeEnum, TaskStatusEnum
+from app.models.enums import DocumentTypeEnum, IssuanceTriggeredByEnum, TaskStatusEnum
 from app.models.ocr import OcrTask
 
 router = APIRouter()
@@ -65,6 +65,7 @@ async def issue_registry(
         nest_id=nestId,
         user_id=user_id,
         doc_type=DocumentTypeEnum.REGISTRY,
+        triggered_by=IssuanceTriggeredByEnum.MANUAL,
     )
 
     return BaseResponse(
@@ -177,6 +178,7 @@ async def issue_ledger(
         nest_id=nestId,
         user_id=user_id,
         doc_type=DocumentTypeEnum.LEDGER,
+        triggered_by=IssuanceTriggeredByEnum.MANUAL,
     )
 
     return BaseResponse(

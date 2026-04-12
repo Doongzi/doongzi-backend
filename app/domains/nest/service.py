@@ -452,7 +452,12 @@ async def create_nest(
     try:
         from app.domains.checklist.services.issuance_service import request_issuance
 
-        await request_issuance(db, nest.id, user_id, DocumentTypeEnum.LEDGER)
+        from app.models.enums import IssuanceTriggeredByEnum
+
+        await request_issuance(
+            db, nest.id, user_id, DocumentTypeEnum.LEDGER,
+            triggered_by=IssuanceTriggeredByEnum.AUTO,
+        )
     except Exception:
         logger.exception("건축물대장 발급 dispatch 실패: nest_id=%s", nest.id)
 

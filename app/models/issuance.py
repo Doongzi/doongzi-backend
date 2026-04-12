@@ -5,7 +5,7 @@ from sqlalchemy import String, ForeignKey, Enum, text
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
-from .enums import DocumentTypeEnum, TaskStatusEnum, IssuanceErrorCodeEnum
+from .enums import DocumentTypeEnum, TaskStatusEnum, IssuanceErrorCodeEnum, IssuanceTriggeredByEnum
 from .base import TimestampMixin, Base
 
 if TYPE_CHECKING:
@@ -51,6 +51,11 @@ class IssuanceTask(Base, TimestampMixin):
     )
     error_code: Mapped[IssuanceErrorCodeEnum | None] = mapped_column(
         Enum(IssuanceErrorCodeEnum, native_enum=False)
+    )
+    # 자동 발급(둥지 생성 시) vs 수동 발급(사용자 요청)
+    triggered_by: Mapped[IssuanceTriggeredByEnum] = mapped_column(
+        Enum(IssuanceTriggeredByEnum, native_enum=False, length=10),
+        default=IssuanceTriggeredByEnum.AUTO,
     )
 
     nest: Mapped["Nest"] = relationship(back_populates="issuance_tasks")
