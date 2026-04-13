@@ -112,7 +112,8 @@ async def request_issuance(
 
     Description:
         - 둥지 존재 여부와 소유 권한을 먼저 검증합니다.
-        - 건축물대장(LEDGER)은 이미 SUCCESS인 작업이 있으면 해당 작업을 그대로 반환합니다.
+        - 건축물대장(LEDGER)은 이미 SUCCESS이고 file_id가 있는 작업이 있으면 그대로 반환합니다.
+          이 경우 triggered_by 승격은 수행하지 않습니다(이미 완료된 캐시 응답이므로).
         - PROCESSING 작업이 있으면 해당 작업을 재사용합니다.
         - PENDING 작업이 있으면 stale 여부를 다시 확인해 재사용하거나 FAILED로 마감합니다.
         - 진행 중인 작업(PENDING/PROCESSING)을 수동 요청이 재사용하면 triggered_by를 MANUAL로 승격합니다.
