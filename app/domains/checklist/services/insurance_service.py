@@ -232,6 +232,12 @@ async def analyze_insurance_eligibility(
             "시세 정보가 없어 담보인정비율 및 선순위채권비율 검증이 완료되지 않았습니다."
         )
 
+    # 7-8. 위반건축물 정보 미확인 경고 (아파트 제외, 건축물대장 OCR 미구현)
+    if is_violation is None and property_type != PropertyTypeEnum.APARTMENT:
+        warnings.append(
+            "건축물대장 정보가 없어 위반건축물 여부 검증이 완료되지 않았습니다."
+        )
+
     # 8. 최종 판정
     # - 미충족 사유가 있으면 → INELIGIBLE
     # - 경고가 있으면 (시세/OCR 부재) → PENDING
