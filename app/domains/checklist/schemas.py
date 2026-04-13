@@ -215,9 +215,7 @@ class RiskAnalysisData(BaseModel):
     risk_ratio: float = Field(
         ..., description="위험도: (선순위채권+보증금)/시세. 0~1+ (1 초과 시 깡통)"
     )
-    gap_ratio: float = Field(
-        ..., description="안전마진: (시세-보증금)/시세×100 (%)"
-    )
+    gap_ratio: float = Field(..., description="안전마진: (시세-보증금)/시세×100 (%)")
 
     # 판정 결과
     risk_level: RiskLevelEnum = Field(

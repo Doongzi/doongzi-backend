@@ -34,9 +34,7 @@ class FileNotFoundException(NotFoundException):
 class PriceNotFoundException(NotFoundException):
     """시세를 조회할 수 없는 경우 발생합니다."""
 
-    def __init__(
-        self, nest_id: uuid.UUID, detail: str = "시세를 조회할 수 없습니다."
-    ):
+    def __init__(self, nest_id: uuid.UUID, detail: str = "시세를 조회할 수 없습니다."):
         self.nest_id = nest_id
         super().__init__(detail=detail)
 

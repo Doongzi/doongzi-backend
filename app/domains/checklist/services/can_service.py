@@ -138,7 +138,9 @@ def _calculate_thresholds(
     if safe_max > 0:
         message = f"선순위채권이 {safe_max:,}원 이하면 안전, {caution_max:,}원 초과 시 위험합니다."
     else:
-        message = "보증금만으로도 시세의 70%를 초과합니다. 선순위채권이 있으면 위험합니다."
+        message = (
+            "보증금만으로도 시세의 70%를 초과합니다. 선순위채권이 있으면 위험합니다."
+        )
 
     return RiskThresholdData(
         safe_threshold=safe_max,
@@ -189,9 +191,7 @@ async def analyze_underwater_risk(
 
     # 1. Nest 조회 (property_type 포함)
     stmt = (
-        select(Nest)
-        .options(joinedload(Nest.property_type))
-        .where(Nest.id == nest_id)
+        select(Nest).options(joinedload(Nest.property_type)).where(Nest.id == nest_id)
     )
     result = await db.execute(stmt)
     nest = result.scalar_one_or_none()
@@ -267,7 +267,11 @@ async def analyze_underwater_risk(
     risk_ratio = (senior + deposit) / estimated_price if estimated_price > 0 else 1.0
 
     # gap_ratio = (시세 - 보증금) / 시세 × 100
-    gap_ratio = ((estimated_price - deposit) / estimated_price * 100) if estimated_price > 0 else 0.0
+    gap_ratio = (
+        ((estimated_price - deposit) / estimated_price * 100)
+        if estimated_price > 0
+        else 0.0
+    )
 
     # 6. 위험 등급 판정
     risk_level = _calculate_risk_level(risk_ratio)

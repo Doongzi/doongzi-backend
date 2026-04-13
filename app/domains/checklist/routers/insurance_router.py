@@ -15,7 +15,9 @@ from app.domains.checklist.schemas import (
     InsuranceAnalysisData,
     InsuranceAnalysisRequest,
 )
-from app.domains.checklist.services.insurance_service import analyze_insurance_eligibility
+from app.domains.checklist.services.insurance_service import (
+    analyze_insurance_eligibility,
+)
 
 router = APIRouter()
 

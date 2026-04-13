@@ -20,7 +20,6 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import joinedload
 
-from app.domains.checklist.exceptions import OcrDataNotFoundException
 from app.domains.checklist.schemas import (
     IneligibleReasonData,
     InsuranceAnalysisData,
@@ -40,9 +39,12 @@ logger = logging.getLogger("checklist.insurance_service")
 
 # 수도권 시/도
 METROPOLITAN_AREA = {
-    "서울특별시", "서울",
-    "인천광역시", "인천",
-    "경기도", "경기",
+    "서울특별시",
+    "서울",
+    "인천광역시",
+    "인천",
+    "경기도",
+    "경기",
 }
 
 # 전세보증금 한도 (원)
@@ -105,9 +107,7 @@ async def analyze_insurance_eligibility(
     """
     # 1. Nest 조회
     stmt = (
-        select(Nest)
-        .options(joinedload(Nest.property_type))
-        .where(Nest.id == nest_id)
+        select(Nest).options(joinedload(Nest.property_type)).where(Nest.id == nest_id)
     )
     result = await db.execute(stmt)
     nest = result.scalar_one_or_none()
@@ -166,46 +166,58 @@ async def analyze_insurance_eligibility(
     # 7-1. 전세보증금 한도
     if deposit > deposit_limit:
         region_name = "수도권" if is_metro else "기타 지역"
-        reasons.append(IneligibleReasonData(
-            code="DEPOSIT_LIMIT_EXCEEDED",
-            message=f"전세보증금({deposit // 100_000_000}억원)이 {region_name} 한도({deposit_limit // 100_000_000}억원)를 초과합니다.",
-        ))
+        reasons.append(
+            IneligibleReasonData(
+                code="DEPOSIT_LIMIT_EXCEEDED",
+                message=f"전세보증금({deposit // 100_000_000}억원)이 {region_name} 한도({deposit_limit // 100_000_000}억원)를 초과합니다.",
+            )
+        )
 
     # 7-2. 담보인정비율 (시세 있을 때만)
     if collateral_ratio is not None and collateral_ratio > COLLATERAL_RATIO_LIMIT * 100:
-        reasons.append(IneligibleReasonData(
-            code="COLLATERAL_RATIO_EXCEEDED",
-            message=f"담보인정비율({collateral_ratio:.1f}%)이 90%를 초과합니다.",
-        ))
+        reasons.append(
+            IneligibleReasonData(
+                code="COLLATERAL_RATIO_EXCEEDED",
+                message=f"담보인정비율({collateral_ratio:.1f}%)이 90%를 초과합니다.",
+            )
+        )
 
     # 7-3. 선순위채권 비율 (시세 있을 때만)
     if prior_lien_ratio is not None and prior_lien_ratio > PRIOR_LIEN_RATIO_LIMIT * 100:
-        reasons.append(IneligibleReasonData(
-            code="PRIOR_LIEN_RATIO_EXCEEDED",
-            message=f"선순위채권비율({prior_lien_ratio:.1f}%)이 60%를 초과합니다.",
-        ))
+        reasons.append(
+            IneligibleReasonData(
+                code="PRIOR_LIEN_RATIO_EXCEEDED",
+                message=f"선순위채권비율({prior_lien_ratio:.1f}%)이 60%를 초과합니다.",
+            )
+        )
 
     # 7-4. 위반건축물 (아파트 제외)
     if is_violation and property_type != PropertyTypeEnum.APARTMENT:
-        reasons.append(IneligibleReasonData(
-            code="VIOLATION_BUILDING",
-            message="건축물대장상 위반건축물로 등재되어 있습니다.",
-        ))
+        reasons.append(
+            IneligibleReasonData(
+                code="VIOLATION_BUILDING",
+                message="건축물대장상 위반건축물로 등재되어 있습니다.",
+            )
+        )
 
     # 7-5. 권리침해
     if has_rights_infringement:
         details_str = ", ".join(rights_details)
-        reasons.append(IneligibleReasonData(
-            code="RIGHTS_INFRINGEMENT",
-            message=f"등기부등본에 권리침해 사항({details_str})이 있습니다.",
-        ))
+        reasons.append(
+            IneligibleReasonData(
+                code="RIGHTS_INFRINGEMENT",
+                message=f"등기부등본에 권리침해 사항({details_str})이 있습니다.",
+            )
+        )
 
     # 7-6. 부적격 주택 유형
     if property_type in INELIGIBLE_PROPERTY_TYPES:
-        reasons.append(IneligibleReasonData(
-            code="INELIGIBLE_PROPERTY_TYPE",
-            message="해당 주택 유형은 보증보험 가입 대상이 아닙니다.",
-        ))
+        reasons.append(
+            IneligibleReasonData(
+                code="INELIGIBLE_PROPERTY_TYPE",
+                message="해당 주택 유형은 보증보험 가입 대상이 아닙니다.",
+            )
+        )
 
     # 7-7. OCR 데이터 없음 (경고 수준, eligible에는 영향 없음)
     # OCR 없어도 다른 조건만으로 판정 가능

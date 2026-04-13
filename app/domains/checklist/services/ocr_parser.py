@@ -61,7 +61,9 @@ def extract_mortgage_amounts(eulgu_section: dict[str, Any]) -> list[int]:
             continue
 
         # 권리자 및 기타사항에서 채권최고액 추출
-        details = row.get("data", {}).get("권리자 및 기타사항", {}).get("text_active", "")
+        details = (
+            row.get("data", {}).get("권리자 및 기타사항", {}).get("text_active", "")
+        )
         match = AMOUNT_PATTERN.search(details)
         if match:
             amount_str = match.group(1).replace(",", "")
