@@ -18,6 +18,7 @@ NEST_URL = "/api/v1/nests"
 
 def _auth_headers(user_id=None):
     import uuid
+
     uid = user_id or uuid.uuid4()
     token = create_access_token({"sub": str(uid)})
     return {"Authorization": f"Bearer {token}"}, uid
