@@ -416,18 +416,23 @@ async def create_nest(
         NestDuplicateAddressException(409): 동일 사용자의 활성 둥지 중 같은 도로명 주소 + 상세 주소가 이미 존재
 
     Description:
-        1. 동일 사용자의 활성 둥지 중 같은 도로명 주소 중복 여부 검증
+        1. 동일 사용자의 활성 둥지 중 같은 도로명 주소 + 상세 주소 중복 여부 검증
         2. 프론트에서 확정된 property_type으로 PropertyType 테이블의 type_id 조회
         3. Nest INSERT
         4. 체크리스트 초기화 (주택유형에 매핑된 ChecklistStatus 생성)
         5. commit (한 트랜잭션)
         6. Celery 건축물대장 PDF 발급 dispatch (fire-and-forget)
     """
+    detail_cond = (
+        Nest.address_detail.is_(None)
+        if payload.address_detail is None
+        else Nest.address_detail == payload.address_detail
+    )
     duplicate = await db.execute(
-        select(Nest).where(
+        select(Nest.id).where(
             Nest.user_id == user_id,
             Nest.address_road == payload.address_road,
-            Nest.address_detail == payload.address_detail,
+            detail_cond,
             Nest.deleted_at.is_(None),
         )
     )
