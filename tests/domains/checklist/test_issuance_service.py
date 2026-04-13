@@ -7,6 +7,7 @@ from datetime import datetime, timedelta, timezone
 from unittest.mock import MagicMock, patch
 
 import pytest
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.domains.checklist.services.issuance_service import (
@@ -50,10 +51,15 @@ async def _create_user(db_session: AsyncSession) -> User:
 
 async def _create_nest(db_session: AsyncSession, user_id: uuid.UUID) -> Nest:
     """테스트용 Nest를 생성합니다."""
-    pt = PropertyType(code=PropertyTypeEnum.APARTMENT, name="아파트")
-    db_session.add(pt)
-    await db_session.commit()
-    await db_session.refresh(pt)
+    result = await db_session.execute(
+        select(PropertyType).where(PropertyType.code == PropertyTypeEnum.APARTMENT)
+    )
+    pt = result.scalar_one_or_none()
+    if pt is None:
+        pt = PropertyType(code=PropertyTypeEnum.APARTMENT, name="아파트")
+        db_session.add(pt)
+        await db_session.commit()
+        await db_session.refresh(pt)
 
     nest = Nest(
         user_id=user_id,
@@ -217,6 +223,7 @@ class TestMaybeUpgradeToManual:
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.integration
 class TestRequestIssuance:
     """request_issuance DB 통합 테스트 — Celery만 mock."""
 
