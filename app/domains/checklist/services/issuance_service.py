@@ -136,6 +136,7 @@ async def request_issuance(
                 IssuanceTask.nest_id == nest_id,
                 IssuanceTask.document_type == doc_type,
                 IssuanceTask.status == TaskStatusEnum.SUCCESS,
+                IssuanceTask.file_id.is_not(None),
             )
             .order_by(IssuanceTask.created_at.desc())
             .limit(1)
