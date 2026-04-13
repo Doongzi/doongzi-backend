@@ -3,7 +3,13 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from app.models.enums import PriorityEnum, RiskLevelEnum, StageEnum, TaskStatusEnum
+from app.models.enums import (
+    InsuranceStatusEnum,
+    PriorityEnum,
+    RiskLevelEnum,
+    StageEnum,
+    TaskStatusEnum,
+)
 
 
 class IssuanceData(BaseModel):
@@ -282,6 +288,7 @@ class InsuranceAnalysisDetail(BaseModel):
     prior_lien_ratio: float | None = Field(None, description="선순위채권비율 (%)")
     collateral_ratio: float | None = Field(None, description="담보인정비율 (%)")
     is_violation_building: bool | None = Field(None, description="위반건축물 여부")
+    has_ocr_data: bool = Field(..., description="등기부등본 OCR 데이터 존재 여부")
     has_rights_infringement: bool = Field(..., description="권리침해 존재 여부")
     rights_infringement_details: list[str] = Field(
         default_factory=list, description="권리침해 상세 (경매, 압류 등)"
@@ -294,10 +301,22 @@ class InsuranceAnalysisData(BaseModel):
 
     Description:
         - POST /nests/{nestId}/analysis/insurance 응답에 사용합니다.
+        - status가 PENDING이면 시세 또는 OCR 데이터 부재로 완전한 판정 불가.
+        - warnings에 판정 보류 사유가 포함됩니다.
     """
 
-    eligible: bool = Field(..., description="보증보험 가입 가능 여부")
+    status: InsuranceStatusEnum = Field(
+        ...,
+        description="판정 상태: ELIGIBLE(가입가능), INELIGIBLE(불가), PENDING(보류)",
+    )
+    eligible: bool | None = Field(
+        None, description="보증보험 가입 가능 여부 (PENDING 시 None)"
+    )
     ineligible_reasons: list[IneligibleReasonData] = Field(
         default_factory=list, description="미충족 사유 목록"
+    )
+    warnings: list[str] = Field(
+        default_factory=list,
+        description="판정 시 주의사항 (시세 미조회, OCR 부재 등)",
     )
     analysis: InsuranceAnalysisDetail = Field(..., description="상세 분석 데이터")
