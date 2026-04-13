@@ -154,4 +154,4 @@ def housing_type_to_property_type_code(housing_type: HousingType) -> str:
         HousingType.DAGAGU: "DAGAGU",
     }
 
-    return mapping.get(housing_type, "OTHERS")
+    return mapping[housing_type]

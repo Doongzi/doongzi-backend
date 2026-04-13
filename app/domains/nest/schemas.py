@@ -4,7 +4,11 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from app.models.enums import ContractTypeEnum, PropertyTypeEnum
+from app.models.enums import (
+    ContractTypeEnum,
+    PropertyTypeEnum,
+    TaskStatusEnum,
+)
 
 
 class DaumPostcodeAddressPayload(BaseModel):
@@ -76,10 +80,26 @@ class NestAddressValidationData(BaseModel):
     buld_mnnm: str = Field(..., description="건물 본번")
     buld_slno: str = Field(..., description="건물 부번")
     bd_mgt_sn: str | None = Field(default=None, description="건물관리번호")
+    property_type: PropertyTypeEnum | None = Field(
+        default=None,
+        description="자동 판정된 주택 유형. null이면 프론트에서 수동 선택 필요",
+    )
+    property_type_reason: str | None = Field(
+        default=None,
+        description="주택 유형 판정 사유 (프론트 안내 메시지 분기용)",
+    )
+    property_type_candidates: list[PropertyTypeEnum] = Field(
+        default_factory=list,
+        description="자동 판정 과정에서 추출된 주택 유형 후보 목록",
+    )
+    exclusive_area: float | None = Field(
+        default=None,
+        description="전용면적 (㎡). 건축물대장 전유공용면적 API 조회 결과",
+    )
 
 
 class NestCreateRequest(BaseModel):
-    """둥지 생성 요청. property_type은 백엔드가 건축물대장 API로 자동 결정."""
+    """둥지 생성 요청. property_type은 프론트에서 확정된 값을 전달한다."""
 
     model_config = ConfigDict(str_strip_whitespace=True, extra="ignore")
 
@@ -90,31 +110,27 @@ class NestCreateRequest(BaseModel):
     address_detail: str | None = Field(
         default=None, max_length=255, description="상세 주소"
     )
-    floor_no: int | None = Field(
-        default=None, description="층 번호 (양수=지상, 음수=지하). 주소 검증에서 추출."
+    property_type: PropertyTypeEnum = Field(
+        ...,
+        description="확정된 주택 유형",
     )
     contract_type: ContractTypeEnum = Field(..., description="계약 유형")
     deposit: int = Field(..., ge=0, description="보증금")
     rent: int = Field(..., ge=0, description="월세")
+    exclusive_area: float | None = Field(
+        default=None, gt=0, description="전용면적 (㎡)"
+    )
     memo: str | None = Field(default=None, description="메모")
 
 
 class NestUpdateRequest(BaseModel):
-    """둥지 수정 요청. None 필드는 변경 없음."""
+    """둥지 수정 요청. name·memo만 변경 가능. None 필드는 변경 없음."""
 
     model_config = ConfigDict(str_strip_whitespace=True, extra="ignore")
 
     name: str | None = Field(
         default=None, min_length=1, max_length=100, description="둥지 이름"
     )
-    property_type: PropertyTypeEnum | None = Field(
-        default=None, description="주택 유형 (수동 교정용)"
-    )
-    contract_type: ContractTypeEnum | None = Field(
-        default=None, description="계약 유형"
-    )
-    deposit: int | None = Field(default=None, ge=0, description="보증금")
-    rent: int | None = Field(default=None, ge=0, description="월세")
     memo: str | None = Field(default=None, description="메모")
 
 
@@ -131,6 +147,16 @@ class NestData(BaseModel):
     name: str
     deposit: int
     rent: int
+    exclusive_area: float | None
+    is_violation_building: bool | None = None
     memo: str | None
     created_at: datetime
     updated_at: datetime | None
+
+    # 최신 발급 상태 (목록/상세 공통)
+    latest_registry_status: TaskStatusEnum | None = None
+    latest_ledger_status: TaskStatusEnum | None = None
+
+    # 파일 URL (상세 전용 — 목록에서는 None)
+    latest_registry_file_url: str | None = None
+    latest_ledger_file_url: str | None = None

@@ -1,19 +1,19 @@
 import logging
 import uuid
-from dataclasses import asdict
+from typing import Any
 
 import httpx
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.core.config import get_settings
+from app.core.s3 import generate_presigned_url
 from app.domains.nest.exceptions import (
     NestChecklistAlreadyInitializedException,
-    NestInvalidStateException,
+    NestDuplicateAddressException,
     NestNotFoundException,
     NestPermissionException,
-    NestTypeItemNotFoundException,
     PropertyTypeNotFoundException,
 )
 from app.domains.nest.schemas import (
@@ -23,14 +23,57 @@ from app.domains.nest.schemas import (
     NestData,
     NestUpdateRequest,
 )
-from app.domains.nest.utils import NestJusoAddressValidator
-from app.domains.nest.utils.building_ledger import fetch_and_resolve_property_type
+from app.domains.nest.utils import NestJusoAddressValidator, ValidatedNestAddress
+from app.domains.nest.utils.building_ledger import (
+    PropertyTypeResolutionResult,
+    build_ledger_address_params,
+    fetch_exclusive_area,
+    resolve_property_type_from_validated_address,
+)
+from app.domains.checklist.factory import NestContext, build_checklist_keys
+from app.domains.checklist.factory.pipeline import PREREQUISITE_MAP
 from app.models.analysis import File
 from app.models.checklist import ChecklistStatus
-from app.models.enums import DocumentTypeEnum, PropertyTypeEnum
-from app.models.nest import Nest, PropertyType, TypeItemMapping
+from app.models.enums import (
+    ChecklistStatusEnum,
+    DocumentTypeEnum,
+    PropertyTypeEnum,
+    TaskStatusEnum,
+)
+from app.models.issuance import IssuanceTask
+from app.models.nest import Nest, PropertyType
 
 logger = logging.getLogger("nest.service")
+
+
+def _to_nest_address_validation_data(
+    *,
+    validated_address: ValidatedNestAddress,
+    resolution_result: PropertyTypeResolutionResult,
+    exclusive_area: float | None = None,
+) -> NestAddressValidationData:
+    return NestAddressValidationData(
+        road_address=validated_address.road_address,
+        jibun_address=validated_address.jibun_address,
+        zonecode=validated_address.zonecode,
+        building_name=validated_address.building_name,
+        address_detail=validated_address.address_detail,
+        full_address=validated_address.full_address,
+        detail_validated=validated_address.detail_validated,
+        dong=validated_address.dong,
+        floor=validated_address.floor,
+        ho=validated_address.ho,
+        adm_cd=validated_address.adm_cd,
+        rn_mgt_sn=validated_address.rn_mgt_sn,
+        udrt_yn=validated_address.udrt_yn,
+        buld_mnnm=validated_address.buld_mnnm,
+        buld_slno=validated_address.buld_slno,
+        bd_mgt_sn=validated_address.bd_mgt_sn,
+        property_type=resolution_result.property_type,
+        property_type_reason=resolution_result.reason,
+        property_type_candidates=resolution_result.candidates,
+        exclusive_area=exclusive_area,
+    )
 
 
 async def validate_nest_address(
@@ -52,7 +95,8 @@ async def validate_nest_address(
 
     Description:
         행정안전부 도로명주소 API를 통해 선택된 주소를 검증하고,
-        상세 주소(동/층/호)를 정규화하여 NestAddressValidationData로 반환합니다.
+        상세 주소(동/층/호)를 정규화한 뒤 건축물대장 층별개요 기반으로
+        property_type 자동 판정을 시도하여 반환합니다.
     """
     settings = get_settings()
 
@@ -70,7 +114,32 @@ async def validate_nest_address(
             selected_address=payload.selected_address,
             address_detail=payload.address_detail,
         )
-        return NestAddressValidationData(**asdict(validated_address))
+        resolution_result = await resolve_property_type_from_validated_address(
+            validated_address=validated_address,
+            http_client=http_client,
+            service_key=settings.BUILDING_REGISTER_SERVICE_KEY,
+        )
+
+        # fallback으로 보정된 params가 있으면 사용, 없으면 원본
+        address_params = (
+            resolution_result.corrected_address_params
+            or build_ledger_address_params(validated_address)
+        )
+
+        # 전유공용면적 API로 전용면적 조회 (실패해도 주소 검증 자체는 성공)
+        exclusive_area = await fetch_exclusive_area(
+            address_params=address_params,
+            http_client=http_client,
+            service_key=settings.BUILDING_REGISTER_SERVICE_KEY,
+            dong_nm=validated_address.dong,
+            ho_nm=validated_address.ho,
+        )
+
+        return _to_nest_address_validation_data(
+            validated_address=validated_address,
+            resolution_result=resolution_result,
+            exclusive_area=exclusive_area,
+        )
     finally:
         if owns_client:
             await http_client.aclose()
@@ -107,20 +176,24 @@ async def _get_property_type_id(
     return type_id
 
 
-def _to_nest_data(nest: Nest) -> NestData:
+def _to_nest_data(
+    nest: Nest,
+    issuance_map: dict[str, dict[str, Any]] | None = None,
+    include_file_url: bool = False,
+) -> NestData:
     """
     Input:
         nest (Nest): 둥지 ORM 객체
+        issuance_map (dict | None): document_type별 최신 발급 정보
+            예: {"REGISTRY": {"task_id": ..., "status": ..., "file_url": ...}, ...}
+        include_file_url (bool): True이면 file_url을 포함 (상세용)
 
     Output:
         NestData: API 응답용 Pydantic 스키마
-
-    Exception:
-        없음
-
-    Description:
-        Nest ORM 객체를 NestData Pydantic 스키마로 변환합니다.
     """
+    registry = (issuance_map or {}).get("REGISTRY", {})
+    ledger = (issuance_map or {}).get("LEDGER", {})
+
     return NestData(
         id=nest.id,
         user_id=nest.user_id,
@@ -132,33 +205,97 @@ def _to_nest_data(nest: Nest) -> NestData:
         name=nest.name,
         deposit=nest.deposit,
         rent=nest.rent,
+        exclusive_area=nest.exclusive_area,
+        is_violation_building=nest.is_violation_building,
         memo=nest.memo,
         created_at=nest.created_at,
         updated_at=nest.updated_at,
+        latest_registry_status=registry.get("status"),
+        latest_ledger_status=ledger.get("status"),
+        latest_registry_file_url=registry.get("file_url") if include_file_url else None,
+        latest_ledger_file_url=ledger.get("file_url") if include_file_url else None,
     )
+
+
+async def _build_issuance_map_for_nests(
+    db: AsyncSession,
+    nest_ids: list[uuid.UUID],
+    include_file_url: bool = False,
+) -> dict[uuid.UUID, dict[str, dict[str, Any]]]:
+    """둥지 ID 목록에 대해 document_type별 최신 IssuanceTask를 조회한다."""
+    if not nest_ids:
+        return {}
+
+    # ROW_NUMBER window function으로 nest_id + document_type별 최신 1건 추출
+    ranked = (
+        select(
+            IssuanceTask.nest_id,
+            IssuanceTask.document_type,
+            IssuanceTask.status,
+            IssuanceTask.file_id,
+            func.row_number()
+            .over(
+                partition_by=[IssuanceTask.nest_id, IssuanceTask.document_type],
+                order_by=IssuanceTask.created_at.desc(),
+            )
+            .label("rn"),
+        )
+        .where(IssuanceTask.nest_id.in_(nest_ids))
+        .subquery()
+    )
+
+    query = select(
+        ranked.c.nest_id,
+        ranked.c.document_type,
+        ranked.c.status,
+        ranked.c.file_id,
+    ).where(ranked.c.rn == 1)
+
+    rows = (await db.execute(query)).all()
+
+    result: dict[uuid.UUID, dict[str, dict[str, Any]]] = {}
+    for row in rows:
+        nest_id = row.nest_id
+        doc_type_key = (
+            row.document_type
+            if isinstance(row.document_type, str)
+            else row.document_type.value
+        )
+        entry: dict[str, Any] = {
+            "status": row.status,
+        }
+
+        if include_file_url and row.status == TaskStatusEnum.SUCCESS and row.file_id:
+            file_record = await db.get(File, row.file_id)
+            if file_record and file_record.s3_url:
+                entry["file_url"] = generate_presigned_url(file_record.s3_url)
+
+        result.setdefault(nest_id, {})[doc_type_key] = entry
+
+    return result
 
 
 async def initialize_checklist_for_nest(
     db: AsyncSession,
     nest_id: uuid.UUID,
-    type_id: int,
+    context: NestContext,
 ) -> list[ChecklistStatus]:
     """
     Input:
         db (AsyncSession): 비동기 DB 세션
         nest_id (uuid.UUID): 체크리스트를 초기화할 둥지 ID
-        type_id (int): 주택 유형 ID
+        context (NestContext): 팩토리 파이프라인 실행에 필요한 둥지 계약 정보
 
     Output:
         list[ChecklistStatus]: 생성된 ChecklistStatus 목록
 
     Exception:
         NestChecklistAlreadyInitializedException(409): 해당 둥지에 체크리스트가 이미 존재할 경우
-        NestTypeItemNotFoundException(404): 해당 주택 유형에 매핑된 항목이 없을 경우
 
     Description:
-        type_id에 매핑된 ChecklistItem들을 TypeItemMapping에서 조회하여
-        ChecklistStatus 레코드로 복제·초기화합니다. commit은 호출부 책임입니다.
+        NestContext 기반 팩토리 파이프라인으로 item_key 목록을 결정하고,
+        PREREQUISITE_MAP에 따라 초기 status(LOCKED/TODO)를 부여하여
+        ChecklistStatus 레코드를 생성합니다. commit은 호출부 책임입니다.
     """
     existing = await db.scalar(
         select(ChecklistStatus).where(ChecklistStatus.nest_id == nest_id).limit(1)
@@ -166,17 +303,20 @@ async def initialize_checklist_for_nest(
     if existing is not None:
         raise NestChecklistAlreadyInitializedException()
 
-    mappings = (
-        await db.scalars(
-            select(TypeItemMapping).where(TypeItemMapping.type_id == type_id)
-        )
-    ).all()
-    if not mappings:
-        raise NestTypeItemNotFoundException()
+    keys = build_checklist_keys(context)
+    keys_set = set(keys)
 
     statuses = [
-        ChecklistStatus(nest_id=nest_id, item_id=mapping.item_id, is_checked=False)
-        for mapping in mappings
+        ChecklistStatus(
+            nest_id=nest_id,
+            item_key=key,
+            status=(
+                ChecklistStatusEnum.LOCKED
+                if any(p in keys_set for p in PREREQUISITE_MAP.get(key, []))
+                else ChecklistStatusEnum.TODO
+            ),
+        )
+        for key in keys
     ]
     db.add_all(statuses)
     await db.flush()
@@ -195,13 +335,14 @@ async def get_nests(db: AsyncSession, user_id: uuid.UUID) -> list[NestData]:
         user_id (uuid.UUID): 조회 사용자 ID
 
     Output:
-        list[NestData]: 사용자의 둥지 목록 (생성일 오름차순)
+        list[NestData]: 사용자의 둥지 목록 (생성일 오름차순, 최신 발급 상태 포함)
 
     Exception:
         없음
 
     Description:
         인증된 사용자가 소유한 둥지 전체를 생성일 오름차순으로 조회합니다.
+        각 둥지의 최신 등기부등본/건축물대장 발급 상태(task_id, status)를 포함합니다.
     """
     result = await db.execute(
         select(Nest)
@@ -210,7 +351,14 @@ async def get_nests(db: AsyncSession, user_id: uuid.UUID) -> list[NestData]:
         .order_by(Nest.created_at.asc())
     )
     nests = result.scalars().all()
-    return [_to_nest_data(n) for n in nests]
+
+    issuance_map = await _build_issuance_map_for_nests(
+        db,
+        [n.id for n in nests],
+        include_file_url=False,
+    )
+
+    return [_to_nest_data(n, issuance_map.get(n.id)) for n in nests]
 
 
 async def get_nest(
@@ -223,7 +371,7 @@ async def get_nest(
         user_id (uuid.UUID): 조회 사용자 ID
 
     Output:
-        NestData: 둥지 상세 정보
+        NestData: 둥지 상세 정보 (최신 발급 상태 + presigned file URL 포함)
 
     Exception:
         NestNotFoundException(404): 둥지가 존재하지 않는 경우
@@ -231,6 +379,7 @@ async def get_nest(
 
     Description:
         둥지 ID로 단건 조회 후 소유권을 검증하여 상세 정보를 반환합니다.
+        최신 등기부등본/건축물대장 발급 상태와 presigned 다운로드 URL을 포함합니다.
     """
     result = await db.execute(
         select(Nest).options(selectinload(Nest.property_type)).where(Nest.id == nest_id)
@@ -240,7 +389,14 @@ async def get_nest(
         raise NestNotFoundException()
     if nest.user_id != user_id:
         raise NestPermissionException()
-    return _to_nest_data(nest)
+
+    issuance_map = await _build_issuance_map_for_nests(
+        db,
+        [nest.id],
+        include_file_url=True,
+    )
+
+    return _to_nest_data(nest, issuance_map.get(nest.id), include_file_url=True)
 
 
 async def create_nest(
@@ -256,36 +412,35 @@ async def create_nest(
         NestData: 생성된 둥지 정보
 
     Exception:
-        NestBuildingLedgerException(500): 건축물대장 API 호출 실패
         PropertyTypeNotFoundException(404): 주택유형 시드 데이터 없음
-        NestTypeItemNotFoundException(404): 주택유형에 매핑된 체크리스트 항목 없음
+        NestDuplicateAddressException(409): 동일 사용자의 활성 둥지 중 같은 도로명 주소 + 상세 주소가 이미 존재
 
     Description:
-        1. 건축물대장 API로 주택유형 자동 결정 (비주거용은 OTHERS)
-        2. PropertyType 테이블에서 type_id 조회
+        1. 동일 사용자의 활성 둥지 중 같은 도로명 주소 + 상세 주소 중복 여부 검증
+        2. 프론트에서 확정된 property_type으로 PropertyType 테이블의 type_id 조회
         3. Nest INSERT
         4. 체크리스트 초기화 (주택유형에 매핑된 ChecklistStatus 생성)
-        5. File(LEDGER, ocr_text=raw_response) INSERT
-        6. commit (한 트랜잭션)
-        7. Celery 건축물대장 PDF 발급 dispatch (fire-and-forget)
+        5. commit (한 트랜잭션)
+        6. Celery 건축물대장 PDF 발급 dispatch (fire-and-forget)
     """
-    settings = get_settings()
-
-    # 1) 건축물대장 API → 주택유형 결정
-    async with httpx.AsyncClient() as http_client:
-        property_type_enum, raw_response = await fetch_and_resolve_property_type(
-            address_road=payload.address_road,
-            http_client=http_client,
-            juso_api_key=settings.JUSO_API_KEY,
-            service_key=settings.BUILDING_REGISTER_SERVICE_KEY,
-            floor_no=payload.floor_no,
-            address_detail=payload.address_detail,
+    detail_cond = (
+        Nest.address_detail.is_(None)
+        if payload.address_detail is None
+        else Nest.address_detail == payload.address_detail
+    )
+    duplicate = await db.execute(
+        select(Nest.id).where(
+            Nest.user_id == user_id,
+            Nest.address_road == payload.address_road,
+            detail_cond,
+            Nest.deleted_at.is_(None),
         )
+    )
+    if duplicate.scalar_one_or_none() is not None:
+        raise NestDuplicateAddressException()
 
-    # 2) PropertyType 테이블에서 type_id 조회
-    type_id = await _get_property_type_id(db, property_type_enum)
+    type_id = await _get_property_type_id(db, payload.property_type)
 
-    # 3) Nest INSERT
     nest = Nest(
         user_id=user_id,
         type_id=type_id,
@@ -295,32 +450,36 @@ async def create_nest(
         contract_type=payload.contract_type,
         deposit=payload.deposit,
         rent=payload.rent,
+        exclusive_area=payload.exclusive_area,
         memo=payload.memo,
     )
     db.add(nest)
-    await db.flush()  # nest.id 확보 (File FK용)
+    await db.flush()
 
-    # 4) 체크리스트 초기화
-    await initialize_checklist_for_nest(db, nest.id, type_id)
-
-    # 5) File INSERT (LEDGER, s3_url=NULL, ocr_text=건축물대장 원본 응답)
-    file_record = File(
-        nest_id=nest.id,
-        document_type=DocumentTypeEnum.LEDGER,
-        s3_url=None,
-        ocr_text=raw_response,
+    context = NestContext(
+        property_type=payload.property_type,
+        contract_type=payload.contract_type,
+        deposit=payload.deposit // 10_000,  # 원 → 만원 단위 변환
+        rent=payload.rent // 10_000,
+        address_road=payload.address_road,
     )
-    db.add(file_record)
+    await initialize_checklist_for_nest(db, nest.id, context)
 
-    # 6) 한 트랜잭션으로 commit
     await db.commit()
     await db.refresh(nest, attribute_names=["property_type"])
 
-    # 7) Celery dispatch (fire-and-forget, 실패해도 둥지 생성 유지)
     try:
         from app.domains.checklist.services.issuance_service import request_issuance
 
-        await request_issuance(db, nest.id, user_id, DocumentTypeEnum.LEDGER)
+        from app.models.enums import IssuanceTriggeredByEnum
+
+        await request_issuance(
+            db,
+            nest.id,
+            user_id,
+            DocumentTypeEnum.LEDGER,
+            triggered_by=IssuanceTriggeredByEnum.AUTO,
+        )
     except Exception:
         logger.exception("건축물대장 발급 dispatch 실패: nest_id=%s", nest.id)
 
@@ -338,7 +497,7 @@ async def update_nest(
         db (AsyncSession): 데이터베이스 비동기 세션
         nest_id (uuid.UUID): 수정할 둥지 ID
         user_id (uuid.UUID): 수정 사용자 ID
-        payload (NestUpdateRequest): 수정 요청 데이터 (None 필드는 변경 없음)
+        payload (NestUpdateRequest): 수정 요청 데이터 (name·memo만 변경 가능, None 필드는 변경 없음)
 
     Output:
         NestData: 수정된 둥지 정보
@@ -346,13 +505,10 @@ async def update_nest(
     Exception:
         NestNotFoundException(404): 둥지가 존재하지 않는 경우
         NestPermissionException(403): 소유권이 없는 경우
-        PropertyTypeNotFoundException(404): 유효하지 않은 주택유형 코드
-        NestInvalidStateException(400): 수정 후 필수 필드(contract_type/deposit/rent)가 유효하지 않은 경우
 
     Description:
-        인증된 사용자가 소유한 둥지의 정보를 수정합니다.
-        property_type 변경 시 PropertyType 테이블에서 type_id를 재조회합니다.
-        수정 후 최종 상태가 contract_type 존재, deposit >= 0, rent >= 0을 만족하는지 검증합니다.
+        인증된 사용자가 소유한 둥지의 이름·메모를 수정합니다.
+        계약 유형·보증금·월세·주택유형은 생성 후 변경 불가입니다.
     """
     result = await db.execute(
         select(Nest).options(selectinload(Nest.property_type)).where(Nest.id == nest_id)
@@ -365,25 +521,8 @@ async def update_nest(
 
     update_data = payload.model_dump(exclude_unset=True)
 
-    # property_type 변경 시 type_id 갱신
-    if "property_type" in update_data:
-        new_type_enum = update_data.pop("property_type")
-        if new_type_enum is not None:
-            nest.type_id = await _get_property_type_id(db, new_type_enum)
-
     for field, value in update_data.items():
         setattr(nest, field, value)
-
-    # 최종 상태 검증: contract_type/deposit/rent 필수 + 음수 불가
-    errors: list[str] = []
-    if nest.contract_type is None:
-        errors.append("contract_type은 필수입니다.")
-    if nest.deposit is None or nest.deposit < 0:
-        errors.append("deposit은 0 이상이어야 합니다.")
-    if nest.rent is None or nest.rent < 0:
-        errors.append("rent는 0 이상이어야 합니다.")
-    if errors:
-        raise NestInvalidStateException(detail=" ".join(errors))
 
     await db.commit()
     await db.refresh(nest, attribute_names=["property_type"])

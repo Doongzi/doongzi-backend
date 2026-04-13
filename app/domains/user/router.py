@@ -60,6 +60,7 @@ async def get_my_profile(
             email=user.email,
             nickname=user.nickname,
             profile_url=user.profile_url,
+            provider=user.provider,
             created_at=user.created_at,
         )
     )

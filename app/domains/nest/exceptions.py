@@ -2,7 +2,6 @@ from app.core.exceptions import (
     BadRequestException,
     ConflictException,
     ForbiddenException,
-    InternalServerErrorException,
     NotFoundException,
 )
 
@@ -69,6 +68,13 @@ class PropertyTypeNotFoundException(NotFoundException):
 
 
 # ==== 409 Conflict ====
+class NestDuplicateAddressException(ConflictException):
+    """동일 사용자가 이미 같은 도로명 주소 + 상세 주소로 활성 둥지를 보유한 경우 발생합니다."""
+
+    def __init__(self, detail: str = "이미 동일한 주소의 둥지가 존재합니다."):
+        super().__init__(detail=detail)
+
+
 class NestChecklistAlreadyInitializedException(ConflictException):
     """
     체크리스트 초기화 시 해당 둥지에 이미 초기화된 체크리스트가 존재할 때 발생합니다.
@@ -76,11 +82,3 @@ class NestChecklistAlreadyInitializedException(ConflictException):
 
     def __init__(self):
         super().__init__("해당 둥지의 체크리스트가 이미 초기화되어 있습니다.")
-
-
-# ==== 500 Internal Server Error ====
-class NestBuildingLedgerException(InternalServerErrorException):
-    """건축물대장 API 호출 또는 응답 처리에 실패한 경우 발생합니다."""
-
-    def __init__(self, detail: str = "건축물대장 조회에 실패했습니다."):
-        super().__init__(detail=detail)

@@ -101,6 +101,10 @@ services:
         target: NAVER_CLIENT_SECRET
         uid: '1000'
         mode: 0400
+      - source: OPENAI_API_KEY
+        target: OPENAI_API_KEY
+        uid: '1000'
+        mode: 0400
 
     environment:
       # ENV_MODE는 .env.dev / .env.prod 에서 주입 (dev | prod)
@@ -123,6 +127,8 @@ services:
       - SMTP_HOST=${SMTP_HOST}
       - SMTP_PORT=${SMTP_PORT}
       - SMTP_USER=${SMTP_USER}
+      # [LLM - OpenAI API]
+      - LLM_MODEL=${LLM_MODEL}
 
     deploy:
       resources:
@@ -231,6 +237,10 @@ services:
         target: NAVER_CLIENT_SECRET
         uid: '1000'
         mode: 0400
+      - source: OPENAI_API_KEY
+        target: OPENAI_API_KEY
+        uid: '1000'
+        mode: 0400
 
     environment:
       - ENV_MODE=${ENV_MODE}
@@ -247,6 +257,8 @@ services:
       - SMTP_HOST=${SMTP_HOST}
       - SMTP_PORT=${SMTP_PORT}
       - SMTP_USER=${SMTP_USER}
+      # [LLM - OpenAI API]
+      - LLM_MODEL=${LLM_MODEL}
     deploy:
       resources:
         reservations:
@@ -305,3 +317,5 @@ secrets:
     file: ../secrets/NAVER_CLIENT_ID.txt
   NAVER_CLIENT_SECRET:
     file: ../secrets/NAVER_CLIENT_SECRET.txt
+  OPENAI_API_KEY:
+    file: ../secrets/OPENAI_API_KEY.txt

@@ -46,7 +46,6 @@ class PropertyTypeEnum(KoreanEnum):
     VILLA = ("VILLA", "연립다세대")
     DETACHED = ("DETACHED", "단독")
     DAGAGU = ("DAGAGU", "다가구")
-    OTHERS = ("OTHERS", "기타")
 
 
 class DocumentTypeEnum(KoreanEnum):
@@ -80,11 +79,22 @@ class EmailPurposeEnum(KoreanEnum):
     PASSWORD_RESET = ("PASSWORD_RESET", "비밀번호 재설정")
 
 
+class ChecklistStatusEnum(KoreanEnum):
+    LOCKED = ("LOCKED", "잠김")
+    TODO = ("TODO", "미완료")
+    SUCCESS = ("SUCCESS", "완료")
+
+
 class TaskStatusEnum(KoreanEnum):
     PENDING = ("PENDING", "대기 중")
     PROCESSING = ("PROCESSING", "처리 중")
     SUCCESS = ("SUCCESS", "완료")
     FAILED = ("FAILED", "실패")
+
+
+class IssuanceTriggeredByEnum(KoreanEnum):
+    AUTO = ("AUTO", "자동 발급")
+    MANUAL = ("MANUAL", "수동 발급")
 
 
 class IssuanceErrorCodeEnum(KoreanEnum):
