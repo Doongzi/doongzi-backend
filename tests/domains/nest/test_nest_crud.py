@@ -589,7 +589,7 @@ async def test_create_nest_no_auth(client: AsyncClient):
 
 @pytest.mark.asyncio
 async def test_create_nest_duplicate_address_returns_409(client: AsyncClient):
-    """같은 사용자가 동일 도로명 주소로 활성 둥지를 생성하면 409."""
+    """같은 사용자가 동일 도로명 주소 + 상세 주소로 활성 둥지를 생성하면 409."""
     headers, uid = _auth_headers()
     existing_nest = _FakeNest(user_id=uid)
 
@@ -599,10 +599,45 @@ async def test_create_nest_duplicate_address_returns_409(client: AsyncClient):
     resp = await client.post(
         NEST_URL,
         headers=headers,
-        json=_valid_create_payload(address_road=existing_nest.address_road),
+        json=_valid_create_payload(
+            address_road=existing_nest.address_road,
+            address_detail=existing_nest.address_detail,
+        ),
     )
 
     assert resp.status_code == status.HTTP_409_CONFLICT
+
+
+@pytest.mark.asyncio
+async def test_create_nest_same_road_different_detail_succeeds(client: AsyncClient):
+    """같은 도로명 주소라도 상세 주소가 다르면 생성 성공."""
+    headers, _ = _auth_headers()
+
+    # 상세 주소가 달라 중복 검증 쿼리에서 None 반환
+    override, _ = _mock_db_for_create(duplicate_nest=None)
+    app.dependency_overrides[get_db] = override
+
+    with (
+        patch(
+            "app.domains.nest.service.initialize_checklist_for_nest",
+            new_callable=AsyncMock,
+            return_value=[],
+        ),
+        patch(
+            "app.domains.checklist.services.issuance_service.request_issuance",
+            new_callable=AsyncMock,
+        ),
+    ):
+        resp = await client.post(
+            NEST_URL,
+            headers=headers,
+            json=_valid_create_payload(
+                address_road="서울특별시 강남구 테헤란로 123",
+                address_detail="102동 301호",
+            ),
+        )
+
+    assert resp.status_code == status.HTTP_201_CREATED
 
 
 @pytest.mark.asyncio

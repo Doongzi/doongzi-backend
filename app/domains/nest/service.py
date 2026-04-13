@@ -413,7 +413,7 @@ async def create_nest(
 
     Exception:
         PropertyTypeNotFoundException(404): 주택유형 시드 데이터 없음
-        NestDuplicateAddressException(409): 동일 사용자의 활성 둥지 중 같은 도로명 주소가 이미 존재
+        NestDuplicateAddressException(409): 동일 사용자의 활성 둥지 중 같은 도로명 주소 + 상세 주소가 이미 존재
 
     Description:
         1. 동일 사용자의 활성 둥지 중 같은 도로명 주소 중복 여부 검증
@@ -427,6 +427,7 @@ async def create_nest(
         select(Nest).where(
             Nest.user_id == user_id,
             Nest.address_road == payload.address_road,
+            Nest.address_detail == payload.address_detail,
             Nest.deleted_at.is_(None),
         )
     )
