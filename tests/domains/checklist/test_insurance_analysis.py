@@ -9,6 +9,10 @@ import pytest
 from httpx import AsyncClient
 
 from app.core.security import create_access_token
+from app.domains.checklist.exceptions import (
+    InsuranceCooldownException,
+    InsuranceUserRateLimitException,
+)
 from app.domains.checklist.schemas import (
     IneligibleReasonData,
     InsuranceAnalysisData,
@@ -232,3 +236,33 @@ async def test_insurance_returns_422_for_negative_amount(client: AsyncClient) ->
     )
 
     assert response.status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_insurance_returns_429_on_nest_cooldown(client: AsyncClient) -> None:
+    """같은 둥지에 30분 내 재요청 시 429를 반환합니다."""
+    with patch(_SERVICE_PATH, new_callable=AsyncMock) as mock_svc:
+        mock_svc.side_effect = InsuranceCooldownException()
+        response = await client.post(
+            _url(uuid.uuid4()),
+            headers=_auth_headers(),
+            json={},
+        )
+
+    assert response.status_code == 429
+    assert "30분" in response.json()["message"]
+
+
+@pytest.mark.asyncio
+async def test_insurance_returns_429_on_user_rate_limit(client: AsyncClient) -> None:
+    """유저의 시간당 요청 횟수 초과 시 429를 반환합니다."""
+    with patch(_SERVICE_PATH, new_callable=AsyncMock) as mock_svc:
+        mock_svc.side_effect = InsuranceUserRateLimitException()
+        response = await client.post(
+            _url(uuid.uuid4()),
+            headers=_auth_headers(),
+            json={},
+        )
+
+    assert response.status_code == 429
+    assert "10회" in response.json()["message"]

@@ -15,6 +15,8 @@ from app.core.security import create_access_token
 from app.domains.checklist.exceptions import (
     MissingExclusiveAreaException,
     PriceNotFoundException,
+    RiskCooldownException,
+    RiskUserRateLimitException,
 )
 from app.domains.checklist.schemas import (
     RiskAnalysisData,
@@ -322,3 +324,39 @@ async def test_analyze_risk_returns_422_for_invalid_senior_claim_amount(
     )
 
     assert response.status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_analyze_risk_returns_429_on_nest_cooldown(client: AsyncClient) -> None:
+    """
+    Description:
+        같은 둥지에 30분 내 재요청 시 429를 반환하는지 확인합니다.
+    """
+    with patch(_SERVICE_PATH, new_callable=AsyncMock) as mock_svc:
+        mock_svc.side_effect = RiskCooldownException()
+        response = await client.post(
+            _url(uuid.uuid4()),
+            headers=_auth_headers(),
+            json={},
+        )
+
+    assert response.status_code == 429
+    assert "30분" in response.json()["message"]
+
+
+@pytest.mark.asyncio
+async def test_analyze_risk_returns_429_on_user_rate_limit(client: AsyncClient) -> None:
+    """
+    Description:
+        유저의 시간당 요청 횟수 초과 시 429를 반환하는지 확인합니다.
+    """
+    with patch(_SERVICE_PATH, new_callable=AsyncMock) as mock_svc:
+        mock_svc.side_effect = RiskUserRateLimitException()
+        response = await client.post(
+            _url(uuid.uuid4()),
+            headers=_auth_headers(),
+            json={},
+        )
+
+    assert response.status_code == 429
+    assert "10회" in response.json()["message"]
