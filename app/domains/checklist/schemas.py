@@ -243,3 +243,63 @@ class RiskAnalysisData(BaseModel):
         default="(선순위채권 + 보증금) / 시세",
         description="위험도 계산 공식",
     )
+
+
+# ────────────────────────────────────────────────────────────────
+# 보증보험 가입 가능 여부 판정
+# ────────────────────────────────────────────────────────────────
+
+
+class InsuranceAnalysisRequest(BaseModel):
+    """
+    보증보험 가입 가능 여부 판정 요청 스키마입니다.
+
+    Description:
+        - POST /nests/{nestId}/analysis/insurance 요청에 사용합니다.
+        - senior_claim_amount는 다가구 주택의 선순위 임차인 보증금 합계입니다.
+    """
+
+    senior_claim_amount: int | None = Field(
+        default=None,
+        ge=0,
+        description="선순위 임차인 보증금 합계 (원). 다가구 주택일 때만 입력.",
+    )
+
+
+class IneligibleReasonData(BaseModel):
+    """보증보험 미가입 사유."""
+
+    code: str = Field(..., description="미충족 사유 코드")
+    message: str = Field(..., description="미충족 사유 메시지")
+
+
+class InsuranceAnalysisDetail(BaseModel):
+    """보증보험 판정에 사용된 상세 분석 데이터."""
+
+    deposit: int = Field(..., description="전세보증금 (원)")
+    estimated_price: int | None = Field(None, description="산출 시세 (원)")
+    region: str = Field(..., description="지역 구분 (수도권/기타)")
+    deposit_limit: int = Field(..., description="전세보증금 한도 (원)")
+    prior_lien_total: int = Field(..., description="선순위채권 합계 (원)")
+    prior_lien_ratio: float | None = Field(None, description="선순위채권비율 (%)")
+    collateral_ratio: float | None = Field(None, description="담보인정비율 (%)")
+    is_violation_building: bool | None = Field(None, description="위반건축물 여부")
+    has_rights_infringement: bool = Field(..., description="권리침해 존재 여부")
+    rights_infringement_details: list[str] = Field(
+        default_factory=list, description="권리침해 상세 (경매, 압류 등)"
+    )
+
+
+class InsuranceAnalysisData(BaseModel):
+    """
+    보증보험 가입 가능 여부 판정 응답 스키마입니다.
+
+    Description:
+        - POST /nests/{nestId}/analysis/insurance 응답에 사용합니다.
+    """
+
+    eligible: bool = Field(..., description="보증보험 가입 가능 여부")
+    ineligible_reasons: list[IneligibleReasonData] = Field(
+        default_factory=list, description="미충족 사유 목록"
+    )
+    analysis: InsuranceAnalysisDetail = Field(..., description="상세 분석 데이터")
