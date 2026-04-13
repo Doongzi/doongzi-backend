@@ -234,6 +234,7 @@ async def analyze_underwater_risk(
         bubun="",
         pnu_code="",
         bjdong_code="",
+        sigungu_code="",
         building_name=nest.name,
     )
 

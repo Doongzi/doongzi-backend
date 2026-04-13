@@ -162,6 +162,7 @@ async def analyze_insurance_eligibility(
             bubun="",
             pnu_code="",
             bjdong_code="",
+            sigungu_code="",
             building_name=nest.name,
         )
 
