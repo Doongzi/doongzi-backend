@@ -224,16 +224,6 @@ async def request_issuance(
                 )
                 stale_pending_task.status = TaskStatusEnum.FAILED
                 stale_pending_task.error_code = IssuanceErrorCodeEnum.STALE_PENDING
-            elif stale_pending_task.status == TaskStatusEnum.PENDING:
-                if _maybe_upgrade_to_manual(stale_pending_task, triggered_by):
-                    await db.commit()
-                logger.info(
-                    "Reusing pending issuance task after stale recheck: nest_id=%s, doc_type=%s, task_id=%s",
-                    nest_id,
-                    doc_type,
-                    stale_pending_task.id,
-                )
-                return stale_pending_task
 
     issuance_task = IssuanceTask(
         nest_id=nest_id,
