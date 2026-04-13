@@ -1,0 +1,241 @@
+"""보증보험 가입 가능 여부 판정 서비스.
+
+HUG 전세보증금반환보증 가입 요건을 기반으로 가입 가능 여부를 판정한다.
+
+주요 체크 항목:
+1. 전세보증금 한도 (수도권 7억 / 기타 5억)
+2. 담보인정비율 90% 이내
+3. 선순위채권 60% 이내
+4. 위반건축물 여부 (아파트 제외)
+5. 권리침해 (경매, 압류, 가압류, 가처분, 가등기)
+"""
+
+from __future__ import annotations
+
+import logging
+import uuid
+from typing import Any
+
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import joinedload
+
+from app.domains.checklist.exceptions import OcrDataNotFoundException
+from app.domains.checklist.schemas import (
+    IneligibleReasonData,
+    InsuranceAnalysisData,
+    InsuranceAnalysisDetail,
+)
+from app.domains.checklist.services.ocr_parser import parse_ocr_for_insurance
+from app.domains.nest.exceptions import NestNotFoundException, NestPermissionException
+from app.models.analysis import File
+from app.models.enums import DocumentTypeEnum, PropertyTypeEnum
+from app.models.nest import Nest
+
+logger = logging.getLogger("checklist.insurance_service")
+
+# ────────────────────────────────────────────────────────────────
+# 상수
+# ────────────────────────────────────────────────────────────────
+
+# 수도권 시/도
+METROPOLITAN_AREA = {
+    "서울특별시", "서울",
+    "인천광역시", "인천",
+    "경기도", "경기",
+}
+
+# 전세보증금 한도 (원)
+DEPOSIT_LIMIT_METROPOLITAN = 700_000_000  # 수도권 7억
+DEPOSIT_LIMIT_OTHER = 500_000_000  # 기타 5억
+
+# 비율 한도
+COLLATERAL_RATIO_LIMIT = 0.9  # 담보인정비율 90%
+PRIOR_LIEN_RATIO_LIMIT = 0.6  # 선순위채권 60%
+
+# 보증보험 가입 불가 주택 유형
+INELIGIBLE_PROPERTY_TYPES: set[PropertyTypeEnum] = set()  # 현재 모두 가능
+
+
+# ────────────────────────────────────────────────────────────────
+# 헬퍼 함수
+# ────────────────────────────────────────────────────────────────
+
+
+def _is_metropolitan(address: str) -> bool:
+    """주소가 수도권인지 판정한다."""
+    for region in METROPOLITAN_AREA:
+        if address.startswith(region):
+            return True
+    return False
+
+
+def _get_deposit_limit(is_metropolitan: bool) -> int:
+    """지역에 따른 전세보증금 한도를 반환한다."""
+    return DEPOSIT_LIMIT_METROPOLITAN if is_metropolitan else DEPOSIT_LIMIT_OTHER
+
+
+# ────────────────────────────────────────────────────────────────
+# 메인 서비스 함수
+# ────────────────────────────────────────────────────────────────
+
+
+async def analyze_insurance_eligibility(
+    db: AsyncSession,
+    nest_id: uuid.UUID,
+    user_id: uuid.UUID,
+    estimated_price: int | None = None,
+    senior_claim_amount: int | None = None,
+) -> InsuranceAnalysisData:
+    """보증보험 가입 가능 여부를 판정한다.
+
+    Args:
+        db: DB 세션
+        nest_id: 분석 대상 둥지 ID
+        user_id: 요청 사용자 ID (권한 검증용)
+        estimated_price: 시세 (원). None이면 시세 기반 체크 스킵
+        senior_claim_amount: 선순위 임차인 보증금 (다가구용, 선택적)
+
+    Returns:
+        InsuranceAnalysisData: 가입 가능 여부 및 미충족 사유
+
+    Raises:
+        NestNotFoundException: 둥지를 찾을 수 없는 경우
+        NestPermissionException: 권한이 없는 경우
+    """
+    # 1. Nest 조회
+    stmt = (
+        select(Nest)
+        .options(joinedload(Nest.property_type))
+        .where(Nest.id == nest_id)
+    )
+    result = await db.execute(stmt)
+    nest = result.scalar_one_or_none()
+
+    if nest is None:
+        raise NestNotFoundException()
+
+    if nest.user_id != user_id:
+        raise NestPermissionException()
+
+    # 2. 기본 정보 추출
+    deposit = nest.deposit
+    address = nest.address_road
+    property_type = nest.property_type.code
+    is_metro = _is_metropolitan(address)
+    deposit_limit = _get_deposit_limit(is_metro)
+    is_violation = getattr(nest, "is_violation_building", None)
+
+    # 3. 등기부등본 OCR 데이터 조회
+    file_stmt = (
+        select(File)
+        .where(File.nest_id == nest_id)
+        .where(File.document_type == DocumentTypeEnum.REGISTRY)
+        .where(File.ocr_text.isnot(None))
+        .order_by(File.created_at.desc())
+        .limit(1)
+    )
+    file_result = await db.execute(file_stmt)
+    registry_file = file_result.scalar_one_or_none()
+
+    ocr_data: dict[str, Any] | None = None
+    if registry_file:
+        ocr_data = registry_file.ocr_text
+
+    # 4. OCR 파싱
+    ocr_result = parse_ocr_for_insurance(ocr_data)
+    mortgage_total = ocr_result["mortgage_total"]
+    has_rights_infringement = ocr_result["has_rights_infringement"]
+    rights_details = ocr_result["rights_infringement_details"]
+
+    # 5. 선순위채권 합계 (근저당 + 다가구 선순위 임차인)
+    senior_tenant = senior_claim_amount or 0
+    prior_lien_total = mortgage_total + senior_tenant
+
+    # 6. 비율 계산
+    prior_lien_ratio: float | None = None
+    collateral_ratio: float | None = None
+
+    if estimated_price and estimated_price > 0:
+        prior_lien_ratio = (prior_lien_total / estimated_price) * 100
+        collateral_ratio = ((prior_lien_total + deposit) / estimated_price) * 100
+
+    # 7. 미충족 사유 체크
+    reasons: list[IneligibleReasonData] = []
+
+    # 7-1. 전세보증금 한도
+    if deposit > deposit_limit:
+        region_name = "수도권" if is_metro else "기타 지역"
+        reasons.append(IneligibleReasonData(
+            code="DEPOSIT_LIMIT_EXCEEDED",
+            message=f"전세보증금({deposit // 100_000_000}억원)이 {region_name} 한도({deposit_limit // 100_000_000}억원)를 초과합니다.",
+        ))
+
+    # 7-2. 담보인정비율 (시세 있을 때만)
+    if collateral_ratio is not None and collateral_ratio > COLLATERAL_RATIO_LIMIT * 100:
+        reasons.append(IneligibleReasonData(
+            code="COLLATERAL_RATIO_EXCEEDED",
+            message=f"담보인정비율({collateral_ratio:.1f}%)이 90%를 초과합니다.",
+        ))
+
+    # 7-3. 선순위채권 비율 (시세 있을 때만)
+    if prior_lien_ratio is not None and prior_lien_ratio > PRIOR_LIEN_RATIO_LIMIT * 100:
+        reasons.append(IneligibleReasonData(
+            code="PRIOR_LIEN_RATIO_EXCEEDED",
+            message=f"선순위채권비율({prior_lien_ratio:.1f}%)이 60%를 초과합니다.",
+        ))
+
+    # 7-4. 위반건축물 (아파트 제외)
+    if is_violation and property_type != PropertyTypeEnum.APARTMENT:
+        reasons.append(IneligibleReasonData(
+            code="VIOLATION_BUILDING",
+            message="건축물대장상 위반건축물로 등재되어 있습니다.",
+        ))
+
+    # 7-5. 권리침해
+    if has_rights_infringement:
+        details_str = ", ".join(rights_details)
+        reasons.append(IneligibleReasonData(
+            code="RIGHTS_INFRINGEMENT",
+            message=f"등기부등본에 권리침해 사항({details_str})이 있습니다.",
+        ))
+
+    # 7-6. 부적격 주택 유형
+    if property_type in INELIGIBLE_PROPERTY_TYPES:
+        reasons.append(IneligibleReasonData(
+            code="INELIGIBLE_PROPERTY_TYPE",
+            message="해당 주택 유형은 보증보험 가입 대상이 아닙니다.",
+        ))
+
+    # 7-7. OCR 데이터 없음 (경고 수준, eligible에는 영향 없음)
+    # OCR 없어도 다른 조건만으로 판정 가능
+
+    # 8. 최종 판정
+    eligible = len(reasons) == 0
+
+    # 9. 결과 생성
+    analysis = InsuranceAnalysisDetail(
+        deposit=deposit,
+        estimated_price=estimated_price,
+        region="수도권" if is_metro else "기타",
+        deposit_limit=deposit_limit,
+        prior_lien_total=prior_lien_total,
+        prior_lien_ratio=round(prior_lien_ratio, 2) if prior_lien_ratio else None,
+        collateral_ratio=round(collateral_ratio, 2) if collateral_ratio else None,
+        is_violation_building=is_violation,
+        has_rights_infringement=has_rights_infringement,
+        rights_infringement_details=rights_details,
+    )
+
+    logger.info(
+        "[INSURANCE] 가입 가능 여부 판정: nest=%s, eligible=%s, reasons=%d",
+        nest_id,
+        eligible,
+        len(reasons),
+    )
+
+    return InsuranceAnalysisData(
+        eligible=eligible,
+        ineligible_reasons=reasons,
+        analysis=analysis,
+    )
