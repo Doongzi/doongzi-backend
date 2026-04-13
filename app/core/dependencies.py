@@ -1,5 +1,7 @@
 import uuid
+from typing import AsyncIterator
 
+import httpx
 from fastapi import Depends
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 
@@ -72,3 +74,23 @@ def get_current_user_uuid(
         return uuid.UUID(user_id)
     except ValueError as exc:
         raise InvalidTokenException() from exc
+
+
+async def get_http_client() -> AsyncIterator[httpx.AsyncClient]:
+    """
+    Input:
+        없음
+
+    Output:
+        httpx.AsyncClient: 비동기 HTTP 클라이언트 인스턴스
+
+    Exception:
+        없음
+
+    Description:
+        - 요청 단위로 httpx.AsyncClient를 생성하여 제공합니다.
+        - 요청이 끝나면 클라이언트를 정리합니다.
+        - 외부 API 호출이 필요한 서비스에 주입됩니다.
+    """
+    async with httpx.AsyncClient() as client:
+        yield client
