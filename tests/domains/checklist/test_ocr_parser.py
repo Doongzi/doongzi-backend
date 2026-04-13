@@ -8,7 +8,6 @@ from app.domains.checklist.services.ocr_parser import (
     extract_mortgage_amounts,
     extract_tenant_deposit_amounts,
     detect_rights_infringement,
-    detect_rights_infringement_in_section,
     parse_ocr_for_insurance,
     parse_korean_amount,
     normalize_amount_string,
