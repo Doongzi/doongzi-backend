@@ -51,3 +51,15 @@ class MissingExclusiveAreaException(BadRequestException):
     ):
         self.nest_id = nest_id
         super().__init__(detail=detail)
+
+
+class OcrDataNotFoundException(NotFoundException):
+    """등기부등본 OCR 데이터를 찾을 수 없는 경우 발생합니다."""
+
+    def __init__(
+        self,
+        nest_id: uuid.UUID,
+        detail: str = "등기부등본 OCR 데이터가 없습니다. 발급 후 다시 시도해주세요.",
+    ):
+        self.nest_id = nest_id
+        super().__init__(detail=detail)
