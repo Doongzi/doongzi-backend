@@ -16,6 +16,7 @@ import logging
 import uuid
 from typing import Any
 
+import httpx
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import joinedload
@@ -27,6 +28,10 @@ from app.domains.checklist.schemas import (
 )
 from app.domains.checklist.services.ocr_parser import parse_ocr_for_insurance
 from app.domains.nest.exceptions import NestNotFoundException, NestPermissionException
+from app.domains.price.address import ResolvedAddress
+from app.domains.price.enums import HousingType
+from app.domains.price.schemas import EnrichedPriceQuery
+from app.domains.price.service import get_price
 from app.models.analysis import File
 from app.models.enums import DocumentTypeEnum, InsuranceStatusEnum, PropertyTypeEnum
 from app.models.nest import Nest
@@ -58,6 +63,15 @@ PRIOR_LIEN_RATIO_LIMIT = 0.6  # 선순위채권 60%
 # 보증보험 가입 불가 주택 유형
 INELIGIBLE_PROPERTY_TYPES: set[PropertyTypeEnum] = set()  # 현재 모두 가능
 
+# PropertyTypeEnum → HousingType 매핑
+PROPERTY_TO_HOUSING: dict[PropertyTypeEnum, HousingType] = {
+    PropertyTypeEnum.APARTMENT: HousingType.APARTMENT,
+    PropertyTypeEnum.OFFICETEL: HousingType.OFFICETEL,
+    PropertyTypeEnum.VILLA: HousingType.VILLA,
+    PropertyTypeEnum.DETACHED: HousingType.DETACHED,
+    PropertyTypeEnum.DAGAGU: HousingType.DAGAGU,
+}
+
 
 # ────────────────────────────────────────────────────────────────
 # 헬퍼 함수
@@ -77,6 +91,11 @@ def _get_deposit_limit(is_metropolitan: bool) -> int:
     return DEPOSIT_LIMIT_METROPOLITAN if is_metropolitan else DEPOSIT_LIMIT_OTHER
 
 
+def _property_to_housing(property_type: PropertyTypeEnum) -> HousingType:
+    """PropertyTypeEnum을 HousingType으로 변환한다."""
+    return PROPERTY_TO_HOUSING.get(property_type, HousingType.VILLA)
+
+
 # ────────────────────────────────────────────────────────────────
 # 메인 서비스 함수
 # ────────────────────────────────────────────────────────────────
@@ -86,7 +105,7 @@ async def analyze_insurance_eligibility(
     db: AsyncSession,
     nest_id: uuid.UUID,
     user_id: uuid.UUID,
-    estimated_price: int | None = None,
+    http_client: httpx.AsyncClient | None = None,
     senior_claim_amount: int | None = None,
 ) -> InsuranceAnalysisData:
     """보증보험 가입 가능 여부를 판정한다.
@@ -95,7 +114,7 @@ async def analyze_insurance_eligibility(
         db: DB 세션
         nest_id: 분석 대상 둥지 ID
         user_id: 요청 사용자 ID (권한 검증용)
-        estimated_price: 시세 (원). None이면 시세 기반 체크 스킵
+        http_client: HTTP 클라이언트 (시세 조회용, None이면 시세 기반 체크 스킵)
         senior_claim_amount: 선순위 임차인 보증금 (다가구용, 선택적)
 
     Returns:
@@ -124,9 +143,57 @@ async def analyze_insurance_eligibility(
     property_type = nest.property_type.code
     is_metro = _is_metropolitan(address)
     deposit_limit = _get_deposit_limit(is_metro)
-    is_violation = getattr(nest, "is_violation_building", None)
+    is_violation = nest.is_violation_building
+    exclusive_area = nest.exclusive_area
 
-    # 3. 등기부등본 OCR 데이터 조회
+    # 3. 시세 조회 (http_client가 제공된 경우)
+    estimated_price: int | None = None
+    if http_client is not None:
+        # 다가구/단독은 전용면적 0으로 처리
+        area_for_query = exclusive_area or 0.0
+
+        resolved_address = ResolvedAddress(
+            road_address=address,
+            jibun_address=None,
+            sido="",
+            sigungu="",
+            bjdong="",
+            bonbun="",
+            bubun="",
+            pnu_code="",
+            bjdong_code="",
+            building_name=nest.name,
+        )
+
+        query = EnrichedPriceQuery(
+            address=resolved_address,
+            housing_type=_property_to_housing(property_type),
+            exclusive_area=area_for_query,
+            floor=None,
+            dong=None,
+            ho=None,
+            deposit=deposit,
+            completion_date=None,
+        )
+
+        try:
+            price_result = await get_price(db, http_client, query)
+            if price_result and price_result.price > 0:
+                estimated_price = price_result.price
+                logger.info(
+                    "[INSURANCE] 시세 조회 성공: nest=%s, price=%d, source=%s",
+                    nest_id,
+                    estimated_price,
+                    price_result.source,
+                )
+        except Exception as e:
+            logger.warning(
+                "[INSURANCE] 시세 조회 실패: nest=%s, error=%s",
+                nest_id,
+                str(e),
+            )
+
+    # 4. 등기부등본 OCR 데이터 조회
     file_stmt = (
         select(File)
         .where(File.nest_id == nest_id)
@@ -142,18 +209,18 @@ async def analyze_insurance_eligibility(
     if registry_file:
         ocr_data = registry_file.ocr_text
 
-    # 4. OCR 파싱
+    # 5. OCR 파싱
     ocr_result = parse_ocr_for_insurance(ocr_data)
     has_ocr_data = ocr_result["has_ocr_data"]
     mortgage_total = ocr_result["mortgage_total"]
     has_rights_infringement = ocr_result["has_rights_infringement"]
     rights_details = ocr_result["rights_infringement_details"]
 
-    # 5. 선순위채권 합계 (근저당 + 다가구 선순위 임차인)
+    # 6. 선순위채권 합계 (근저당 + 다가구 선순위 임차인)
     senior_tenant = senior_claim_amount or 0
     prior_lien_total = mortgage_total + senior_tenant
 
-    # 6. 비율 계산
+    # 7. 비율 계산
     prior_lien_ratio: float | None = None
     collateral_ratio: float | None = None
 
@@ -161,11 +228,11 @@ async def analyze_insurance_eligibility(
         prior_lien_ratio = (prior_lien_total / estimated_price) * 100
         collateral_ratio = ((prior_lien_total + deposit) / estimated_price) * 100
 
-    # 7. 미충족 사유 체크
+    # 8. 미충족 사유 체크
     reasons: list[IneligibleReasonData] = []
     warnings: list[str] = []
 
-    # 7-1. 전세보증금 한도
+    # 8-1. 전세보증금 한도
     if deposit > deposit_limit:
         region_name = "수도권" if is_metro else "기타 지역"
         reasons.append(
@@ -175,7 +242,7 @@ async def analyze_insurance_eligibility(
             )
         )
 
-    # 7-2. 담보인정비율 (시세 있을 때만)
+    # 8-2. 담보인정비율 (시세 있을 때만)
     if collateral_ratio is not None and collateral_ratio > COLLATERAL_RATIO_LIMIT * 100:
         reasons.append(
             IneligibleReasonData(
@@ -184,7 +251,7 @@ async def analyze_insurance_eligibility(
             )
         )
 
-    # 7-3. 선순위채권 비율 (시세 있을 때만)
+    # 8-3. 선순위채권 비율 (시세 있을 때만)
     if prior_lien_ratio is not None and prior_lien_ratio > PRIOR_LIEN_RATIO_LIMIT * 100:
         reasons.append(
             IneligibleReasonData(
@@ -193,7 +260,7 @@ async def analyze_insurance_eligibility(
             )
         )
 
-    # 7-4. 위반건축물 (아파트 제외)
+    # 8-4. 위반건축물 (아파트 제외)
     if is_violation and property_type != PropertyTypeEnum.APARTMENT:
         reasons.append(
             IneligibleReasonData(
@@ -202,7 +269,7 @@ async def analyze_insurance_eligibility(
             )
         )
 
-    # 7-5. 권리침해
+    # 8-5. 권리침해
     if has_rights_infringement:
         details_str = ", ".join(rights_details)
         reasons.append(
@@ -212,7 +279,7 @@ async def analyze_insurance_eligibility(
             )
         )
 
-    # 7-6. 부적격 주택 유형
+    # 8-6. 부적격 주택 유형
     if property_type in INELIGIBLE_PROPERTY_TYPES:
         reasons.append(
             IneligibleReasonData(
@@ -221,7 +288,7 @@ async def analyze_insurance_eligibility(
             )
         )
 
-    # 7-7. 경고 사항 수집 (판정 보류 조건)
+    # 8-7. 경고 사항 수집 (판정 보류 조건)
     if not has_ocr_data:
         warnings.append(
             "등기부등본 OCR 데이터가 없어 권리관계(근저당, 압류 등) 검증이 완료되지 않았습니다."
@@ -232,13 +299,13 @@ async def analyze_insurance_eligibility(
             "시세 정보가 없어 담보인정비율 및 선순위채권비율 검증이 완료되지 않았습니다."
         )
 
-    # 7-8. 위반건축물 정보 미확인 경고 (아파트 제외, 건축물대장 OCR 미구현)
+    # 8-8. 위반건축물 정보 미확인 경고 (아파트 제외, 건축물대장 OCR 미구현)
     if is_violation is None and property_type != PropertyTypeEnum.APARTMENT:
         warnings.append(
             "건축물대장 정보가 없어 위반건축물 여부 검증이 완료되지 않았습니다."
         )
 
-    # 8. 최종 판정
+    # 9. 최종 판정
     # - 미충족 사유가 있으면 → INELIGIBLE
     # - 경고가 있으면 (시세/OCR 부재) → PENDING
     # - 모두 충족하면 → ELIGIBLE
@@ -252,7 +319,7 @@ async def analyze_insurance_eligibility(
         status = InsuranceStatusEnum.ELIGIBLE
         eligible = True
 
-    # 9. 결과 생성
+    # 10. 결과 생성
     analysis = InsuranceAnalysisDetail(
         deposit=deposit,
         estimated_price=estimated_price,

@@ -5,10 +5,11 @@ POST /api/v1/nests/{nestId}/analysis/insurance 엔드포인트를 제공한다.
 
 import uuid
 
+import httpx
 from fastapi import APIRouter, Depends, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.dependencies import get_current_user_uuid
+from app.core.dependencies import get_current_user_uuid, get_http_client
 from app.core.schemas import BaseResponse
 from app.db.session import get_db
 from app.domains.checklist.schemas import (
@@ -31,6 +32,7 @@ async def analyze_insurance(
     nestId: uuid.UUID,
     request: InsuranceAnalysisRequest,
     db: AsyncSession = Depends(get_db),
+    http_client: httpx.AsyncClient = Depends(get_http_client),
     user_id: uuid.UUID = Depends(get_current_user_uuid),
 ) -> BaseResponse[InsuranceAnalysisData]:
     """
@@ -38,6 +40,7 @@ async def analyze_insurance(
         nestId (uuid.UUID): 보증보험 가입 가능 여부 판정 대상 둥지 ID
         request (InsuranceAnalysisRequest): 선순위 임차인 보증금 (다가구용, 선택적)
         db (AsyncSession): 비동기 데이터베이스 세션
+        http_client (httpx.AsyncClient): 외부 API 호출용 HTTP 클라이언트
         user_id (uuid.UUID): JWT access token에서 추출한 현재 사용자 ID
 
     Output:
@@ -53,13 +56,13 @@ async def analyze_insurance(
     Description:
         - HUG 전세보증금반환보증 가입 요건을 기반으로 가입 가능 여부를 판정합니다.
         - 체크 항목: 보증금 한도, 담보인정비율, 선순위채권비율, 위반건축물, 권리침해
-        - 시세 정보가 없으면 비율 기반 체크는 스킵됩니다.
+        - 시세를 자동 조회하여 담보인정비율 및 선순위채권비율을 검증합니다.
     """
     result = await analyze_insurance_eligibility(
         db=db,
         nest_id=nestId,
         user_id=user_id,
-        estimated_price=None,  # TODO: 시세 연동 시 추가
+        http_client=http_client,
         senior_claim_amount=request.senior_claim_amount,
     )
 
