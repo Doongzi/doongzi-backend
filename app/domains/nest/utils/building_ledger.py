@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
 from dataclasses import dataclass
@@ -16,6 +17,9 @@ logger = logging.getLogger("nest.building_ledger")
 
 TITLE_INFO_URL = "http://apis.data.go.kr/1613000/BldRgstHubService/getBrTitleInfo"
 FLOOR_OUTLINE_URL = "http://apis.data.go.kr/1613000/BldRgstHubService/getBrFlrOulnInfo"
+EXCLUSIVE_USE_URL = (
+    "http://apis.data.go.kr/1613000/BldRgstHubService/getBrExposPubuseAreaInfo"
+)
 BUILDING_LEDGER_TIMEOUT = 10.0
 
 # property_type 판정 사유 (프론트 안내 메시지 분기용 문자열 상수)
@@ -66,12 +70,21 @@ class PropertyTypeResolutionResult:
     candidates: list[PropertyTypeEnum]
     raw_title_response: dict | None = None
     raw_floor_response: dict | None = None
+    corrected_address_params: LedgerAddressParams | None = None
 
 
 def build_ledger_address_params(
     validated_address: ValidatedNestAddress,
 ) -> LedgerAddressParams:
-    """검증된 주소에서 건축물대장 API 파라미터를 구성한다."""
+    """
+    검증된 주소에서 건축물대장 API 파라미터를 구성한다.
+
+    Input:
+        validated_address (ValidatedNestAddress): 행정안전부 검증 완료된 주소 데이터
+
+    Output:
+        LedgerAddressParams: 건축물대장 API 호출에 필요한 주소 파라미터
+    """
 
     return LedgerAddressParams(
         b_code=validated_address.adm_cd,
@@ -86,7 +99,16 @@ def _build_common_params(
     address_params: LedgerAddressParams,
     service_key: str,
 ) -> dict[str, str | int]:
-    """건축물대장 API 공통 쿼리 파라미터를 구성한다."""
+    """
+    건축물대장 API 공통 쿼리 파라미터를 구성한다.
+
+    Input:
+        address_params (LedgerAddressParams): 주소 파라미터
+        service_key (str): 공공데이터포털 API 서비스 키
+
+    Output:
+        dict[str, str | int]: API 요청용 쿼리 파라미터 딕셔너리
+    """
     return {
         "serviceKey": service_key,
         "sigunguCd": address_params.b_code[:5],
@@ -107,6 +129,22 @@ async def _call_ledger_api(
     http_client: httpx.AsyncClient,
     service_key: str,
 ) -> dict:
+    """
+    건축물대장 API를 호출하고 응답을 반환한다.
+
+    Input:
+        url (str): API 엔드포인트 URL
+        api_name (str): 로깅용 API 이름 (예: "건축물대장 표제부")
+        address_params (LedgerAddressParams): 주소 파라미터
+        http_client (httpx.AsyncClient): HTTP 클라이언트
+        service_key (str): 공공데이터포털 API 서비스 키
+
+    Output:
+        dict: API 응답 JSON
+
+    Exception:
+        InternalServerErrorException(500): API 호출 실패 또는 응답 오류 시
+    """
     params = _build_common_params(address_params, service_key)
 
     logger.info(
@@ -144,7 +182,20 @@ async def call_building_ledger_title(
     http_client: httpx.AsyncClient,
     service_key: str,
 ) -> dict:
-    """건축물대장 표제부 API를 호출한다."""
+    """
+    건축물대장 표제부 API를 호출한다.
+
+    Input:
+        address_params (LedgerAddressParams): 주소 파라미터
+        http_client (httpx.AsyncClient): HTTP 클라이언트
+        service_key (str): 공공데이터포털 API 서비스 키
+
+    Output:
+        dict: 표제부 API 응답 JSON
+
+    Exception:
+        InternalServerErrorException(500): API 호출 실패 또는 응답 오류 시
+    """
 
     return await _call_ledger_api(
         url=TITLE_INFO_URL,
@@ -160,7 +211,20 @@ async def call_floor_outline(
     http_client: httpx.AsyncClient,
     service_key: str,
 ) -> dict:
-    """건축물대장 층별개요 API를 호출한다."""
+    """
+    건축물대장 층별개요 API를 호출한다.
+
+    Input:
+        address_params (LedgerAddressParams): 주소 파라미터
+        http_client (httpx.AsyncClient): HTTP 클라이언트
+        service_key (str): 공공데이터포털 API 서비스 키
+
+    Output:
+        dict: 층별개요 API 응답 JSON
+
+    Exception:
+        InternalServerErrorException(500): API 호출 실패 또는 응답 오류 시
+    """
 
     return await _call_ledger_api(
         url=FLOOR_OUTLINE_URL,
@@ -172,7 +236,15 @@ async def call_floor_outline(
 
 
 def _extract_items(raw_response: dict | None) -> list[dict]:
-    """API 응답에서 items 배열을 추출한다. 빈 응답이면 빈 리스트를 반환한다."""
+    """
+    API 응답에서 items 배열을 추출한다.
+
+    Input:
+        raw_response (dict | None): 건축물대장 API 원본 응답
+
+    Output:
+        list[dict]: items 배열. 빈 응답이면 빈 리스트
+    """
     if not raw_response:
         return []
 
@@ -188,7 +260,15 @@ def _extract_items(raw_response: dict | None) -> list[dict]:
 
 
 def _combined_purpose_text(item: dict) -> str:
-    """mainPurpsCdNm과 etcPurps를 합쳐 하나의 용도 문자열로 반환한다."""
+    """
+    mainPurpsCdNm과 etcPurps를 합쳐 하나의 용도 문자열로 반환한다.
+
+    Input:
+        item (dict): 건축물대장 API 응답 항목
+
+    Output:
+        str: 결합된 용도 문자열
+    """
     return " ".join(
         part.strip()
         for part in [
@@ -200,13 +280,21 @@ def _combined_purpose_text(item: dict) -> str:
 
 
 def _select_title_item(raw_title_response: dict | None) -> dict | None:
-    """표제부 응답에서 대표 item을 선택한다.
+    """
+    표제부 응답에서 대표 item을 선택한다.
 
-    대단지 아파트 등은 부속건물(어린이집, 경비실 등)이 items[0]으로
-    올라올 수 있으므로 다음 우선순위로 선택한다:
-    1) 주거 키워드가 포함된 항목
-    2) 지상 층수(grndFlrCnt)가 가장 높은 항목 (부속건물은 대체로 저층)
-    3) items[0]
+    Input:
+        raw_title_response (dict | None): 표제부 API 원본 응답
+
+    Output:
+        dict | None: 대표 item. 응답이 비어있으면 None
+
+    Description:
+        대단지 아파트 등은 부속건물(어린이집, 경비실 등)이 items[0]으로
+        올라올 수 있으므로 다음 우선순위로 선택한다:
+        1) 주거 키워드가 포함된 항목
+        2) 지상 층수(grndFlrCnt)가 가장 높은 항목
+        3) items[0]
     """
     items = _extract_items(raw_title_response)
     if not items:
@@ -229,7 +317,16 @@ def _select_title_item(raw_title_response: dict | None) -> dict | None:
 def _resolve_property_type_from_title(
     title_item: dict | None,
 ) -> tuple[PropertyTypeEnum | None, list[PropertyTypeEnum]]:
-    """표제부 item의 용도에서 property_type을 판정한다."""
+    """
+    표제부 item의 용도에서 property_type을 판정한다.
+
+    Input:
+        title_item (dict | None): 표제부 대표 item
+
+    Output:
+        tuple[PropertyTypeEnum | None, list[PropertyTypeEnum]]:
+            (확정된 주택유형 또는 None, 후보 목록)
+    """
 
     if title_item is None:
         return None, []
@@ -263,7 +360,15 @@ def _resolve_property_type_from_title(
 
 
 def _infer_floor_from_ho(ho: str | None) -> int | None:
-    """호수 숫자에서 층을 추론한다. 3자리→첫1자리, 4자리→앞2자리."""
+    """
+    호수 숫자에서 층을 추론한다.
+
+    Input:
+        ho (str | None): 호수 문자열 (예: "301", "1502")
+
+    Output:
+        int | None: 추론된 층 번호. 3자리→첫1자리, 4자리→앞2자리. 추론 불가 시 None
+    """
 
     if not ho:
         return None
@@ -280,9 +385,17 @@ def _infer_floor_from_ho(ho: str | None) -> int | None:
 def extract_floor_no_from_validated_address(
     validated_address: ValidatedNestAddress,
 ) -> int | None:
-    """검증된 상세주소의 층 문자열을 정수 층 번호로 변환한다.
+    """
+    검증된 상세주소의 층 문자열을 정수 층 번호로 변환한다.
 
-    명시적 층 정보가 없으면 호수에서 층을 추론한다.
+    Input:
+        validated_address (ValidatedNestAddress): 검증 완료된 주소 데이터
+
+    Output:
+        int | None: 정수 층 번호 (지하는 음수). 추론 불가 시 None
+
+    Description:
+        명시적 층 정보가 없으면 호수에서 층을 추론한다.
     """
 
     floor = (validated_address.floor or "").replace(" ", "")
@@ -304,7 +417,16 @@ def select_matching_floor_items(
     raw_floor_response: dict | None,
     floor_no: int,
 ) -> list[dict]:
-    """층별개요 응답에서 상세주소와 일치하는 층의 item 목록을 추린다."""
+    """
+    층별개요 응답에서 상세주소와 일치하는 층의 item 목록을 추린다.
+
+    Input:
+        raw_floor_response (dict | None): 층별개요 API 원본 응답
+        floor_no (int): 대상 층 번호 (지하는 음수)
+
+    Output:
+        list[dict]: 해당 층의 item 목록
+    """
 
     items = _extract_items(raw_floor_response)
     is_basement = floor_no < 0
@@ -331,7 +453,15 @@ def select_matching_floor_items(
 
 
 def map_floor_item_to_property_candidate(item: dict) -> PropertyTypeEnum | None:
-    """층별개요 item 하나를 주택 유형 후보로 매핑한다."""
+    """
+    층별개요 item 하나를 주택 유형 후보로 매핑한다.
+
+    Input:
+        item (dict): 층별개요 API 응답 항목
+
+    Output:
+        PropertyTypeEnum | None: 매핑된 주택 유형. 매핑 불가 시 None
+    """
 
     main_purpose = str(item.get("mainPurpsCdNm") or "").strip()
     combined_text = _combined_purpose_text(item)
@@ -357,7 +487,15 @@ def map_floor_item_to_property_candidate(item: dict) -> PropertyTypeEnum | None:
 def _dedupe_candidates(
     candidates: list[PropertyTypeEnum],
 ) -> list[PropertyTypeEnum]:
-    """후보 리스트를 고정 순서로 중복 제거한다."""
+    """
+    후보 리스트를 고정 순서로 중복 제거한다.
+
+    Input:
+        candidates (list[PropertyTypeEnum]): 주택 유형 후보 목록
+
+    Output:
+        list[PropertyTypeEnum]: 고정 순서로 중복 제거된 후보 목록
+    """
     ordered_property_types = (
         PropertyTypeEnum.APARTMENT,
         PropertyTypeEnum.OFFICETEL,
@@ -373,7 +511,16 @@ def _dedupe_candidates(
 def resolve_property_type_from_floor_items(
     items: list[dict],
 ) -> tuple[PropertyTypeEnum | None, list[PropertyTypeEnum]]:
-    """층별개요 item 목록에서 property_type 후보를 집계한다."""
+    """
+    층별개요 item 목록에서 property_type 후보를 집계한다.
+
+    Input:
+        items (list[dict]): 해당 층의 층별개요 item 목록
+
+    Output:
+        tuple[PropertyTypeEnum | None, list[PropertyTypeEnum]]:
+            (확정된 주택유형 또는 None, 후보 목록)
+    """
 
     candidates = _dedupe_candidates(
         [
@@ -392,7 +539,15 @@ def resolve_property_type_from_floor_items(
 
 
 def _is_title_non_residential(title_item: dict | None) -> bool:
-    """표제부 item이 비주거 용도인지 판정한다."""
+    """
+    표제부 item이 비주거 용도인지 판정한다.
+
+    Input:
+        title_item (dict | None): 표제부 대표 item
+
+    Output:
+        bool: 비주거 용도이면 True
+    """
     if title_item is None:
         return False
 
@@ -412,8 +567,23 @@ def _build_result(
     candidates: list[PropertyTypeEnum],
     raw_title_response: dict | None,
     raw_floor_response: dict | None,
+    corrected_address_params: LedgerAddressParams | None = None,
 ) -> PropertyTypeResolutionResult:
-    """판정 결과를 로깅하고 PropertyTypeResolutionResult를 생성한다."""
+    """
+    판정 결과를 로깅하고 PropertyTypeResolutionResult를 생성한다.
+
+    Input:
+        property_type (PropertyTypeEnum | None): 확정된 주택유형 또는 None
+        reason (str | None): 판정 사유 문자열 상수
+        candidates (list[PropertyTypeEnum]): 주택 유형 후보 목록
+        raw_title_response (dict | None): 표제부 API 원본 응답
+        raw_floor_response (dict | None): 층별개요 API 원본 응답
+        corrected_address_params (LedgerAddressParams | None): 주변 필지 fallback으로
+            보정된 주소 파라미터. fallback 미사용 시 None.
+
+    Output:
+        PropertyTypeResolutionResult: 판정 결과 데이터클래스
+    """
     logger.info(
         "property_type 판정 완료: type=%s, reason=%s, candidates=%s",
         property_type.value if property_type else None,
@@ -426,6 +596,63 @@ def _build_result(
         candidates=candidates,
         raw_title_response=raw_title_response,
         raw_floor_response=raw_floor_response,
+        corrected_address_params=corrected_address_params,
+    )
+
+
+def _resolve_without_floor(
+    *,
+    title_item: dict | None,
+    raw_title_response: dict | None,
+    raw_floor_response: dict | None,
+    corrected_address_params: LedgerAddressParams | None = None,
+) -> PropertyTypeResolutionResult:
+    """
+    층 정보가 없을 때 표제부 기반으로 판정한다.
+
+    Input:
+        title_item (dict | None): 표제부 대표 item
+        raw_title_response (dict | None): 표제부 API 원본 응답
+        raw_floor_response (dict | None): 층별개요 API 원본 응답
+        corrected_address_params (LedgerAddressParams | None): 주변 필지 fallback으로
+            보정된 주소 파라미터. fallback 미사용 시 None.
+
+    Output:
+        PropertyTypeResolutionResult: 판정 결과 데이터클래스
+
+    Description:
+        표제부 용도 기반으로 주택 유형을 판정한다.
+        단일 후보면 확정, 복수 후보면 MULTIPLE_RESIDENTIAL_CANDIDATES,
+        후보 없으면 NO_FLOOR_INFO를 반환한다.
+    """
+    title_property_type, title_candidates = _resolve_property_type_from_title(
+        title_item
+    )
+    if title_property_type is not None:
+        return _build_result(
+            property_type=title_property_type,
+            reason=REASON_TITLE_SINGLE_MATCH,
+            candidates=title_candidates,
+            raw_title_response=raw_title_response,
+            raw_floor_response=raw_floor_response,
+            corrected_address_params=corrected_address_params,
+        )
+    if title_candidates:
+        return _build_result(
+            property_type=None,
+            reason=REASON_MULTIPLE_RESIDENTIAL_CANDIDATES,
+            candidates=title_candidates,
+            raw_title_response=raw_title_response,
+            raw_floor_response=raw_floor_response,
+            corrected_address_params=corrected_address_params,
+        )
+    return _build_result(
+        property_type=None,
+        reason=REASON_NO_FLOOR_INFO,
+        candidates=[],
+        raw_title_response=raw_title_response,
+        raw_floor_response=raw_floor_response,
+        corrected_address_params=corrected_address_params,
     )
 
 
@@ -434,9 +661,29 @@ async def resolve_property_type_from_validated_address(
     http_client: httpx.AsyncClient,
     service_key: str,
 ) -> PropertyTypeResolutionResult:
-    """검증된 주소를 기준으로 property_type 자동 판정을 수행한다."""
+    """
+    검증된 주소를 기준으로 property_type 자동 판정을 수행한다.
+
+    Input:
+        validated_address (ValidatedNestAddress): 검증 완료된 주소 데이터
+        http_client (httpx.AsyncClient): HTTP 클라이언트
+        service_key (str): 공공데이터포털 API 서비스 키
+
+    Output:
+        PropertyTypeResolutionResult: 자동 판정 결과
+
+    Exception:
+        InternalServerErrorException(500): 건축물대장 API 호출 실패 시
+
+    Description:
+        표제부·층별개요 API를 조회하여 주택 유형을 자동 판정한다.
+        층 정보가 없으면 표제부 용도 기반, 있으면 층별개요 기반으로 판정한다.
+        표제부·층별개요 모두 0건이면 주변 필지 fallback(ji ±10)을 시도한다.
+    """
 
     address_params = build_ledger_address_params(validated_address)
+    corrected_params: LedgerAddressParams | None = None
+
     raw_title_response = await call_building_ledger_title(
         address_params=address_params,
         http_client=http_client,
@@ -450,37 +697,54 @@ async def resolve_property_type_from_validated_address(
 
     title_item = _select_title_item(raw_title_response)
     all_floor_items = _extract_items(raw_floor_response)
+
+    # 표제부·층별개요 모두 0건 → 주변 필지 fallback (ji ±10, 도로명주소 exact match)
+    if not all_floor_items and title_item is None:
+        try:
+            async with asyncio.timeout(_FALLBACK_TIMEOUT):
+                fallback_params = await find_fallback_address_params(
+                    address_params=address_params,
+                    http_client=http_client,
+                    service_key=service_key,
+                )
+                if fallback_params is not None:
+                    raw_title_response = await call_building_ledger_title(
+                        address_params=fallback_params,
+                        http_client=http_client,
+                        service_key=service_key,
+                    )
+                    raw_floor_response = await call_floor_outline(
+                        address_params=fallback_params,
+                        http_client=http_client,
+                        service_key=service_key,
+                    )
+                    title_item = _select_title_item(raw_title_response)
+                    all_floor_items = _extract_items(raw_floor_response)
+                    corrected_params = fallback_params
+        except TimeoutError:
+            logger.warning("주변 필지 fallback 타임아웃 (%.0fs)", _FALLBACK_TIMEOUT)
+
+        if corrected_params is None:
+            return _build_result(
+                property_type=None,
+                reason=REASON_LEDGER_LOOKUP_NO_RESULT,
+                candidates=[],
+                raw_title_response=raw_title_response,
+                raw_floor_response=raw_floor_response,
+            )
+
     floor_no = extract_floor_no_from_validated_address(validated_address)
 
     if floor_no is None:
-        title_property_type, title_candidates = _resolve_property_type_from_title(
-            title_item
-        )
-        if title_property_type is not None:
-            return _build_result(
-                property_type=title_property_type,
-                reason=REASON_TITLE_SINGLE_MATCH,
-                candidates=title_candidates,
-                raw_title_response=raw_title_response,
-                raw_floor_response=raw_floor_response,
-            )
-        if title_candidates:
-            return _build_result(
-                property_type=None,
-                reason=REASON_MULTIPLE_RESIDENTIAL_CANDIDATES,
-                candidates=title_candidates,
-                raw_title_response=raw_title_response,
-                raw_floor_response=raw_floor_response,
-            )
-        return _build_result(
-            property_type=None,
-            reason=REASON_NO_FLOOR_INFO,
-            candidates=[],
+        return _resolve_without_floor(
+            title_item=title_item,
             raw_title_response=raw_title_response,
             raw_floor_response=raw_floor_response,
+            corrected_address_params=corrected_params,
         )
 
     matching_floor_items = select_matching_floor_items(raw_floor_response, floor_no)
+
     if not matching_floor_items:
         if not all_floor_items and title_item is None:
             return _build_result(
@@ -489,6 +753,7 @@ async def resolve_property_type_from_validated_address(
                 candidates=[],
                 raw_title_response=raw_title_response,
                 raw_floor_response=raw_floor_response,
+                corrected_address_params=corrected_params,
             )
         if not all_floor_items and _is_title_non_residential(title_item):
             return _build_result(
@@ -497,6 +762,7 @@ async def resolve_property_type_from_validated_address(
                 candidates=[],
                 raw_title_response=raw_title_response,
                 raw_floor_response=raw_floor_response,
+                corrected_address_params=corrected_params,
             )
         # 층별개요에서 해당 층을 찾지 못했지만 표제부로 판정 가능할 수 있다
         title_property_type, title_candidates = _resolve_property_type_from_title(
@@ -509,6 +775,7 @@ async def resolve_property_type_from_validated_address(
                 candidates=title_candidates,
                 raw_title_response=raw_title_response,
                 raw_floor_response=raw_floor_response,
+                corrected_address_params=corrected_params,
             )
         if title_candidates:
             return _build_result(
@@ -517,6 +784,7 @@ async def resolve_property_type_from_validated_address(
                 candidates=title_candidates,
                 raw_title_response=raw_title_response,
                 raw_floor_response=raw_floor_response,
+                corrected_address_params=corrected_params,
             )
         return _build_result(
             property_type=None,
@@ -524,6 +792,7 @@ async def resolve_property_type_from_validated_address(
             candidates=[],
             raw_title_response=raw_title_response,
             raw_floor_response=raw_floor_response,
+            corrected_address_params=corrected_params,
         )
 
     resolved_property_type, candidates = resolve_property_type_from_floor_items(
@@ -536,6 +805,7 @@ async def resolve_property_type_from_validated_address(
             candidates=candidates,
             raw_title_response=raw_title_response,
             raw_floor_response=raw_floor_response,
+            corrected_address_params=corrected_params,
         )
 
     if len(candidates) >= 2:
@@ -545,6 +815,7 @@ async def resolve_property_type_from_validated_address(
             candidates=candidates,
             raw_title_response=raw_title_response,
             raw_floor_response=raw_floor_response,
+            corrected_address_params=corrected_params,
         )
 
     reason = (
@@ -558,4 +829,233 @@ async def resolve_property_type_from_validated_address(
         candidates=[],
         raw_title_response=raw_title_response,
         raw_floor_response=raw_floor_response,
+        corrected_address_params=corrected_params,
     )
+
+
+# ---------------------------------------------------------------------------
+# 주변 필지 fallback — JUSO 대표 지번과 건축물대장 등록 필지 불일치 대응
+# ---------------------------------------------------------------------------
+
+_FALLBACK_JI_RANGE = 10
+_FALLBACK_TIMEOUT = 15.0
+
+
+def _normalize_road_address(raw: str) -> str:
+    """도로명주소에서 괄호 이후를 제거하고 정규화한다."""
+    idx = raw.find("(")
+    base = raw[:idx] if idx != -1 else raw
+    return base.strip()
+
+
+async def find_fallback_address_params(
+    address_params: LedgerAddressParams,
+    http_client: httpx.AsyncClient,
+    service_key: str,
+) -> LedgerAddressParams | None:
+    """
+    표제부 0건일 때 같은 본번 내 ji ±10 범위에서 도로명주소가 일치하는 필지를 탐색한다.
+
+    Input:
+        address_params (LedgerAddressParams): 원본 주소 파라미터
+        http_client (httpx.AsyncClient): HTTP 클라이언트
+        service_key (str): 공공데이터포털 API 서비스 키
+
+    Output:
+        LedgerAddressParams | None: 일치하는 필지의 주소 파라미터. 없으면 None
+
+    Description:
+        ji를 가까운 순서(±1, ±2, ... ±10)로 탐색하여 표제부 응답의
+        newPlatPlc가 원본 도로명주소와 일치하는 첫 번째 필지를 반환한다.
+    """
+    original_ji = int((address_params.sub_address_no or "0"))
+    target_road = _normalize_road_address(address_params.road_address)
+
+    logger.info(
+        "주변 필지 fallback 시작: bun=%s, ji=%s, road_address=%s",
+        address_params.main_address_no,
+        address_params.sub_address_no,
+        target_road,
+    )
+
+    for offset in range(1, _FALLBACK_JI_RANGE + 1):
+        for candidate_ji in (original_ji + offset, original_ji - offset):
+            if candidate_ji < 0:
+                continue
+
+            candidate_params = LedgerAddressParams(
+                b_code=address_params.b_code,
+                main_address_no=address_params.main_address_no,
+                sub_address_no=str(candidate_ji),
+                mountain_yn=address_params.mountain_yn,
+                road_address=address_params.road_address,
+            )
+
+            try:
+                raw = await _call_ledger_api(
+                    url=TITLE_INFO_URL,
+                    api_name="건축물대장 표제부(fallback)",
+                    address_params=candidate_params,
+                    http_client=http_client,
+                    service_key=service_key,
+                )
+            except InternalServerErrorException:
+                continue
+
+            items = _extract_items(raw)
+            if not items:
+                continue
+
+            for item in items:
+                item_road = _normalize_road_address(str(item.get("newPlatPlc") or ""))
+                if item_road == target_road:
+                    logger.info(
+                        "주변 필지 fallback 성공: 원본 ji=%s -> 발견 ji=%s",
+                        original_ji,
+                        candidate_ji,
+                    )
+                    return candidate_params
+
+    logger.info("주변 필지 fallback 실패: 범위 내 일치 필지 없음")
+    return None
+
+
+# ---------------------------------------------------------------------------
+# 전유공용면적 API — 전용면적(㎡) 조회
+# ---------------------------------------------------------------------------
+
+_DONG_HO_STRIP_RE = re.compile(r"[동호\s]+$")
+
+
+def _normalize_dong_ho(value: str) -> str:
+    """
+    동/호 문자열의 접미사("동", "호", 공백)를 제거하여 정규화한다.
+
+    Input:
+        value (str): 원본 동/호 문자열 (예: "403호", "A동")
+
+    Output:
+        str: 정규화된 문자열 (예: "403", "A")
+    """
+    return _DONG_HO_STRIP_RE.sub("", value).strip()
+
+
+def _match_exclusive_use_items(
+    items: list[dict],
+    dong_nm: str | None,
+    ho_nm: str | None,
+) -> list[dict]:
+    """
+    전유공용면적 항목 중 동/호가 일치하고 전유부인 항목을 반환한다.
+
+    Input:
+        items (list[dict]): 전유공용면적 API 응답 항목 목록
+        dong_nm (str | None): 동 명칭 (예: "101", "A")
+        ho_nm (str | None): 호 명칭 (예: "803", "201")
+
+    Output:
+        list[dict]: exposPubuseGbCd=="1"(전유부)이고 동/호가 일치하는 항목 목록
+
+    Description:
+        필터링 순서:
+        1) exposPubuseGbCd=="1" (전유부만)
+        2) hoNm 정규화 매칭 (호수 접미사 제거 후 비교)
+        3) dongNm 정규화 매칭 시도 → 실패 시 2단계 결과 유지
+    """
+    # 전유부만 필터
+    exclusive_items = [
+        item for item in items if str(item.get("exposPubuseGbCd", "")) == "1"
+    ]
+
+    matched = exclusive_items
+    if ho_nm:
+        norm_ho = _normalize_dong_ho(ho_nm)
+        matched = [
+            item
+            for item in matched
+            if _normalize_dong_ho(item.get("hoNm") or "") == norm_ho
+        ]
+    if dong_nm and matched:
+        norm_dong = _normalize_dong_ho(dong_nm)
+        dong_filtered = [
+            item
+            for item in matched
+            if _normalize_dong_ho(item.get("dongNm") or "") == norm_dong
+        ]
+        if dong_filtered:
+            matched = dong_filtered
+
+    return matched
+
+
+async def fetch_exclusive_area(
+    address_params: LedgerAddressParams,
+    http_client: httpx.AsyncClient,
+    service_key: str,
+    dong_nm: str | None,
+    ho_nm: str | None,
+) -> float | None:
+    """
+    전유공용면적 API에서 특정 동/호의 전용면적(㎡)을 조회한다.
+
+    Input:
+        address_params (LedgerAddressParams): 건축물대장 API 주소 파라미터
+        http_client (httpx.AsyncClient): HTTP 클라이언트
+        service_key (str): 공공데이터포털 API 서비스 키
+        dong_nm (str | None): 동 명칭 (예: "101", "A")
+        ho_nm (str | None): 호 명칭 (예: "803", "201")
+
+    Output:
+        float | None: 전용면적(㎡). 조회 실패 또는 매칭 실패 시 None
+
+    Description:
+        dongNm만 서버 측 필터링에 사용하고, hoNm은 서버에 보내지 않는다.
+        hoNm 형식이 건물마다 다르므로("301" vs "301호") 서버 정확 매칭이
+        불안정하여 클라이언트 측 _match_exclusive_use_items로 정규화 매칭한다.
+        조회 실패 시 예외를 전파하지 않고 None을 반환한다 (선택적 enrichment).
+    """
+    if not ho_nm:
+        return None
+
+    params = _build_common_params(address_params, service_key)
+    # dongNm: 서버 측 필터링 사용 (접미사 없이 보내야 매칭됨)
+    if dong_nm:
+        params["dongNm"] = _normalize_dong_ho(dong_nm)
+    # hoNm: 서버 파라미터로 보내지 않음
+    # - 건물에 따라 hoNm 형식이 다름 ("301" vs "301호")
+    # - 서버는 정확 매칭이라 한쪽 형식으로 고정 시 반대쪽 건물 실패
+    # - 대신 클라이언트 측 _match_exclusive_use_items의 정규화 매칭에 의존
+    params["numOfRows"] = 1000
+
+    logger.info(
+        "전유공용면적 조회: sigunguCd=%s bjdongCd=%s dong=%s ho=%s",
+        params["sigunguCd"],
+        params["bjdongCd"],
+        dong_nm,
+        ho_nm,
+    )
+
+    try:
+        response = await http_client.get(
+            EXCLUSIVE_USE_URL,
+            params=params,
+            timeout=BUILDING_LEDGER_TIMEOUT,
+        )
+        response.raise_for_status()
+        data = response.json()
+    except (httpx.HTTPError, ValueError):
+        logger.warning("전유공용면적 API 호출 실패")
+        return None
+
+    items = _extract_items(data)
+    matched = _match_exclusive_use_items(items, dong_nm, ho_nm)
+    if matched:
+        try:
+            value = float(matched[0]["area"])
+            return value if value > 0 else None
+        except (KeyError, ValueError, TypeError):
+            logger.warning("전유공용면적 area 파싱 실패: %s", matched[0])
+            return None
+
+    logger.info("전유공용면적 매칭 실패: dong=%s ho=%s", dong_nm, ho_nm)
+    return None

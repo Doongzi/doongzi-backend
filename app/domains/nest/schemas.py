@@ -7,6 +7,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from app.models.enums import (
     ContractTypeEnum,
     PropertyTypeEnum,
+    TaskStatusEnum,
 )
 
 
@@ -91,6 +92,10 @@ class NestAddressValidationData(BaseModel):
         default_factory=list,
         description="자동 판정 과정에서 추출된 주택 유형 후보 목록",
     )
+    exclusive_area: float | None = Field(
+        default=None,
+        description="전용면적 (㎡). 건축물대장 전유공용면적 API 조회 결과",
+    )
 
 
 class NestCreateRequest(BaseModel):
@@ -112,6 +117,9 @@ class NestCreateRequest(BaseModel):
     contract_type: ContractTypeEnum = Field(..., description="계약 유형")
     deposit: int = Field(..., ge=0, description="보증금")
     rent: int = Field(..., ge=0, description="월세")
+    exclusive_area: float | None = Field(
+        default=None, gt=0, description="전용면적 (㎡)"
+    )
     memo: str | None = Field(default=None, description="메모")
 
 
@@ -139,6 +147,16 @@ class NestData(BaseModel):
     name: str
     deposit: int
     rent: int
+    exclusive_area: float | None
+    is_violation_building: bool | None = None
     memo: str | None
     created_at: datetime
     updated_at: datetime | None
+
+    # 최신 발급 상태 (목록/상세 공통)
+    latest_registry_status: TaskStatusEnum | None = None
+    latest_ledger_status: TaskStatusEnum | None = None
+
+    # 파일 URL (상세 전용 — 목록에서는 None)
+    latest_registry_file_url: str | None = None
+    latest_ledger_file_url: str | None = None

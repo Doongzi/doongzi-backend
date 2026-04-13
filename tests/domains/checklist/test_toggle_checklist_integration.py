@@ -8,6 +8,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.security import create_access_token
 from app.domains.checklist.factory.item_keys import (
+    BUILDING_ISSUE,
+    INSURANCE_CHECK_DAGAGU,
     REGISTRY_ISSUE,
 )
 from app.models.checklist import ChecklistStatus
@@ -353,3 +355,103 @@ async def test_toggle_checklist_integration_does_not_affect_other_nest(
 
     await db_session.refresh(cs_b)
     assert cs_b.status == ChecklistStatusEnum.TODO
+
+
+@pytest.mark.asyncio
+async def test_toggle_checklist_integration_cascade_partial_prereq_stays_locked(
+    client_with_db: AsyncClient,
+    db_session: AsyncSession,
+) -> None:
+    """
+    Input:
+        client_with_db (AsyncClient): 실제 DB/Redis가 연동된 HTTP 테스트 클라이언트
+        db_session (AsyncSession): 테스트 롤백용 비동기 DB 세션
+
+    Output:
+        없음
+
+    Exception:
+        AssertionError: cascade 결과가 예상과 다를 경우
+
+    Description:
+        다중 선행 조건 중 하나만 SUCCESS가 되어도 의존 항목은 LOCKED를 유지합니다.
+        INSURANCE_CHECK_DAGAGU는 REGISTRY_ISSUE, BUILDING_ISSUE 모두 SUCCESS여야 잠금 해제됩니다.
+        REGISTRY_ISSUE만 SUCCESS로 전환하면 INSURANCE_CHECK_DAGAGU는 여전히 LOCKED입니다.
+    """
+    user = await _create_user(db_session)
+    nest = await _create_nest(db_session, user.id)
+
+    registry_issue = await _create_checklist_status(
+        db_session, nest.id, REGISTRY_ISSUE, ChecklistStatusEnum.TODO
+    )
+    # BUILDING_ISSUE는 TODO로 유지 (선행 조건 미충족)
+    await _create_checklist_status(
+        db_session, nest.id, BUILDING_ISSUE, ChecklistStatusEnum.TODO
+    )
+    insurance = await _create_checklist_status(
+        db_session, nest.id, INSURANCE_CHECK_DAGAGU, ChecklistStatusEnum.LOCKED
+    )
+
+    response = await client_with_db.patch(
+        _url(nest.id, registry_issue.id),
+        json={"status": "SUCCESS"},
+        headers=_auth_headers(user.id),
+    )
+
+    assert response.status_code == 200
+    updated_ids = {item["status_id"] for item in response.json()["data"]["updated"]}
+    # INSURANCE_CHECK_DAGAGU는 변경되지 않아야 함
+    assert str(insurance.id) not in updated_ids
+
+    await db_session.refresh(insurance)
+    assert insurance.status == ChecklistStatusEnum.LOCKED
+
+
+@pytest.mark.asyncio
+async def test_toggle_checklist_integration_cascade_all_prereqs_unlocks(
+    client_with_db: AsyncClient,
+    db_session: AsyncSession,
+) -> None:
+    """
+    Input:
+        client_with_db (AsyncClient): 실제 DB/Redis가 연동된 HTTP 테스트 클라이언트
+        db_session (AsyncSession): 테스트 롤백용 비동기 DB 세션
+
+    Output:
+        없음
+
+    Exception:
+        AssertionError: cascade 결과가 예상과 다를 경우
+
+    Description:
+        다중 선행 조건이 모두 SUCCESS가 되면 의존 항목이 LOCKED → TODO로 전환됩니다.
+        BUILDING_ISSUE가 이미 SUCCESS인 상태에서 REGISTRY_ISSUE를 SUCCESS로 전환하면
+        INSURANCE_CHECK_DAGAGU가 TODO로 잠금 해제되어야 합니다.
+    """
+    user = await _create_user(db_session)
+    nest = await _create_nest(db_session, user.id)
+
+    registry_issue = await _create_checklist_status(
+        db_session, nest.id, REGISTRY_ISSUE, ChecklistStatusEnum.TODO
+    )
+    # BUILDING_ISSUE는 이미 SUCCESS
+    await _create_checklist_status(
+        db_session, nest.id, BUILDING_ISSUE, ChecklistStatusEnum.SUCCESS
+    )
+    insurance = await _create_checklist_status(
+        db_session, nest.id, INSURANCE_CHECK_DAGAGU, ChecklistStatusEnum.LOCKED
+    )
+
+    response = await client_with_db.patch(
+        _url(nest.id, registry_issue.id),
+        json={"status": "SUCCESS"},
+        headers=_auth_headers(user.id),
+    )
+
+    assert response.status_code == 200
+    updated_ids = {item["status_id"] for item in response.json()["data"]["updated"]}
+    # INSURANCE_CHECK_DAGAGU가 잠금 해제되어야 함
+    assert str(insurance.id) in updated_ids
+
+    await db_session.refresh(insurance)
+    assert insurance.status == ChecklistStatusEnum.TODO

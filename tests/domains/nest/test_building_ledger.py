@@ -5,13 +5,14 @@
 
 from __future__ import annotations
 
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
 import pytest
 
 from app.domains.nest.utils.address_validation import ValidatedNestAddress
 from app.domains.nest.utils.building_ledger import (
+    LedgerAddressParams,
     REASON_FLOOR_NOT_FOUND,
     REASON_LEDGER_LOOKUP_NO_RESULT,
     REASON_MULTIPLE_RESIDENTIAL_CANDIDATES,
@@ -20,13 +21,19 @@ from app.domains.nest.utils.building_ledger import (
     REASON_SINGLE_RESIDENTIAL_MATCH,
     REASON_TITLE_NON_RESIDENTIAL,
     REASON_TITLE_SINGLE_MATCH,
+    _match_exclusive_use_items,
+    _normalize_dong_ho,
+    _normalize_road_address,
     build_ledger_address_params,
     extract_floor_no_from_validated_address,
+    fetch_exclusive_area,
+    find_fallback_address_params,
     map_floor_item_to_property_candidate,
     resolve_property_type_from_floor_items,
     resolve_property_type_from_validated_address,
     select_matching_floor_items,
 )
+from app.core.exceptions import InternalServerErrorException
 from app.models.enums import PropertyTypeEnum
 
 
@@ -681,7 +688,7 @@ class TestResolvePropertyTypeFromValidatedAddress:
 
     @pytest.mark.asyncio
     async def test_manual_required_ledger_lookup_no_result(self):
-        """표제부·층별개요 모두 빈 응답 → LEDGER_LOOKUP_NO_RESULT."""
+        """표제부·층별개요 모두 빈 응답 + fallback 실패 → LEDGER_LOOKUP_NO_RESULT."""
         addr = _make_validated_address(floor="1")
         title_resp = _empty_api_response()
         floor_resp = _empty_api_response()
@@ -697,6 +704,11 @@ class TestResolvePropertyTypeFromValidatedAddress:
                 new_callable=AsyncMock,
                 return_value=floor_resp,
             ),
+            patch(
+                "app.domains.nest.utils.building_ledger.find_fallback_address_params",
+                new_callable=AsyncMock,
+                return_value=None,
+            ),
         ):
             result = await resolve_property_type_from_validated_address(
                 validated_address=addr,
@@ -705,3 +717,526 @@ class TestResolvePropertyTypeFromValidatedAddress:
             )
 
         assert result.reason == REASON_LEDGER_LOOKUP_NO_RESULT
+        assert result.corrected_address_params is None
+
+
+# ===========================================================================
+# 전유공용면적 — _normalize_dong_ho / _match_exclusive_use_items
+# ===========================================================================
+
+
+class TestNormalizeDongHo:
+    @pytest.mark.parametrize(
+        ("raw", "expected"),
+        [
+            ("403호", "403"),
+            ("403", "403"),
+            ("101동", "101"),
+            ("A동", "A"),
+            ("  301호 ", "301"),
+            ("B동 ", "B"),
+        ],
+    )
+    def test_strips_suffixes(self, raw: str, expected: str):
+        assert _normalize_dong_ho(raw) == expected
+
+
+def _make_exclusive_use_item(
+    *,
+    ho_nm: str = "301",
+    dong_nm: str = "",
+    area: float = 15.28,
+    gb_cd: str = "1",
+) -> dict:
+    """테스트용 전유공용면적 item."""
+    return {
+        "hoNm": ho_nm,
+        "dongNm": dong_nm,
+        "area": area,
+        "exposPubuseGbCd": gb_cd,
+        "exposPubuseGbCdNm": "전유" if gb_cd == "1" else "공용",
+        "mainPurpsCdNm": "아파트",
+    }
+
+
+class TestMatchExclusiveUseItems:
+    def test_filters_exclusive_only(self):
+        """exposPubuseGbCd=="1"(전유부)만 매칭한다."""
+        items = [
+            _make_exclusive_use_item(ho_nm="301", gb_cd="1", area=15.28),
+            _make_exclusive_use_item(ho_nm="301", gb_cd="2", area=14.50),
+        ]
+        matched = _match_exclusive_use_items(items, dong_nm=None, ho_nm="301")
+        assert len(matched) == 1
+        assert matched[0]["area"] == 15.28
+
+    def test_ho_normalized_matching(self):
+        """'403호' vs '403' 정규화 매칭."""
+        items = [_make_exclusive_use_item(ho_nm="403호", area=16.72)]
+        matched = _match_exclusive_use_items(items, dong_nm=None, ho_nm="403")
+        assert len(matched) == 1
+
+    def test_dong_filtering(self):
+        """동 명칭이 있으면 추가 필터링한다."""
+        items = [
+            _make_exclusive_use_item(ho_nm="301", dong_nm="101동", area=15.28),
+            _make_exclusive_use_item(ho_nm="301", dong_nm="102동", area=16.00),
+        ]
+        matched = _match_exclusive_use_items(items, dong_nm="101", ho_nm="301")
+        assert len(matched) == 1
+        assert matched[0]["area"] == 15.28
+
+    def test_dong_filter_no_match_keeps_ho_results(self):
+        """동 필터 매칭 실패 시 호수만 매칭된 결과를 유지한다."""
+        items = [
+            _make_exclusive_use_item(ho_nm="301", dong_nm="101동", area=15.28),
+        ]
+        matched = _match_exclusive_use_items(items, dong_nm="999", ho_nm="301")
+        assert len(matched) == 1
+
+    def test_no_ho_returns_all_exclusive(self):
+        """호수가 None이면 전유부 전체가 매칭된다."""
+        items = [
+            _make_exclusive_use_item(ho_nm="301", area=15.28),
+            _make_exclusive_use_item(ho_nm="302", area=16.00),
+        ]
+        matched = _match_exclusive_use_items(items, dong_nm=None, ho_nm=None)
+        assert len(matched) == 2
+
+
+# ===========================================================================
+# fetch_exclusive_area
+# ===========================================================================
+
+_DEFAULT_ADDR_PARAMS = LedgerAddressParams(
+    b_code="1123010300",
+    main_address_no="1213",
+    sub_address_no="0",
+    mountain_yn="0",
+    road_address="서울특별시 동대문구 회기로 14",
+)
+
+
+def _wrap_exclusive_use_response(
+    items: list[dict],
+    total_count: int | None = None,
+    num_of_rows: int = 100,
+) -> dict:
+    """전유공용면적 API 응답을 감싼다."""
+    count = total_count if total_count is not None else len(items)
+    return {
+        "response": {
+            "header": {"resultCode": "00"},
+            "body": {
+                "items": {"item": items if len(items) != 1 else items[0]},
+                "totalCount": count,
+                "numOfRows": num_of_rows,
+            },
+        }
+    }
+
+
+def _make_mock_http_response(json_data: dict) -> MagicMock:
+    """httpx.Response를 흉내 내는 MagicMock을 생성한다."""
+    resp = MagicMock()
+    resp.raise_for_status = MagicMock()
+    resp.json.return_value = json_data
+    return resp
+
+
+def _make_mock_http_client(response: MagicMock | None = None) -> MagicMock:
+    """httpx.AsyncClient를 흉내 내는 MagicMock을 생성한다."""
+    client = MagicMock()
+    client.get = AsyncMock(return_value=response)
+    return client
+
+
+class TestFetchExclusiveArea:
+    @pytest.mark.asyncio
+    async def test_single_page_match(self):
+        """단일 페이지에서 호수 매칭 -> area 반환."""
+        items = [
+            _make_exclusive_use_item(ho_nm="301", area=15.28, gb_cd="1"),
+            _make_exclusive_use_item(ho_nm="301", area=14.50, gb_cd="2"),
+            _make_exclusive_use_item(ho_nm="302", area=16.00, gb_cd="1"),
+        ]
+        resp = _make_mock_http_response(_wrap_exclusive_use_response(items))
+        client = _make_mock_http_client(resp)
+
+        result = await fetch_exclusive_area(
+            _DEFAULT_ADDR_PARAMS, client, "key", dong_nm=None, ho_nm="301"
+        )
+        assert result == 15.28
+
+    @pytest.mark.asyncio
+    async def test_dong_param_passed_ho_not_passed_to_api(self):
+        """dongNm은 정규화되어 API에 전달되고, hoNm은 전달되지 않는다."""
+        items = [
+            _make_exclusive_use_item(dong_nm="A", ho_nm="301", area=15.28, gb_cd="1"),
+        ]
+        resp = _make_mock_http_response(_wrap_exclusive_use_response(items))
+        client = _make_mock_http_client(resp)
+
+        result = await fetch_exclusive_area(
+            _DEFAULT_ADDR_PARAMS, client, "key", dong_nm="A동", ho_nm="301호"
+        )
+        assert result == 15.28
+
+        # dongNm은 정규화되어 전달, hoNm은 서버에 보내지 않음
+        call_kwargs = client.get.call_args
+        params = call_kwargs.kwargs.get("params") or call_kwargs[1].get("params")
+        assert params["dongNm"] == "A"
+        assert "hoNm" not in params
+
+    @pytest.mark.asyncio
+    async def test_no_ho_returns_none(self):
+        """ho_nm이 None이면 즉시 None 반환."""
+        client = MagicMock()
+        client.get = AsyncMock()
+        result = await fetch_exclusive_area(
+            _DEFAULT_ADDR_PARAMS, client, "key", dong_nm=None, ho_nm=None
+        )
+        assert result is None
+        client.get.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_no_match_returns_none(self):
+        """매칭되는 호수가 없으면 None."""
+        items = [_make_exclusive_use_item(ho_nm="999", area=20.0)]
+        resp = _make_mock_http_response(_wrap_exclusive_use_response(items))
+        client = _make_mock_http_client(resp)
+
+        result = await fetch_exclusive_area(
+            _DEFAULT_ADDR_PARAMS, client, "key", dong_nm=None, ho_nm="301"
+        )
+        assert result is None
+
+    @pytest.mark.asyncio
+    async def test_api_failure_returns_none(self):
+        """API 호출 실패 시 None 반환 (예외 전파하지 않음)."""
+        client = MagicMock()
+        client.get = AsyncMock(side_effect=httpx.HTTPError("connection failed"))
+
+        result = await fetch_exclusive_area(
+            _DEFAULT_ADDR_PARAMS, client, "key", dong_nm=None, ho_nm="301"
+        )
+        assert result is None
+
+    @pytest.mark.asyncio
+    async def test_empty_response_returns_none(self):
+        """응답에 항목이 없으면 None."""
+        resp = _make_mock_http_response(
+            {
+                "response": {
+                    "header": {"resultCode": "00"},
+                    "body": {"items": {}, "totalCount": 0},
+                }
+            }
+        )
+        client = _make_mock_http_client(resp)
+
+        result = await fetch_exclusive_area(
+            _DEFAULT_ADDR_PARAMS, client, "key", dong_nm=None, ho_nm="301"
+        )
+        assert result is None
+
+
+# ===========================================================================
+# 도로명주소 정규화 — _normalize_road_address
+# ===========================================================================
+
+
+class TestNormalizeRoadAddress:
+    def test_strips_parenthetical_suffix(self):
+        assert (
+            _normalize_road_address("서울특별시 관악구 난곡로26마길 7(신림동)")
+            == "서울특별시 관악구 난곡로26마길 7"
+        )
+
+    def test_no_parentheses(self):
+        assert (
+            _normalize_road_address("서울특별시 강남구 테헤란로 123")
+            == "서울특별시 강남구 테헤란로 123"
+        )
+
+    def test_empty_string(self):
+        assert _normalize_road_address("") == ""
+
+    def test_strips_whitespace(self):
+        assert (
+            _normalize_road_address("  서울특별시 강남구 테헤란로 123  ")
+            == "서울특별시 강남구 테헤란로 123"
+        )
+
+
+# ===========================================================================
+# 주변 필지 fallback — find_fallback_address_params
+# ===========================================================================
+
+_FALLBACK_ADDR_PARAMS = LedgerAddressParams(
+    b_code="1162010200",
+    main_address_no="646",
+    sub_address_no="323",
+    mountain_yn="0",
+    road_address="서울특별시 관악구 난곡로26마길 7(신림동)",
+)
+
+
+def _make_title_response_with_road(road_address: str) -> dict:
+    """newPlatPlc 필드를 가진 표제부 응답을 생성한다."""
+    return _wrap_api_response(
+        [
+            {
+                "newPlatPlc": road_address,
+                "mainPurpsCdNm": "공동주택",
+                "etcPurps": "아파트",
+            }
+        ]
+    )
+
+
+class TestFindFallbackAddressParams:
+    @pytest.mark.asyncio
+    async def test_finds_matching_parcel_at_offset_2(self):
+        """ji+2에서 도로명주소가 일치하는 필지를 찾는다."""
+        target_road = "서울특별시 관악구 난곡로26마길 7"
+
+        async def mock_call_ledger_api(
+            *, url, api_name, address_params, http_client, service_key
+        ):
+            ji = int(address_params.sub_address_no)
+            if ji == 325:  # offset +2
+                return _make_title_response_with_road(target_road)
+            return _empty_api_response()
+
+        with patch(
+            "app.domains.nest.utils.building_ledger._call_ledger_api",
+            side_effect=mock_call_ledger_api,
+        ):
+            result = await find_fallback_address_params(
+                address_params=_FALLBACK_ADDR_PARAMS,
+                http_client=MagicMock(),
+                service_key="test-key",
+            )
+
+        assert result is not None
+        assert result.sub_address_no == "325"
+
+    @pytest.mark.asyncio
+    async def test_returns_none_when_no_match(self):
+        """범위 내 일치하는 필지가 없으면 None을 반환한다."""
+
+        async def mock_call_ledger_api(
+            *, url, api_name, address_params, http_client, service_key
+        ):
+            return _empty_api_response()
+
+        with patch(
+            "app.domains.nest.utils.building_ledger._call_ledger_api",
+            side_effect=mock_call_ledger_api,
+        ):
+            result = await find_fallback_address_params(
+                address_params=_FALLBACK_ADDR_PARAMS,
+                http_client=MagicMock(),
+                service_key="test-key",
+            )
+
+        assert result is None
+
+    @pytest.mark.asyncio
+    async def test_skips_different_road_address(self):
+        """도로명주소가 다른 필지는 무시한다."""
+
+        async def mock_call_ledger_api(
+            *, url, api_name, address_params, http_client, service_key
+        ):
+            return _make_title_response_with_road("서울특별시 관악구 다른로 99")
+
+        with patch(
+            "app.domains.nest.utils.building_ledger._call_ledger_api",
+            side_effect=mock_call_ledger_api,
+        ):
+            result = await find_fallback_address_params(
+                address_params=_FALLBACK_ADDR_PARAMS,
+                http_client=MagicMock(),
+                service_key="test-key",
+            )
+
+        assert result is None
+
+    @pytest.mark.asyncio
+    async def test_continues_on_api_error(self):
+        """개별 API 호출 실패 시 건너뛰고 다음 후보를 시도한다."""
+        target_road = "서울특별시 관악구 난곡로26마길 7"
+        call_count = 0
+
+        async def mock_call_ledger_api(
+            *, url, api_name, address_params, http_client, service_key
+        ):
+            nonlocal call_count
+            call_count += 1
+            ji = int(address_params.sub_address_no)
+            if ji == 324:  # offset +1
+                raise InternalServerErrorException(detail="API 오류")
+            if ji == 325:  # offset +2
+                return _make_title_response_with_road(target_road)
+            return _empty_api_response()
+
+        with patch(
+            "app.domains.nest.utils.building_ledger._call_ledger_api",
+            side_effect=mock_call_ledger_api,
+        ):
+            result = await find_fallback_address_params(
+                address_params=_FALLBACK_ADDR_PARAMS,
+                http_client=MagicMock(),
+                service_key="test-key",
+            )
+
+        assert result is not None
+        assert result.sub_address_no == "325"
+        assert call_count >= 3  # 324(에러) + 322 + 325(성공)
+
+    @pytest.mark.asyncio
+    async def test_negative_ji_skipped(self):
+        """음수 ji 후보는 건너뛴다."""
+        params = LedgerAddressParams(
+            b_code="1162010200",
+            main_address_no="646",
+            sub_address_no="0",
+            mountain_yn="0",
+            road_address="서울특별시 관악구 난곡로26마길 7(신림동)",
+        )
+
+        async def mock_call_ledger_api(
+            *, url, api_name, address_params, http_client, service_key
+        ):
+            ji = int(address_params.sub_address_no)
+            assert ji >= 0, f"음수 ji가 호출됨: {ji}"
+            return _empty_api_response()
+
+        with patch(
+            "app.domains.nest.utils.building_ledger._call_ledger_api",
+            side_effect=mock_call_ledger_api,
+        ):
+            result = await find_fallback_address_params(
+                address_params=params,
+                http_client=MagicMock(),
+                service_key="test-key",
+            )
+
+        assert result is None
+
+
+# ===========================================================================
+# resolve 함수 + fallback 통합 — corrected_address_params 전파
+# ===========================================================================
+
+
+class TestResolveFallbackIntegration:
+    @pytest.mark.asyncio
+    async def test_fallback_success_propagates_corrected_params(self):
+        """fallback 성공 시 corrected_address_params가 결과에 포함된다."""
+        addr = _make_validated_address(floor="4")
+        corrected = LedgerAddressParams(
+            b_code="1168010500",
+            main_address_no="123",
+            sub_address_no="47",
+            mountain_yn="0",
+            road_address="서울특별시 강남구 테헤란로 123",
+        )
+        title_with_data = _wrap_api_response(
+            [{"mainPurpsCdNm": "공동주택", "etcPurps": "아파트"}]
+        )
+        floor_with_data = _wrap_api_response(
+            [
+                _make_floor_item(
+                    flr_no=4,
+                    flr_gb="지상",
+                    main_purps="공동주택",
+                    etc_purps="아파트",
+                )
+            ]
+        )
+
+        call_count = {"title": 0, "floor": 0}
+
+        async def mock_title(address_params, http_client, service_key):
+            call_count["title"] += 1
+            if call_count["title"] == 1:
+                return _empty_api_response()  # 원본 0건
+            return title_with_data  # fallback 후
+
+        async def mock_floor(address_params, http_client, service_key):
+            call_count["floor"] += 1
+            if call_count["floor"] == 1:
+                return _empty_api_response()
+            return floor_with_data
+
+        with (
+            patch(
+                "app.domains.nest.utils.building_ledger.call_building_ledger_title",
+                side_effect=mock_title,
+            ),
+            patch(
+                "app.domains.nest.utils.building_ledger.call_floor_outline",
+                side_effect=mock_floor,
+            ),
+            patch(
+                "app.domains.nest.utils.building_ledger.find_fallback_address_params",
+                new_callable=AsyncMock,
+                return_value=corrected,
+            ),
+        ):
+            result = await resolve_property_type_from_validated_address(
+                validated_address=addr,
+                http_client=MagicMock(),
+                service_key="test-key",
+            )
+
+        assert result.property_type == PropertyTypeEnum.APARTMENT
+        assert result.corrected_address_params == corrected
+
+    @pytest.mark.asyncio
+    async def test_no_fallback_when_data_exists(self):
+        """표제부 데이터가 있으면 fallback이 호출되지 않는다."""
+        addr = _make_validated_address(floor="3")
+        title_resp = _wrap_api_response(
+            [{"mainPurpsCdNm": "공동주택", "etcPurps": "아파트"}]
+        )
+        floor_resp = _wrap_api_response(
+            [
+                _make_floor_item(
+                    flr_no=3,
+                    flr_gb="지상",
+                    main_purps="공동주택",
+                    etc_purps="아파트",
+                )
+            ]
+        )
+        mock_fallback = AsyncMock(return_value=None)
+
+        with (
+            patch(
+                "app.domains.nest.utils.building_ledger.call_building_ledger_title",
+                new_callable=AsyncMock,
+                return_value=title_resp,
+            ),
+            patch(
+                "app.domains.nest.utils.building_ledger.call_floor_outline",
+                new_callable=AsyncMock,
+                return_value=floor_resp,
+            ),
+            patch(
+                "app.domains.nest.utils.building_ledger.find_fallback_address_params",
+                mock_fallback,
+            ),
+        ):
+            result = await resolve_property_type_from_validated_address(
+                validated_address=addr,
+                http_client=MagicMock(),
+                service_key="test-key",
+            )
+
+        assert result.property_type == PropertyTypeEnum.APARTMENT
+        assert result.corrected_address_params is None
+        mock_fallback.assert_not_called()
