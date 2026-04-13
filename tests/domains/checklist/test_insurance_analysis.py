@@ -175,8 +175,9 @@ async def test_insurance_with_senior_claim_amount(client: AsyncClient) -> None:
         )
 
     assert response.status_code == 200
-    _, kwargs = mock_svc.await_args
-    assert kwargs["senior_claim_amount"] == 50_000_000
+    # await_args.kwargs를 명시적으로 사용하여 positional 호출 변경에도 안전하게 검증
+    call_kwargs = mock_svc.await_args.kwargs
+    assert call_kwargs["senior_claim_amount"] == 50_000_000
 
 
 # ---------------------------------------------------------------------------

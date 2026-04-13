@@ -180,6 +180,9 @@ async def analyze_underwater_risk(
         PriceNotFoundException: 시세를 조회할 수 없는 경우
         MissingExclusiveAreaException: 전용면적이 없는 경우 (집합건물)
     """
+    # NOTE: 순환 참조(circular import) 회피를 위해 함수 내부에서 import
+    # - checklist.exceptions는 이 모듈을 참조할 수 있음
+    # - nest.exceptions는 Nest 모델과 관련된 의존성 체인 때문
     from app.domains.checklist.exceptions import (
         MissingExclusiveAreaException,
         PriceNotFoundException,
