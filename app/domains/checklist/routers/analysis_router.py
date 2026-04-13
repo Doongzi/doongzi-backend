@@ -1,10 +1,11 @@
 import uuid
 
+import httpx
 from fastapi import APIRouter, Depends, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.dependencies import get_current_user_uuid
+from app.core.dependencies import get_current_user_uuid, get_http_client
 from app.core.s3 import generate_presigned_url
 from app.core.schemas import BaseResponse
 from app.db.session import get_db
@@ -12,7 +13,10 @@ from app.domains.checklist.schemas import (
     IssuanceData,
     IssuanceStatusData,
     OcrStatusData,
+    RiskAnalysisData,
+    RiskAnalysisRequest,
 )
+from app.domains.checklist.services.can_service import analyze_underwater_risk
 from app.domains.checklist.services.issuance_service import (
     get_issuance_status,
     get_ocr_status,
