@@ -28,7 +28,7 @@ from app.domains.checklist.schemas import (
 from app.domains.checklist.services.ocr_parser import parse_ocr_for_insurance
 from app.domains.nest.exceptions import NestNotFoundException, NestPermissionException
 from app.models.analysis import File
-from app.models.enums import DocumentTypeEnum, PropertyTypeEnum
+from app.models.enums import DocumentTypeEnum, InsuranceStatusEnum, PropertyTypeEnum
 from app.models.nest import Nest
 
 logger = logging.getLogger("checklist.insurance_service")
@@ -144,6 +144,7 @@ async def analyze_insurance_eligibility(
 
     # 4. OCR 파싱
     ocr_result = parse_ocr_for_insurance(ocr_data)
+    has_ocr_data = ocr_result["has_ocr_data"]
     mortgage_total = ocr_result["mortgage_total"]
     has_rights_infringement = ocr_result["has_rights_infringement"]
     rights_details = ocr_result["rights_infringement_details"]
@@ -162,6 +163,7 @@ async def analyze_insurance_eligibility(
 
     # 7. 미충족 사유 체크
     reasons: list[IneligibleReasonData] = []
+    warnings: list[str] = []
 
     # 7-1. 전세보증금 한도
     if deposit > deposit_limit:
@@ -219,11 +221,30 @@ async def analyze_insurance_eligibility(
             )
         )
 
-    # 7-7. OCR 데이터 없음 (경고 수준, eligible에는 영향 없음)
-    # OCR 없어도 다른 조건만으로 판정 가능
+    # 7-7. 경고 사항 수집 (판정 보류 조건)
+    if not has_ocr_data:
+        warnings.append(
+            "등기부등본 OCR 데이터가 없어 권리관계(근저당, 압류 등) 검증이 완료되지 않았습니다."
+        )
+
+    if estimated_price is None:
+        warnings.append(
+            "시세 정보가 없어 담보인정비율 및 선순위채권비율 검증이 완료되지 않았습니다."
+        )
 
     # 8. 최종 판정
-    eligible = len(reasons) == 0
+    # - 미충족 사유가 있으면 → INELIGIBLE
+    # - 경고가 있으면 (시세/OCR 부재) → PENDING
+    # - 모두 충족하면 → ELIGIBLE
+    if len(reasons) > 0:
+        status = InsuranceStatusEnum.INELIGIBLE
+        eligible: bool | None = False
+    elif len(warnings) > 0:
+        status = InsuranceStatusEnum.PENDING
+        eligible = None  # 판정 보류
+    else:
+        status = InsuranceStatusEnum.ELIGIBLE
+        eligible = True
 
     # 9. 결과 생성
     analysis = InsuranceAnalysisDetail(
@@ -235,19 +256,23 @@ async def analyze_insurance_eligibility(
         prior_lien_ratio=round(prior_lien_ratio, 2) if prior_lien_ratio else None,
         collateral_ratio=round(collateral_ratio, 2) if collateral_ratio else None,
         is_violation_building=is_violation,
+        has_ocr_data=has_ocr_data,
         has_rights_infringement=has_rights_infringement,
         rights_infringement_details=rights_details,
     )
 
     logger.info(
-        "[INSURANCE] 가입 가능 여부 판정: nest=%s, eligible=%s, reasons=%d",
+        "[INSURANCE] 가입 가능 여부 판정: nest=%s, status=%s, reasons=%d, warnings=%d",
         nest_id,
-        eligible,
+        status.value,
         len(reasons),
+        len(warnings),
     )
 
     return InsuranceAnalysisData(
+        status=status,
         eligible=eligible,
         ineligible_reasons=reasons,
+        warnings=warnings,
         analysis=analysis,
     )
