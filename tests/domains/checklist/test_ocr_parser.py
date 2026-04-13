@@ -4,8 +4,11 @@ import pytest
 
 from app.domains.checklist.services.ocr_parser import (
     find_eulgu_section,
+    find_gapgu_section,
     extract_mortgage_amounts,
+    extract_tenant_deposit_amounts,
     detect_rights_infringement,
+    detect_rights_infringement_in_section,
     parse_ocr_for_insurance,
     parse_korean_amount,
     normalize_amount_string,
@@ -40,6 +43,32 @@ class TestFindEulguSection:
     def test_handles_empty_sections(self) -> None:
         assert find_eulgu_section({"sections": []}) is None
         assert find_eulgu_section({}) is None
+
+
+class TestFindGapguSection:
+    """갑구 섹션 찾기 테스트."""
+
+    def test_finds_gapgu_section(self) -> None:
+        ocr_data = {
+            "sections": [
+                {"section": {"name": "표제부"}},
+                {"section": {"name": "갑구(소유권에 관한 사항)"}},
+                {"section": {"name": "을구(소유권 이외의 권리에 관한 사항)"}},
+            ]
+        }
+        result = find_gapgu_section(ocr_data)
+        assert result is not None
+        assert "갑구" in result["section"]["name"]
+
+    def test_returns_none_when_no_gapgu(self) -> None:
+        ocr_data = {
+            "sections": [
+                {"section": {"name": "표제부"}},
+                {"section": {"name": "을구(소유권 이외의 권리에 관한 사항)"}},
+            ]
+        }
+        result = find_gapgu_section(ocr_data)
+        assert result is None
 
 
 class TestExtractMortgageAmounts:
@@ -106,6 +135,73 @@ class TestExtractMortgageAmounts:
         assert amounts == [100_000_000, 50_000_000]
 
 
+class TestExtractTenantDepositAmounts:
+    """주택임차권 보증금 추출 테스트."""
+
+    def test_extracts_tenant_deposit(self) -> None:
+        """주택임차권 보증금을 추출합니다."""
+        eulgu = {
+            "rows": [
+                {
+                    "row_status": "active",
+                    "data": {
+                        "등기목적": {"text_active": "주택임차권"},
+                        "권리자 및 기타사항": {
+                            "text_active": "임차보증금 금283,000,000원\n범위 3층 304호"
+                        },
+                    },
+                }
+            ]
+        }
+        amounts = extract_tenant_deposit_amounts(eulgu)
+        assert amounts == [283_000_000]
+
+    def test_ignores_canceled_tenant_deposit(self) -> None:
+        """말소된 주택임차권은 무시합니다."""
+        eulgu = {
+            "rows": [
+                {
+                    "row_status": "canceled",
+                    "data": {
+                        "등기목적": {"text_active": "주택임차권"},
+                        "권리자 및 기타사항": {
+                            "text_active": "임차보증금 금200,000,000원"
+                        },
+                    },
+                }
+            ]
+        }
+        amounts = extract_tenant_deposit_amounts(eulgu)
+        assert amounts == []
+
+    def test_extracts_multiple_tenant_deposits(self) -> None:
+        """여러 주택임차권 보증금을 추출합니다."""
+        eulgu = {
+            "rows": [
+                {
+                    "row_status": "active",
+                    "data": {
+                        "등기목적": {"text_active": "주택임차권"},
+                        "권리자 및 기타사항": {
+                            "text_active": "임차보증금 금100,000,000원"
+                        },
+                    },
+                },
+                {
+                    "row_status": "active",
+                    "data": {
+                        "등기목적": {"text_active": "임차권"},
+                        "권리자 및 기타사항": {
+                            "text_active": "임차보증금 금50,000,000원"
+                        },
+                    },
+                },
+            ]
+        }
+        amounts = extract_tenant_deposit_amounts(eulgu)
+        assert amounts == [100_000_000, 50_000_000]
+
+
 class TestDetectRightsInfringement:
     """권리침해 탐지 테스트."""
 
@@ -163,6 +259,7 @@ class TestParseOcrForInsurance:
         result = parse_ocr_for_insurance(None)
         assert result["has_ocr_data"] is False
         assert result["mortgage_total"] == 0
+        assert result["tenant_deposit_total"] == 0
 
     def test_parses_complete_data(self) -> None:
         ocr_data = {
@@ -190,6 +287,102 @@ class TestParseOcrForInsurance:
         result = parse_ocr_for_insurance(ocr_data)
         assert result["has_ocr_data"] is True
         assert result["mortgage_total"] == 100_000_000
+        assert result["has_rights_infringement"] is True
+        assert "가압류" in result["rights_infringement_details"]
+
+    def test_detects_rights_infringement_from_gapgu(self) -> None:
+        """갑구에서 권리침해를 탐지합니다."""
+        ocr_data = {
+            "sections": [
+                {
+                    "section": {"name": "갑구(소유권에 관한 사항)"},
+                    "rows": [
+                        {
+                            "row_status": "active",
+                            "data": {"등기목적": {"text_active": "강제경매개시결정"}},
+                        },
+                        {
+                            "row_status": "active",
+                            "data": {"등기목적": {"text_active": "압류"}},
+                        },
+                    ],
+                },
+                {
+                    "section": {"name": "을구(소유권 이외의 권리에 관한 사항)"},
+                    "rows": [],
+                },
+            ]
+        }
+        result = parse_ocr_for_insurance(ocr_data)
+        assert result["has_rights_infringement"] is True
+        assert "강제경매" in result["rights_infringement_details"]
+        assert "압류" in result["rights_infringement_details"]
+
+    def test_extracts_tenant_deposit_as_prior_lien(self) -> None:
+        """주택임차권 보증금을 선순위채권으로 추출합니다."""
+        ocr_data = {
+            "sections": [
+                {
+                    "section": {"name": "을구(소유권 이외의 권리에 관한 사항)"},
+                    "rows": [
+                        {
+                            "row_status": "active",
+                            "data": {
+                                "등기목적": {"text_active": "주택임차권"},
+                                "권리자 및 기타사항": {
+                                    "text_active": "임차보증금 금283,000,000원"
+                                },
+                            },
+                        },
+                    ],
+                }
+            ]
+        }
+        result = parse_ocr_for_insurance(ocr_data)
+        assert result["tenant_deposit_total"] == 283_000_000
+
+    def test_parses_gapgu_and_eulgu_together(self) -> None:
+        """갑구와 을구를 함께 분석합니다."""
+        ocr_data = {
+            "sections": [
+                {
+                    "section": {"name": "갑구(소유권에 관한 사항)"},
+                    "rows": [
+                        {
+                            "row_status": "active",
+                            "data": {"등기목적": {"text_active": "가압류"}},
+                        },
+                    ],
+                },
+                {
+                    "section": {"name": "을구(소유권 이외의 권리에 관한 사항)"},
+                    "rows": [
+                        {
+                            "row_status": "active",
+                            "data": {
+                                "등기목적": {"text_active": "근저당권설정"},
+                                "권리자 및 기타사항": {
+                                    "text_active": "채권최고액 금50,000,000원"
+                                },
+                            },
+                        },
+                        {
+                            "row_status": "active",
+                            "data": {
+                                "등기목적": {"text_active": "주택임차권"},
+                                "권리자 및 기타사항": {
+                                    "text_active": "임차보증금 금100,000,000원"
+                                },
+                            },
+                        },
+                    ],
+                },
+            ]
+        }
+        result = parse_ocr_for_insurance(ocr_data)
+        assert result["has_ocr_data"] is True
+        assert result["mortgage_total"] == 50_000_000
+        assert result["tenant_deposit_total"] == 100_000_000
         assert result["has_rights_infringement"] is True
         assert "가압류" in result["rights_infringement_details"]
 
