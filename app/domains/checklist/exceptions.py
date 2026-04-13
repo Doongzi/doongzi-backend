@@ -1,4 +1,6 @@
-from app.core.exceptions import NotFoundException
+import uuid
+
+from app.core.exceptions import BadRequestException, NotFoundException
 
 
 class ChecklistStatusNotFoundException(NotFoundException):
@@ -26,4 +28,26 @@ class FileNotFoundException(NotFoundException):
     """대상 파일을 찾을 수 없는 경우 발생합니다."""
 
     def __init__(self, detail: str = "파일을 찾을 수 없습니다."):
+        super().__init__(detail=detail)
+
+
+class PriceNotFoundException(NotFoundException):
+    """시세를 조회할 수 없는 경우 발생합니다."""
+
+    def __init__(
+        self, nest_id: uuid.UUID, detail: str = "시세를 조회할 수 없습니다."
+    ):
+        self.nest_id = nest_id
+        super().__init__(detail=detail)
+
+
+class MissingExclusiveAreaException(BadRequestException):
+    """전용면적이 누락된 경우 발생합니다."""
+
+    def __init__(
+        self,
+        nest_id: uuid.UUID,
+        detail: str = "전용면적 정보가 필요합니다. 둥지 정보를 수정해주세요.",
+    ):
+        self.nest_id = nest_id
         super().__init__(detail=detail)
