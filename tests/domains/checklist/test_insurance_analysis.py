@@ -14,6 +14,7 @@ from app.domains.checklist.schemas import (
     InsuranceAnalysisData,
     InsuranceAnalysisDetail,
 )
+from app.models.enums import InsuranceStatusEnum
 from app.domains.nest.exceptions import (
     NestNotFoundException,
     NestPermissionException,
@@ -40,13 +41,17 @@ def _url(nest_id: uuid.UUID) -> str:
 
 
 def _fake_insurance_data(
-    eligible: bool = True,
+    status: InsuranceStatusEnum = InsuranceStatusEnum.ELIGIBLE,
+    eligible: bool | None = True,
     reasons: list[IneligibleReasonData] | None = None,
+    warnings: list[str] | None = None,
 ) -> InsuranceAnalysisData:
     """테스트용 InsuranceAnalysisData를 생성합니다."""
     return InsuranceAnalysisData(
+        status=status,
         eligible=eligible,
         ineligible_reasons=reasons or [],
+        warnings=warnings or [],
         analysis=InsuranceAnalysisDetail(
             deposit=300_000_000,
             estimated_price=500_000_000,
@@ -56,6 +61,7 @@ def _fake_insurance_data(
             prior_lien_ratio=20.0,
             collateral_ratio=80.0,
             is_violation_building=False,
+            has_ocr_data=True,
             has_rights_infringement=False,
             rights_infringement_details=[],
         ),
@@ -69,9 +75,12 @@ def _fake_insurance_data(
 
 @pytest.mark.asyncio
 async def test_insurance_returns_200_eligible(client: AsyncClient) -> None:
-    """가입 가능한 경우 eligible=true를 반환합니다."""
+    """가입 가능한 경우 status=ELIGIBLE, eligible=true를 반환합니다."""
     nest_id = uuid.uuid4()
-    fake_result = _fake_insurance_data(eligible=True)
+    fake_result = _fake_insurance_data(
+        status=InsuranceStatusEnum.ELIGIBLE,
+        eligible=True,
+    )
 
     with patch(_SERVICE_PATH, new_callable=AsyncMock) as mock_svc:
         mock_svc.return_value = fake_result
@@ -83,13 +92,15 @@ async def test_insurance_returns_200_eligible(client: AsyncClient) -> None:
 
     assert response.status_code == 200
     data = response.json()["data"]
+    assert data["status"] == "ELIGIBLE"
     assert data["eligible"] is True
     assert data["ineligible_reasons"] == []
+    assert data["warnings"] == []
 
 
 @pytest.mark.asyncio
 async def test_insurance_returns_200_ineligible(client: AsyncClient) -> None:
-    """가입 불가능한 경우 eligible=false와 사유를 반환합니다."""
+    """가입 불가능한 경우 status=INELIGIBLE, eligible=false와 사유를 반환합니다."""
     nest_id = uuid.uuid4()
     reasons = [
         IneligibleReasonData(
@@ -97,7 +108,11 @@ async def test_insurance_returns_200_ineligible(client: AsyncClient) -> None:
             message="담보인정비율(95.0%)이 90%를 초과합니다.",
         )
     ]
-    fake_result = _fake_insurance_data(eligible=False, reasons=reasons)
+    fake_result = _fake_insurance_data(
+        status=InsuranceStatusEnum.INELIGIBLE,
+        eligible=False,
+        reasons=reasons,
+    )
 
     with patch(_SERVICE_PATH, new_callable=AsyncMock) as mock_svc:
         mock_svc.return_value = fake_result
@@ -109,16 +124,47 @@ async def test_insurance_returns_200_ineligible(client: AsyncClient) -> None:
 
     assert response.status_code == 200
     data = response.json()["data"]
+    assert data["status"] == "INELIGIBLE"
     assert data["eligible"] is False
     assert len(data["ineligible_reasons"]) == 1
     assert data["ineligible_reasons"][0]["code"] == "COLLATERAL_RATIO_EXCEEDED"
 
 
 @pytest.mark.asyncio
+async def test_insurance_returns_200_pending(client: AsyncClient) -> None:
+    """시세/OCR 부재 시 status=PENDING, eligible=null과 warnings를 반환합니다."""
+    nest_id = uuid.uuid4()
+    fake_result = _fake_insurance_data(
+        status=InsuranceStatusEnum.PENDING,
+        eligible=None,
+        warnings=[
+            "시세 정보가 없어 담보인정비율 및 선순위채권비율 검증이 완료되지 않았습니다."
+        ],
+    )
+
+    with patch(_SERVICE_PATH, new_callable=AsyncMock) as mock_svc:
+        mock_svc.return_value = fake_result
+        response = await client.post(
+            _url(nest_id),
+            headers=_auth_headers(),
+            json={},
+        )
+
+    assert response.status_code == 200
+    data = response.json()["data"]
+    assert data["status"] == "PENDING"
+    assert data["eligible"] is None
+    assert len(data["warnings"]) == 1
+
+
+@pytest.mark.asyncio
 async def test_insurance_with_senior_claim_amount(client: AsyncClient) -> None:
     """선순위 임차인 보증금을 포함한 요청이 정상 처리됩니다."""
     nest_id = uuid.uuid4()
-    fake_result = _fake_insurance_data(eligible=True)
+    fake_result = _fake_insurance_data(
+        status=InsuranceStatusEnum.ELIGIBLE,
+        eligible=True,
+    )
 
     with patch(_SERVICE_PATH, new_callable=AsyncMock) as mock_svc:
         mock_svc.return_value = fake_result
