@@ -200,6 +200,25 @@ RIGHTS_INFRINGEMENT_KEYWORDS = [
 ]
 
 
+def find_section_by_name(
+    ocr_data: dict[str, Any], keyword: str
+) -> dict[str, Any] | None:
+    """특정 키워드를 포함하는 섹션을 찾는다.
+
+    Args:
+        ocr_data: File.ocr_text의 JSON 데이터
+        keyword: 섹션 이름에 포함될 키워드 (예: "갑구", "을구")
+
+    Returns:
+        해당 섹션 dict 또는 None
+    """
+    for section in ocr_data.get("sections", []):
+        section_name = section.get("section", {}).get("name", "")
+        if keyword in section_name:
+            return section
+    return None
+
+
 def find_eulgu_section(ocr_data: dict[str, Any]) -> dict[str, Any] | None:
     """을구(소유권 이외의 권리에 관한 사항) 섹션을 찾는다.
 
@@ -209,11 +228,21 @@ def find_eulgu_section(ocr_data: dict[str, Any]) -> dict[str, Any] | None:
     Returns:
         을구 섹션 dict 또는 None
     """
-    for section in ocr_data.get("sections", []):
-        section_name = section.get("section", {}).get("name", "")
-        if "을구" in section_name:
-            return section
-    return None
+    return find_section_by_name(ocr_data, "을구")
+
+
+def find_gapgu_section(ocr_data: dict[str, Any]) -> dict[str, Any] | None:
+    """갑구(소유권에 관한 사항) 섹션을 찾는다.
+
+    경매, 압류, 가압류 등의 권리침해 사항은 갑구에 등기된다.
+
+    Args:
+        ocr_data: File.ocr_text의 JSON 데이터
+
+    Returns:
+        갑구 섹션 dict 또는 None
+    """
+    return find_section_by_name(ocr_data, "갑구")
 
 
 def extract_mortgage_amounts(eulgu_section: dict[str, Any]) -> list[int]:
@@ -260,18 +289,18 @@ def extract_mortgage_amounts(eulgu_section: dict[str, Any]) -> list[int]:
     return amounts
 
 
-def detect_rights_infringement(eulgu_section: dict[str, Any]) -> list[str]:
-    """활성화된 권리침해 항목을 탐지한다.
+def detect_rights_infringement_in_section(section: dict[str, Any]) -> list[str]:
+    """섹션에서 활성화된 권리침해 항목을 탐지한다.
 
     Args:
-        eulgu_section: 을구 섹션 데이터
+        section: 갑구 또는 을구 섹션 데이터
 
     Returns:
         탐지된 권리침해 키워드 목록 (경매, 압류 등)
     """
     infringements: list[str] = []
 
-    for row in eulgu_section.get("rows", []):
+    for row in section.get("rows", []):
         # 말소된 항목 제외
         if row.get("row_status") != "active":
             continue
@@ -285,8 +314,72 @@ def detect_rights_infringement(eulgu_section: dict[str, Any]) -> list[str]:
     return infringements
 
 
+def detect_rights_infringement(eulgu_section: dict[str, Any]) -> list[str]:
+    """을구에서 활성화된 권리침해 항목을 탐지한다. (하위 호환용)
+
+    Args:
+        eulgu_section: 을구 섹션 데이터
+
+    Returns:
+        탐지된 권리침해 키워드 목록 (경매, 압류 등)
+    """
+    return detect_rights_infringement_in_section(eulgu_section)
+
+
+# 임차보증금 추출 패턴
+TENANT_DEPOSIT_PATTERN = re.compile(r"임차보증금\s*금?\s*([\d,\s]+)\s*원")
+
+
+def extract_tenant_deposit_amounts(eulgu_section: dict[str, Any]) -> list[int]:
+    """활성화된 주택임차권의 임차보증금을 추출한다.
+
+    주택임차권등기는 임대인이 보증금을 반환하지 못했을 때 세입자가 설정하는 등기로,
+    선순위채권으로 취급해야 한다.
+
+    Args:
+        eulgu_section: 을구 섹션 데이터
+
+    Returns:
+        임차보증금 목록 (원 단위)
+    """
+    amounts: list[int] = []
+
+    for row in eulgu_section.get("rows", []):
+        # 말소된 항목 제외
+        if row.get("row_status") != "active":
+            continue
+
+        # 등기목적에서 주택임차권 확인
+        purpose = row.get("data", {}).get("등기목적", {}).get("text_active", "")
+        if "주택임차권" not in purpose and "임차권" not in purpose:
+            continue
+
+        # 권리자 및 기타사항에서 임차보증금 추출
+        details = (
+            row.get("data", {}).get("권리자 및 기타사항", {}).get("text_active", "")
+        )
+
+        match = TENANT_DEPOSIT_PATTERN.search(details)
+        if match:
+            amount = normalize_amount_string(match.group(1))
+            if amount:
+                amounts.append(amount)
+
+    return amounts
+
+
 def parse_ocr_for_insurance(ocr_data: dict[str, Any] | None) -> dict[str, Any]:
     """보증보험 판정을 위한 OCR 데이터 파싱.
+
+    갑구와 을구를 모두 분석하여 권리침해 및 선순위채권을 추출한다.
+
+    갑구(소유권에 관한 사항):
+        - 경매, 압류, 가압류, 가처분, 가등기 등 권리침해 탐지
+
+    을구(소유권 이외의 권리에 관한 사항):
+        - 근저당 채권최고액 추출
+        - 주택임차권 보증금 추출 (선순위 임차인)
+        - 권리침해 탐지
 
     Args:
         ocr_data: File.ocr_text의 JSON 데이터
@@ -295,6 +388,7 @@ def parse_ocr_for_insurance(ocr_data: dict[str, Any] | None) -> dict[str, Any]:
         {
             "has_ocr_data": bool,
             "mortgage_total": int,  # 근저당 채권최고액 합계
+            "tenant_deposit_total": int,  # 주택임차권 보증금 합계
             "has_rights_infringement": bool,
             "rights_infringement_details": list[str],
         }
@@ -303,25 +397,44 @@ def parse_ocr_for_insurance(ocr_data: dict[str, Any] | None) -> dict[str, Any]:
         return {
             "has_ocr_data": False,
             "mortgage_total": 0,
+            "tenant_deposit_total": 0,
             "has_rights_infringement": False,
             "rights_infringement_details": [],
         }
 
+    gapgu = find_gapgu_section(ocr_data)
     eulgu = find_eulgu_section(ocr_data)
-    if not eulgu:
+
+    # 갑구와 을구 모두 없으면 OCR 데이터는 있지만 권리 정보 없음
+    if not gapgu and not eulgu:
         return {
             "has_ocr_data": True,
             "mortgage_total": 0,
+            "tenant_deposit_total": 0,
             "has_rights_infringement": False,
             "rights_infringement_details": [],
         }
 
-    mortgage_amounts = extract_mortgage_amounts(eulgu)
-    infringements = detect_rights_infringement(eulgu)
+    # 근저당 추출 (을구)
+    mortgage_amounts: list[int] = []
+    tenant_deposits: list[int] = []
+    if eulgu:
+        mortgage_amounts = extract_mortgage_amounts(eulgu)
+        tenant_deposits = extract_tenant_deposit_amounts(eulgu)
+
+    # 권리침해 탐지 (갑구 + 을구 모두 검사)
+    infringements: list[str] = []
+    if gapgu:
+        infringements.extend(detect_rights_infringement_in_section(gapgu))
+    if eulgu:
+        for item in detect_rights_infringement_in_section(eulgu):
+            if item not in infringements:
+                infringements.append(item)
 
     return {
         "has_ocr_data": True,
         "mortgage_total": sum(mortgage_amounts),
+        "tenant_deposit_total": sum(tenant_deposits),
         "has_rights_infringement": len(infringements) > 0,
         "rights_infringement_details": infringements,
     }

@@ -214,12 +214,16 @@ async def analyze_insurance_eligibility(
     ocr_result = parse_ocr_for_insurance(ocr_data)
     has_ocr_data = ocr_result["has_ocr_data"]
     mortgage_total = ocr_result["mortgage_total"]
+    tenant_deposit_total = ocr_result.get("tenant_deposit_total", 0)
     has_rights_infringement = ocr_result["has_rights_infringement"]
     rights_details = ocr_result["rights_infringement_details"]
 
-    # 6. 선순위채권 합계 (근저당 + 다가구 선순위 임차인)
+    # 6. 선순위채권 합계 (근저당 + OCR에서 추출한 임차권등기 + 다가구 선순위 임차인)
+    # - mortgage_total: 을구 근저당 채권최고액
+    # - tenant_deposit_total: 을구 주택임차권 보증금 (임차권등기명령)
+    # - senior_claim_amount: 다가구 선순위 임차인 (사용자 입력)
     senior_tenant = senior_claim_amount or 0
-    prior_lien_total = mortgage_total + senior_tenant
+    prior_lien_total = mortgage_total + tenant_deposit_total + senior_tenant
 
     # 7. 비율 계산
     prior_lien_ratio: float | None = None
