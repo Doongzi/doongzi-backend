@@ -62,6 +62,14 @@ class RiskLevelEnum(KoreanEnum):
     CRITICAL = ("CRITICAL", "심각")
 
 
+class InsuranceStatusEnum(KoreanEnum):
+    """보증보험 가입 가능 여부 판정 상태."""
+
+    ELIGIBLE = ("ELIGIBLE", "가입 가능")
+    INELIGIBLE = ("INELIGIBLE", "가입 불가")
+    PENDING = ("PENDING", "판정 보류")
+
+
 class UserRoleEnum(KoreanEnum):
     USER = ("USER", "일반 사용자")
     ADMIN = ("ADMIN", "관리자")
