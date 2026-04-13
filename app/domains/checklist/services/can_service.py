@@ -18,6 +18,7 @@ import logging
 import uuid
 
 import httpx
+from redis.asyncio import Redis
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import joinedload
 from sqlalchemy import select
@@ -160,6 +161,7 @@ async def analyze_underwater_risk(
     http_client: httpx.AsyncClient,
     nest_id: uuid.UUID,
     user_id: uuid.UUID,
+    redis: Redis,
     senior_claim_amount: int | None = None,
 ) -> RiskAnalysisData:
     """깡통전세 위험도를 분석한다.
@@ -179,6 +181,8 @@ async def analyze_underwater_risk(
         NestPermissionException: 권한이 없는 경우
         PriceNotFoundException: 시세를 조회할 수 없는 경우
         MissingExclusiveAreaException: 전용면적이 없는 경우 (집합건물)
+        RiskCooldownException: 같은 둥지에 30분 내 재요청한 경우
+        RiskUserRateLimitException: 유저의 시간당 요청 횟수 초과 (10회)
     """
     # NOTE: 순환 참조(circular import) 회피를 위해 함수 내부에서 import
     # - checklist.exceptions는 이 모듈을 참조할 수 있음
@@ -186,6 +190,8 @@ async def analyze_underwater_risk(
     from app.domains.checklist.exceptions import (
         MissingExclusiveAreaException,
         PriceNotFoundException,
+        RiskCooldownException,
+        RiskUserRateLimitException,
     )
     from app.domains.nest.exceptions import (
         NestNotFoundException,
@@ -204,6 +210,22 @@ async def analyze_underwater_risk(
 
     if nest.user_id != user_id:
         raise NestPermissionException()
+
+    # 같은 둥지 30분 쿨다운 (Redis) — SET NX EX로 원자적 처리 (TOCTOU 방지)
+    cooldown_key = f"risk:cooldown:nest:{nest_id}"
+    is_new = await redis.set(cooldown_key, 1, nx=True, ex=1800)
+    if not is_new:
+        raise RiskCooldownException()
+
+    # 유저당 1시간 10회 rate limit (Redis)
+    rate_key = f"risk:rate:user:{user_id}"
+    current = await redis.get(rate_key)
+    if current is not None and int(current) >= 10:
+        raise RiskUserRateLimitException()
+
+    count = await redis.incr(rate_key)
+    if count == 1:
+        await redis.expire(rate_key, 3600)
 
     # 2. 주택 유형 확인
     property_type = nest.property_type.code
