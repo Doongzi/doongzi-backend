@@ -1,10 +1,14 @@
 """OCR 파서 단위 테스트."""
 
+import pytest
+
 from app.domains.checklist.services.ocr_parser import (
     find_eulgu_section,
     extract_mortgage_amounts,
     detect_rights_infringement,
     parse_ocr_for_insurance,
+    parse_korean_amount,
+    normalize_amount_string,
 )
 
 
@@ -188,3 +192,104 @@ class TestParseOcrForInsurance:
         assert result["mortgage_total"] == 100_000_000
         assert result["has_rights_infringement"] is True
         assert "가압류" in result["rights_infringement_details"]
+
+
+class TestParseKoreanAmount:
+    """한글 금액 파싱 테스트."""
+
+    @pytest.mark.parametrize(
+        "text,expected",
+        [
+            ("1억", 100_000_000),
+            ("1억2천만", 120_000_000),
+            ("1억2000만", 120_000_000),
+            ("일억이천만", 120_000_000),
+            ("5천만", 50_000_000),
+            ("3억5천만", 350_000_000),
+            ("120000000", 120_000_000),
+            ("1,200,000", 1_200_000),
+        ],
+    )
+    def test_parses_various_formats(self, text: str, expected: int) -> None:
+        result = parse_korean_amount(text)
+        assert result == expected
+
+    def test_returns_none_for_empty(self) -> None:
+        assert parse_korean_amount("") is None
+        assert parse_korean_amount(None) is None  # type: ignore
+
+
+class TestNormalizeAmountString:
+    """금액 문자열 정규화 테스트."""
+
+    @pytest.mark.parametrize(
+        "text,expected",
+        [
+            ("120,000,000", 120_000_000),
+            ("120000000", 120_000_000),
+            ("120 000 000", 120_000_000),
+            ("1억2천만", 120_000_000),
+            ("금1억2천만원", 120_000_000),  # 금, 원은 파서가 무시
+        ],
+    )
+    def test_normalizes_various_formats(self, text: str, expected: int | None) -> None:
+        result = normalize_amount_string(text)
+        assert result == expected
+
+
+class TestExtractMortgageAmountsKorean:
+    """한글 금액 추출 테스트."""
+
+    def test_extracts_korean_amount(self) -> None:
+        """한글 금액 표기를 파싱합니다."""
+        eulgu = {
+            "rows": [
+                {
+                    "row_status": "active",
+                    "data": {
+                        "등기목적": {"text_active": "근저당권설정"},
+                        "권리자 및 기타사항": {
+                            "text_active": "채권최고액 금1억2천만원"
+                        },
+                    },
+                }
+            ]
+        }
+        amounts = extract_mortgage_amounts(eulgu)
+        assert amounts == [120_000_000]
+
+    def test_extracts_mixed_format(self) -> None:
+        """숫자+한글 혼합 표기를 파싱합니다."""
+        eulgu = {
+            "rows": [
+                {
+                    "row_status": "active",
+                    "data": {
+                        "등기목적": {"text_active": "근저당권설정"},
+                        "권리자 및 기타사항": {
+                            "text_active": "채권최고액 금3억5000만원"
+                        },
+                    },
+                }
+            ]
+        }
+        amounts = extract_mortgage_amounts(eulgu)
+        assert amounts == [350_000_000]
+
+    def test_extracts_with_spaces(self) -> None:
+        """공백이 포함된 금액을 파싱합니다."""
+        eulgu = {
+            "rows": [
+                {
+                    "row_status": "active",
+                    "data": {
+                        "등기목적": {"text_active": "근저당권설정"},
+                        "권리자 및 기타사항": {
+                            "text_active": "채권최고액 금 120,000,000 원"
+                        },
+                    },
+                }
+            ]
+        }
+        amounts = extract_mortgage_amounts(eulgu)
+        assert amounts == [120_000_000]
