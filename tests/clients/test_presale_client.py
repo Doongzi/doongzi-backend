@@ -13,6 +13,8 @@ from pathlib import Path
 import httpx
 import pytest
 
+import dataclasses
+
 from tests.clients.conftest import (
     EnrichedPriceQuery,
     HousingType,
@@ -465,10 +467,11 @@ class TestDoFetch:
         self, mock_client: PresaleClient, base_query: EnrichedPriceQuery
     ):
         """지역코드 변환 실패."""
-        # 잘못된 시군구 코드로 수정
-        base_query.address.sigungu_code = "99999"
+        # 잘못된 시군구 코드로 수정 (frozen dataclass이므로 replace 사용)
+        new_address = dataclasses.replace(base_query.address, sigungu_code="99999")
+        query = dataclasses.replace(base_query, address=new_address)
 
-        result = await mock_client._do_fetch(base_query)
+        result = await mock_client._do_fetch(query)
 
         assert result is None
 
@@ -477,10 +480,13 @@ class TestDoFetch:
         self, mock_client: PresaleClient, base_query: EnrichedPriceQuery
     ):
         """건물명 미매칭."""
-        # 존재하지 않는 건물명으로 수정
-        base_query.address.building_name = "존재하지않는건물"
+        # 존재하지 않는 건물명으로 수정 (frozen dataclass이므로 replace 사용)
+        new_address = dataclasses.replace(
+            base_query.address, building_name="존재하지않는건물"
+        )
+        query = dataclasses.replace(base_query, address=new_address)
 
-        result = await mock_client._do_fetch(base_query)
+        result = await mock_client._do_fetch(query)
 
         assert result is None
 
