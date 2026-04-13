@@ -68,6 +68,13 @@ class PropertyTypeNotFoundException(NotFoundException):
 
 
 # ==== 409 Conflict ====
+class NestDuplicateAddressException(ConflictException):
+    """동일 사용자가 이미 같은 도로명 주소로 활성 둥지를 보유한 경우 발생합니다."""
+
+    def __init__(self, detail: str = "이미 동일한 주소의 둥지가 존재합니다."):
+        super().__init__(detail=detail)
+
+
 class NestChecklistAlreadyInitializedException(ConflictException):
     """
     체크리스트 초기화 시 해당 둥지에 이미 초기화된 체크리스트가 존재할 때 발생합니다.
