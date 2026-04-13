@@ -163,6 +163,7 @@ def normalize_amount_string(text: str) -> int | None:
     - 숫자형: "120,000,000", "120000000", "120 000 000"
     - 한글형: "1억2천만", "일억이천만원"
     - 혼합형: "1억 2000만"
+    - 접두/접미사 포함: "금1억2천만원"
 
     Args:
         text: 금액 문자열
@@ -175,6 +176,9 @@ def normalize_amount_string(text: str) -> int | None:
 
     # 공백, 쉼표 정리
     cleaned = text.replace(" ", "").replace(",", "")
+
+    # "금", "원" 접두/접미사 제거 (OCR 데이터에서 자주 포함됨)
+    cleaned = cleaned.lstrip("금").rstrip("원")
 
     # 순수 숫자면 바로 반환
     if cleaned.isdigit():
