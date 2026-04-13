@@ -11,7 +11,6 @@ from app.models.enums import (
     StageEnum,
     TaskStatusEnum,
     InsuranceStatusEnum,
-    PriorityEnum,
     RiskLevelEnum,
 )
 
