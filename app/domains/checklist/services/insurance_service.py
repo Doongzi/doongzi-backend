@@ -17,6 +17,7 @@ import uuid
 from typing import Any
 
 import httpx
+from redis.asyncio import Redis
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import joinedload
@@ -27,6 +28,10 @@ from app.domains.checklist.schemas import (
     InsuranceAnalysisDetail,
 )
 from app.domains.checklist.services.ocr_parser import parse_ocr_for_insurance
+from app.domains.checklist.exceptions import (
+    InsuranceCooldownException,
+    InsuranceUserRateLimitException,
+)
 from app.domains.nest.exceptions import NestNotFoundException, NestPermissionException
 from app.domains.price.address import ResolvedAddress
 from app.domains.price.enums import HousingType
@@ -105,6 +110,7 @@ async def analyze_insurance_eligibility(
     db: AsyncSession,
     nest_id: uuid.UUID,
     user_id: uuid.UUID,
+    redis: Redis,
     http_client: httpx.AsyncClient | None = None,
     senior_claim_amount: int | None = None,
 ) -> InsuranceAnalysisData:
@@ -123,6 +129,8 @@ async def analyze_insurance_eligibility(
     Raises:
         NestNotFoundException: 둥지를 찾을 수 없는 경우
         NestPermissionException: 권한이 없는 경우
+        InsuranceCooldownException: 같은 둥지에 30분 내 재요청한 경우
+        InsuranceUserRateLimitException: 유저의 시간당 요청 횟수 초과 (10회)
     """
     # 1. Nest 조회
     stmt = (
@@ -136,6 +144,22 @@ async def analyze_insurance_eligibility(
 
     if nest.user_id != user_id:
         raise NestPermissionException()
+
+    # 같은 둥지 30분 쿨다운 (Redis) — SET NX EX로 원자적 처리 (TOCTOU 방지)
+    cooldown_key = f"insurance:cooldown:nest:{nest_id}"
+    is_new = await redis.set(cooldown_key, 1, nx=True, ex=1800)
+    if not is_new:
+        raise InsuranceCooldownException()
+
+    # 유저당 1시간 10회 rate limit (Redis)
+    rate_key = f"insurance:rate:user:{user_id}"
+    current = await redis.get(rate_key)
+    if current is not None and int(current) >= 10:
+        raise InsuranceUserRateLimitException()
+
+    count = await redis.incr(rate_key)
+    if count == 1:
+        await redis.expire(rate_key, 3600)
 
     # 2. 기본 정보 추출
     deposit = nest.deposit
