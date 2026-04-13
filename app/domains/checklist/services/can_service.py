@@ -211,7 +211,7 @@ async def analyze_underwater_risk(
     is_dagagu = _is_dagagu(property_type)
 
     # 3. 전용면적 확인 (다가구/단독 제외)
-    exclusive_area = getattr(nest, "exclusive_area", None)
+    exclusive_area = nest.exclusive_area
     if exclusive_area is None and property_type not in (
         PropertyTypeEnum.DAGAGU,
         PropertyTypeEnum.DETACHED,
