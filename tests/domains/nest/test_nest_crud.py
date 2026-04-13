@@ -606,5 +606,3 @@ async def test_create_nest_duplicate_address_returns_409(client: AsyncClient):
     )
 
     assert resp.status_code == status.HTTP_409_CONFLICT
-
-
