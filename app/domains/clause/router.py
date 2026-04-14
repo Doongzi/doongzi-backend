@@ -51,8 +51,6 @@ async def analyze_clauses_endpoint(
         NestNotFoundException(404): 대상 둥지를 찾을 수 없는 경우
         NestPermissionException(403): 요청 사용자가 둥지 소유자가 아닌 경우
         ClauseUserRateLimitException(429): 유저의 1시간 요청 횟수(10회) 초과
-        InternalServerErrorException(500): Celery dispatch 실패
-
     Description:
         - 특약 문장 1개당 ClauseTask(PENDING) 1개 생성 후 clause-worker에 발행합니다.
         - 유저당 1시간 10회 rate limit을 적용합니다. (Redis)
@@ -106,10 +104,18 @@ async def get_clause_task_endpoint(
         - PENDING/PROCESSING이면 status만 반환, SUCCESS이면 analysis 결과도 함께 반환합니다.
         - 프론트는 SUCCESS 또는 FAILED가 될 때까지 폴링합니다.
     """
-    # worker 완료 체크 + LLM 처리
-    task = await poll_and_process(db=db, clause_task_id=taskId)
+    # 권한 검증 먼저 (LLM 호출 전 403 차단)
+    await get_clause_task(
+        db=db,
+        nest_id=nestId,
+        user_id=user_id,
+        clause_task_id=taskId,
+    )
 
-    # 최신 상태 조회 (analysis 포함)
+    # worker 완료 체크 + LLM 처리
+    await poll_and_process(db=db, clause_task_id=taskId)
+
+    # 최신 상태 재조회 (analysis 포함)
     task = await get_clause_task(
         db=db,
         nest_id=nestId,

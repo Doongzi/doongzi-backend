@@ -68,7 +68,6 @@ async def analyze_clauses(
         - NestNotFoundException(404)
         - NestPermissionException(403)
         - ClauseUserRateLimitException(429): 유저의 1시간 요청 횟수(10회) 초과
-        - InternalServerErrorException(500): Celery dispatch 실패
     """
     nest = await db.get(Nest, nest_id)
     if not nest:
@@ -98,7 +97,7 @@ async def analyze_clauses(
     for task in tasks:
         await db.refresh(task)
 
-    # Celery task 발행
+    # Celery task 발행 (실패한 task는 FAILED로 마킹 후 계속 진행)
     for task in tasks:
         try:
             celery_result = celery_app.send_task(
@@ -107,13 +106,10 @@ async def analyze_clauses(
                 queue="clause",
             )
             task.celery_task_id = celery_result.id
-        except Exception as exc:
+        except Exception:
             task.status = TaskStatusEnum.FAILED
             task.error_code = ClauseErrorCodeEnum.DISPATCH_FAILED
             logger.exception("clause dispatch failed: task_id=%s", task.id)
-            raise InternalServerErrorException(
-                "독소조항 분석 작업 생성에 실패했습니다."
-            ) from exc
 
     await db.commit()
     return tasks
@@ -215,7 +211,15 @@ async def _call_llm_and_save(
         "주의": ClauseStatusEnum.CAUTION,
         "정상": ClauseStatusEnum.NORMAL,
     }
-    status = _STATUS_MAP.get(output.get("status", ""), ClauseStatusEnum.NORMAL)
+    raw_status = output.get("status", "").strip()
+    status = _STATUS_MAP.get(raw_status)
+    if status is None:
+        logger.warning(
+            "clause LLM returned unknown status=%r, task_id=%s",
+            raw_status,
+            task.id,
+        )
+        status = ClauseStatusEnum.CAUTION
 
     analysis = ClauseAnalysis(
         task_id=task.id,
