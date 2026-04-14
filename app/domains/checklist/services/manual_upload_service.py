@@ -40,7 +40,7 @@ logger = logging.getLogger("checklist.manual_upload.service")
 
 MANUAL_UPLOAD_KEY_PREFIX = "manual-uploads"
 MANUAL_UPLOAD_CONTENT_TYPE = "application/pdf"
-MANUAL_UPLOAD_MAX_BYTES = 20 * 1024 * 1024  # 20MB
+MANUAL_UPLOAD_MAX_BYTES = 10 * 1024 * 1024  # 10MB
 MANUAL_UPLOAD_MAGIC_BYTES = b"%PDF-"
 SUPPORTED_DOCUMENT_TYPES = {DocumentTypeEnum.REGISTRY, DocumentTypeEnum.LEDGER}
 
@@ -172,7 +172,7 @@ def _verify_uploaded_object(s3_key: str) -> None:
     업로드된 S3 오브젝트의 크기·ContentType·매직바이트를 검증합니다.
 
     Exception:
-        - ManualUploadFileTooLargeException(400): ContentLength가 20MB 초과
+        - ManualUploadFileTooLargeException(400): ContentLength가 10MB 초과
         - ManualUploadInvalidContentTypeException(400): ContentType이 application/pdf 아님
         - ManualUploadInvalidPdfException(400): 앞 5바이트가 `%PDF-`가 아님
     """
