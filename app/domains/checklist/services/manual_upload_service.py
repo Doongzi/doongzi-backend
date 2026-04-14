@@ -45,7 +45,9 @@ MANUAL_UPLOAD_MAGIC_BYTES = b"%PDF-"
 SUPPORTED_DOCUMENT_TYPES = {DocumentTypeEnum.REGISTRY, DocumentTypeEnum.LEDGER}
 
 
-def _build_expected_prefix(user_id: uuid.UUID, nest_id: uuid.UUID, doc_type: DocumentTypeEnum) -> str:
+def _build_expected_prefix(
+    user_id: uuid.UUID, nest_id: uuid.UUID, doc_type: DocumentTypeEnum
+) -> str:
     """
     수동 업로드 S3 키의 허용 prefix를 생성합니다.
 
@@ -159,7 +161,7 @@ def _verify_s3_key_ownership(
         )
         raise ManualUploadPathMismatchException()
     # prefix 이후 segment에 '/' 또는 '..'가 있으면 차단
-    tail = s3_key[len(expected_prefix):]
+    tail = s3_key[len(expected_prefix) :]
     if "/" in tail or ".." in tail or not tail.endswith(".pdf"):
         logger.warning("Manual upload path mismatch (tail): s3_key=%s", s3_key)
         raise ManualUploadPathMismatchException()
