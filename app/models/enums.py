@@ -116,4 +116,5 @@ class ClauseErrorCodeEnum(KoreanEnum):
     DISPATCH_FAILED = ("DISPATCH_FAILED", "분석 태스크 전송 실패")
     ANALYSIS_FAILED = ("ANALYSIS_FAILED", "분석 처리 실패")
     SAVE_FAILED = ("SAVE_FAILED", "분석 결과 저장 실패")
+    RESULT_EXPIRED = ("RESULT_EXPIRED", "분석 결과 만료")
     UNKNOWN = ("UNKNOWN", "알 수 없는 오류")

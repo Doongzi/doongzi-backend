@@ -19,6 +19,7 @@
 import json
 import logging
 import uuid
+from datetime import UTC, datetime, timedelta
 
 import openai
 from celery.result import AsyncResult
@@ -145,6 +146,19 @@ async def poll_and_process(
         return task
 
     celery_result = AsyncResult(task.celery_task_id, app=celery_app)
+
+    # result_expires(1시간) 이후 Celery 결과가 삭제되면 ready()가 영원히 False를 반환함.
+    # PROCESSING 상태에서 Celery가 PENDING으로 보이고 1시간 이상 경과했으면 만료로 판단.
+    if (
+        celery_result.state == "PENDING"
+        and task.status == TaskStatusEnum.PROCESSING
+        and datetime.now(UTC) - task.updated_at > timedelta(hours=1)
+    ):
+        task.status = TaskStatusEnum.FAILED
+        task.error_code = ClauseErrorCodeEnum.RESULT_EXPIRED
+        await db.commit()
+        logger.warning("clause task stuck (result expired): task_id=%s", task.id)
+        return task
 
     if not celery_result.ready():
         task.status = TaskStatusEnum.PROCESSING
