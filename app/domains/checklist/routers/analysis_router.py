@@ -419,7 +419,7 @@ async def complete_registry_manual_upload(
         NestNotFoundException(404): 대상 둥지를 찾을 수 없는 경우
         NestPermissionException(403): 요청 사용자가 둥지 소유자가 아닌 경우
         ManualUploadPathMismatchException(400): s3_key가 예상 prefix 밖
-        ManualUploadFileTooLargeException(400): 파일 크기가 20MB 초과
+        ManualUploadFileTooLargeException(400): 파일 크기가 10MB 초과
         ManualUploadInvalidContentTypeException(400): Content-Type이 application/pdf가 아님
         ManualUploadInvalidPdfException(400): PDF 매직바이트 검증 실패
 
@@ -514,7 +514,7 @@ async def complete_ledger_manual_upload(
         NestNotFoundException(404): 대상 둥지를 찾을 수 없는 경우
         NestPermissionException(403): 요청 사용자가 둥지 소유자가 아닌 경우
         ManualUploadPathMismatchException(400): s3_key가 예상 prefix 밖
-        ManualUploadFileTooLargeException(400): 파일 크기가 20MB 초과
+        ManualUploadFileTooLargeException(400): 파일 크기가 10MB 초과
         ManualUploadInvalidContentTypeException(400): Content-Type이 application/pdf가 아님
         ManualUploadInvalidPdfException(400): PDF 매직바이트 검증 실패
 

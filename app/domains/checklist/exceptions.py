@@ -103,7 +103,7 @@ class ManualUploadPathMismatchException(BadRequestException):
 class ManualUploadFileTooLargeException(BadRequestException):
     """업로드된 파일이 허용 크기를 초과한 경우 발생합니다."""
 
-    def __init__(self, detail: str = "파일 크기는 20MB 이하여야 합니다."):
+    def __init__(self, detail: str = "파일 크기는 10MB 이하여야 합니다."):
         super().__init__(detail=detail)
 
 
