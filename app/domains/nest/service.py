@@ -526,7 +526,13 @@ async def update_nest(
 
     await db.commit()
     await db.refresh(nest, attribute_names=["property_type"])
-    return _to_nest_data(nest)
+
+    issuance_map = await _build_issuance_map_for_nests(
+        db,
+        [nest.id],
+        include_file_url=True,
+    )
+    return _to_nest_data(nest, issuance_map.get(nest.id), include_file_url=True)
 
 
 async def delete_nest(db: AsyncSession, nest_id: uuid.UUID, user_id: uuid.UUID) -> None:
