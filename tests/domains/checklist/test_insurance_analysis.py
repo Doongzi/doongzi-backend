@@ -1,4 +1,12 @@
-"""보증보험 가입 가능 여부 판정 API 단위 테스트."""
+"""보증보험 가입 가능 여부 판정 API 단위 테스트.
+
+테스트 실행 법 :
+ make up         
+docker compose --env-file .env.local \
+    -f deploy/docker-compose.yml -f deploy/docker-compose.local.yml \
+    exec app pytest tests/domains/checklist/test_insurance_analysis.py -v
+
+"""
 
 from __future__ import annotations
 

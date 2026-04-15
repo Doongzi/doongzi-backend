@@ -1,6 +1,14 @@
 """깡통전세 위험도 분석 API 단위 테스트.
 
 서비스 레이어를 모킹하여 라우터 동작을 검증합니다.
+
+테스트 실행 법 : 
+```
+make up
+docker compose --env-file .env.local \
+  -f deploy/docker-compose.yml -f deploy/docker-compose.local.yml \
+  exec app pytest tests/domains/checklist/test_risk_analysis.py -v
+```
 """
 
 from __future__ import annotations

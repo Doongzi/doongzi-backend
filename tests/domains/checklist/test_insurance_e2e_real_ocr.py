@@ -13,6 +13,14 @@ Note:
 
     로컬 테스트 실행 시 아래 파일이 프로젝트 루트에 있어야 합니다:
     - 2.서울특별시_중구_황학동_1572_동광팰리스_제3층_제304호.json
+
+테스트 실행법:
+make up
+make migrate
+
+docker compose --env-file .env.local \
+    -f deploy/docker-compose.yml -f deploy/docker-compose.local.yml \
+    exec app pytest tests/domains/checklist/test_insurance_e2e_real_ocr.py -v -o addopts=""
 """
 
 from __future__ import annotations
