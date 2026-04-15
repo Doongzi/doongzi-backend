@@ -11,6 +11,7 @@ from app.core.config import get_settings
 from app.core.s3 import generate_presigned_url
 from app.domains.nest.exceptions import (
     NestChecklistAlreadyInitializedException,
+    NestDuplicateAddressException,
     NestNotFoundException,
     NestPermissionException,
     PropertyTypeNotFoundException,
@@ -412,14 +413,32 @@ async def create_nest(
 
     Exception:
         PropertyTypeNotFoundException(404): 주택유형 시드 데이터 없음
+        NestDuplicateAddressException(409): 동일 사용자의 활성 둥지 중 같은 도로명 주소 + 상세 주소가 이미 존재
 
     Description:
-        1. 프론트에서 확정된 property_type으로 PropertyType 테이블의 type_id 조회
-        2. Nest INSERT
-        3. 체크리스트 초기화 (주택유형에 매핑된 ChecklistStatus 생성)
-        4. commit (한 트랜잭션)
-        5. Celery 건축물대장 PDF 발급 dispatch (fire-and-forget)
+        1. 동일 사용자의 활성 둥지 중 같은 도로명 주소 + 상세 주소 중복 여부 검증
+        2. 프론트에서 확정된 property_type으로 PropertyType 테이블의 type_id 조회
+        3. Nest INSERT
+        4. 체크리스트 초기화 (주택유형에 매핑된 ChecklistStatus 생성)
+        5. commit (한 트랜잭션)
+        6. Celery 건축물대장 PDF 발급 dispatch (fire-and-forget)
     """
+    detail_cond = (
+        Nest.address_detail.is_(None)
+        if payload.address_detail is None
+        else Nest.address_detail == payload.address_detail
+    )
+    duplicate = await db.execute(
+        select(Nest.id).where(
+            Nest.user_id == user_id,
+            Nest.address_road == payload.address_road,
+            detail_cond,
+            Nest.deleted_at.is_(None),
+        )
+    )
+    if duplicate.scalar_one_or_none() is not None:
+        raise NestDuplicateAddressException()
+
     type_id = await _get_property_type_id(db, payload.property_type)
 
     nest = Nest(
@@ -452,7 +471,15 @@ async def create_nest(
     try:
         from app.domains.checklist.services.issuance_service import request_issuance
 
-        await request_issuance(db, nest.id, user_id, DocumentTypeEnum.LEDGER)
+        from app.models.enums import IssuanceTriggeredByEnum
+
+        await request_issuance(
+            db,
+            nest.id,
+            user_id,
+            DocumentTypeEnum.LEDGER,
+            triggered_by=IssuanceTriggeredByEnum.AUTO,
+        )
     except Exception:
         logger.exception("건축물대장 발급 dispatch 실패: nest_id=%s", nest.id)
 
@@ -499,7 +526,13 @@ async def update_nest(
 
     await db.commit()
     await db.refresh(nest, attribute_names=["property_type"])
-    return _to_nest_data(nest)
+
+    issuance_map = await _build_issuance_map_for_nests(
+        db,
+        [nest.id],
+        include_file_url=True,
+    )
+    return _to_nest_data(nest, issuance_map.get(nest.id), include_file_url=True)
 
 
 async def delete_nest(db: AsyncSession, nest_id: uuid.UUID, user_id: uuid.UUID) -> None:

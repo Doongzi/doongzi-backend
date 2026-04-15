@@ -348,10 +348,16 @@ async def test_delete_nest_forbidden(client: AsyncClient):
 # ---------------------------------------------------------------------------
 
 
-def _mock_db_for_create(property_type: PropertyTypeEnum = PropertyTypeEnum.APARTMENT):
+def _mock_db_for_create(
+    property_type: PropertyTypeEnum = PropertyTypeEnum.APARTMENT,
+    duplicate_nest=None,
+):
     """create_nest용 DB mock 생성.
 
-    _get_property_type_id의 execute → scalar_one_or_none = 1 을 반환하고,
+    execute 호출 순서:
+        1. 중복 주소 검증 쿼리 → scalar_one_or_none = duplicate_nest (기본 None)
+        2. _get_property_type_id 쿼리  → scalar_one_or_none = 1
+
     flush side_effect로 id·created_at 세팅,
     refresh side_effect로 nest.property_type을 세팅합니다.
 
@@ -360,9 +366,13 @@ def _mock_db_for_create(property_type: PropertyTypeEnum = PropertyTypeEnum.APART
     """
     mock_db = AsyncMock()
 
-    mock_result = MagicMock()
-    mock_result.scalar_one_or_none.return_value = 1
-    mock_db.execute.return_value = mock_result
+    duplicate_result = MagicMock()
+    duplicate_result.scalar_one_or_none.return_value = duplicate_nest
+
+    property_type_result = MagicMock()
+    property_type_result.scalar_one_or_none.return_value = 1
+
+    mock_db.execute.side_effect = [duplicate_result, property_type_result]
 
     added_objects: list = []
 
@@ -575,3 +585,24 @@ async def test_create_nest_no_auth(client: AsyncClient):
     )
 
     assert resp.status_code == status.HTTP_401_UNAUTHORIZED
+
+
+@pytest.mark.asyncio
+async def test_create_nest_duplicate_address_returns_409(client: AsyncClient):
+    """같은 사용자가 동일 도로명 주소 + 상세 주소로 활성 둥지를 생성하면 409."""
+    headers, uid = _auth_headers()
+    existing_nest = _FakeNest(user_id=uid)
+
+    override, _ = _mock_db_for_create(duplicate_nest=existing_nest)
+    app.dependency_overrides[get_db] = override
+
+    resp = await client.post(
+        NEST_URL,
+        headers=headers,
+        json=_valid_create_payload(
+            address_road=existing_nest.address_road,
+            address_detail=existing_nest.address_detail,
+        ),
+    )
+
+    assert resp.status_code == status.HTTP_409_CONFLICT
