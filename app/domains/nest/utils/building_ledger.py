@@ -927,8 +927,7 @@ async def find_fallback_address_params(
 _DONG_HO_STRIP_RE = re.compile(r"[동호\s]+$")
 
 # hoNm 확장 정규화기: 용도/층/지하 접두 변형을 기본형으로 흡수.
-# 근거: tests/research/classifier_validation NOTES.md 2번 블록
-# (baseline 7.50% → extended 100%, 전국 4,533 trials)
+# 근거: 전국 4,533 trials에서 baseline 문자 비교 7.50% → extended 100% 매칭.
 _HO_USE_PREFIX_RE = re.compile(r"^(?:아파트|오피스텔|상가|주상복합|빌라)\s+")
 _HO_FLOOR_PREFIX_RE = re.compile(r"^(?:상가|지하)?\d+층\s*")
 _HO_BASEMENT_PREFIX_RE = re.compile(r"^(?:지하|비)(?=\d)")
