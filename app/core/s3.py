@@ -220,3 +220,102 @@ def generate_presigned_upload_url(
     except (BotoCoreError, ClientError) as e:
         logger.error("pre-signed 업로드 URL 생성 실패: %s → %s", s3_key, e)
         raise RuntimeError(f"pre-signed 업로드 URL 생성 실패: {e}") from e
+
+
+def head_object(s3_key: str) -> dict:
+    """
+    S3 오브젝트의 메타데이터를 조회합니다.
+
+    Input:
+        s3_key (str): 조회 대상 S3 오브젝트 키
+
+    Output:
+        dict: boto3 head_object 응답 (ContentLength, ContentType 등 포함)
+
+    Exception:
+        RuntimeError: 오브젝트가 없거나 호출 실패 시 발생.
+
+    Description:
+        - 수동 업로드 complete 단계에서 실제 업로드된 파일의 크기·Content-Type을
+          재확인하는 용도로 사용합니다.
+        - 클라이언트 선언값을 신뢰하지 않고 S3가 저장한 실제 메타데이터를 본다.
+    """
+    settings = get_settings()
+    client = _get_client()
+
+    try:
+        return client.head_object(Bucket=settings.S3_BUCKET_NAME, Key=s3_key)
+    except (BotoCoreError, ClientError) as e:
+        logger.error("S3 head_object 실패: %s → %s", s3_key, e)
+        raise RuntimeError(f"S3 head_object 실패: {e}") from e
+
+
+def get_object_range(s3_key: str, num_bytes: int) -> bytes:
+    """
+    S3 오브젝트의 앞 num_bytes 바이트만 Range GET으로 읽어 옵니다.
+
+    Input:
+        s3_key (str): 대상 S3 오브젝트 키
+        num_bytes (int): 읽어올 앞부분 바이트 수 (>=1)
+
+    Output:
+        bytes: 오브젝트의 앞 num_bytes 바이트 (실제 크기가 더 작으면 전체)
+
+    Exception:
+        RuntimeError: 오브젝트가 없거나 호출/스트림 읽기 실패 시 발생.
+
+    Description:
+        - 수동 업로드 complete 단계에서 PDF 매직바이트(`%PDF-`) 검증용.
+        - 전체 파일을 다운로드하지 않고 Range 헤더로 앞부분만 전송받아 비용/지연을 최소화.
+    """
+    settings = get_settings()
+    client = _get_client()
+
+    try:
+        response = client.get_object(
+            Bucket=settings.S3_BUCKET_NAME,
+            Key=s3_key,
+            Range=f"bytes=0-{num_bytes - 1}",
+        )
+        return response["Body"].read()
+    except (BotoCoreError, ClientError) as e:
+        logger.error("S3 get_object (range) 실패: %s → %s", s3_key, e)
+        raise RuntimeError(f"S3 get_object (range) 실패: {e}") from e
+
+
+def set_content_disposition_attachment(s3_key: str, filename: str) -> None:
+    """
+    S3 오브젝트의 Content-Disposition 메타데이터를 attachment로 재기록합니다.
+
+    Input:
+        s3_key (str): 대상 S3 오브젝트 키
+        filename (str): 다운로드 시 제안할 파일명 (예: "ledger.pdf")
+
+    Output:
+        None
+
+    Exception:
+        RuntimeError: 메타데이터 갱신 실패 시 발생.
+
+    Description:
+        - 수동 업로드된 PDF를 브라우저에서 인라인 렌더링하지 않고 항상 다운로드되도록 강제합니다.
+          (악성 PDF의 브라우저 내 JS 실행 등 방어)
+        - S3는 기존 오브젝트의 메타데이터만 변경할 수 없으므로 CopyObject self-copy로
+          Content-Disposition·ContentType을 재작성합니다.
+    """
+    settings = get_settings()
+    client = _get_client()
+
+    try:
+        client.copy_object(
+            Bucket=settings.S3_BUCKET_NAME,
+            Key=s3_key,
+            CopySource={"Bucket": settings.S3_BUCKET_NAME, "Key": s3_key},
+            ContentType="application/pdf",
+            ContentDisposition=f'attachment; filename="{filename}"',
+            MetadataDirective="REPLACE",
+        )
+        logger.info("Content-Disposition 재기록 완료: %s (%s)", s3_key, filename)
+    except (BotoCoreError, ClientError) as e:
+        logger.error("Content-Disposition 재기록 실패: %s → %s", s3_key, e)
+        raise RuntimeError(f"Content-Disposition 재기록 실패: {e}") from e

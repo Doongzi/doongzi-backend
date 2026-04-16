@@ -2,6 +2,9 @@
 # 폴더에 동명의 파일이 생겨도 명령어(make test)가 실행되도록 보장
 .PHONY: install test lint up down clean logs revision migrate rollback health seed
 
+# ※ 이 Makefile은 로컬 개발 전용 (Windows + WSL2 docker compose).
+#   EC2(ubuntu) 배포 환경에서는 make를 쓰지 않고 docker compose 명령을 직접 사용한다.
+
 # 파일 경로 변수
 COMPOSE_DIR   := deploy
 COMPOSE_BASE  := -f $(COMPOSE_DIR)/docker-compose.yml
@@ -49,6 +52,15 @@ test-llm-registry:
 # 더미 데이터 주입
 seed:
 	MSYS_NO_PATHCONV=1 docker compose $(ENV_FILE) $(COMPOSE_BASE) $(COMPOSE_LOCAL) exec app sh -lc 'cd /app && uv run python -m scripts.seed'
+
+# S3 버킷 CORS 설정 (.env.local의 S3_BUCKET_NAME·ALL_CORS_ORIGINS 사용)
+setup-s3-cors:
+	MSYS_NO_PATHCONV=1 docker compose $(ENV_FILE) $(COMPOSE_BASE) $(COMPOSE_LOCAL) exec app sh -lc 'cd /app && uv run python -m scripts.setup_s3_cors'
+# [EC2 ubuntu 배포 환경에서 실행 시]
+#   docker compose --env-file .env.prod -f deploy/docker-compose.yml exec app \
+#       uv run python -m scripts.setup_s3_cors
+#   - local overlay(docker-compose.local.yml) 제외, .env.prod의 S3_BUCKET_NAME·ALL_CORS_ORIGINS 사용
+#   - MSYS_NO_PATHCONV는 Git Bash 경로 변환 방지용이라 ubuntu에서는 불필요
 
 # 청소 (컨테이너, 볼륨, 이미지 찌꺼기 제거)
 # 개발하다가 DB 꼬였을 때 'make clean' 하면 초기화됨!
