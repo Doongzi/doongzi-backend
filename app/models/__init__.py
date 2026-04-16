@@ -23,6 +23,7 @@ from .price import TradePrice, UnderwaterRiskReport
 from .issuance import IssuanceTask
 from .ocr import OcrTask
 from .notification import Notification
+from .clause import ClauseTask, ClauseAnalysis
 
 __all__ = [
     "Base",
@@ -40,6 +41,8 @@ __all__ = [
     "IssuanceErrorCodeEnum",
     "OcrErrorCodeEnum",
     "NotificationReferenceTypeEnum",
+    "ClauseStatusEnum",
+    "ClauseErrorCodeEnum",
     # Models
     "User",
     "Issue",
@@ -53,4 +56,6 @@ __all__ = [
     "IssuanceTask",
     "OcrTask",
     "Notification",
+    "ClauseTask",
+    "ClauseAnalysis",
 ]

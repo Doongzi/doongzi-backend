@@ -9,6 +9,7 @@ from app.domains.checklist.routers.report_router import router as report_router
 from app.domains.checklist.routers.risk_router import router as risk_router
 from app.domains.checklist.routers.insurance_router import router as insurance_router
 from app.domains.notification.router import router as notification_router
+from app.domains.clause.router import router as clause_router
 
 api_router = APIRouter()
 
@@ -34,6 +35,11 @@ api_router.include_router(
 )
 api_router.include_router(
     report_router, prefix="/nests/{nestId}/reports", tags=["Report"]
+)
+
+# Clause
+api_router.include_router(
+    clause_router, prefix="/nests/{nestId}/analysis/clauses", tags=["Clause"]
 )
 
 # Notifications
