@@ -96,6 +96,15 @@ class NestAddressValidationData(BaseModel):
         default=None,
         description="전용면적 (㎡). 건축물대장 전유공용면적 API 조회 결과",
     )
+    dong_candidates: list[str] = Field(
+        default_factory=list,
+        description=(
+            "복수 동에 동일 호수가 존재하여 사용자 재선택이 필요한 후보 동 목록. "
+            "비어있지 않으면 프론트는 이 목록을 드롭다운으로 제시하고, "
+            "선택된 동을 address_detail에 포함해 재요청해야 한다. "
+            "빈 리스트면 재선택 불필요."
+        ),
+    )
 
 
 class NestCreateRequest(BaseModel):

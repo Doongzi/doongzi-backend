@@ -926,6 +926,13 @@ async def find_fallback_address_params(
 
 _DONG_HO_STRIP_RE = re.compile(r"[동호\s]+$")
 
+# hoNm 확장 정규화기: 용도/층/지하 접두 변형을 기본형으로 흡수.
+# 근거: tests/research/classifier_validation NOTES.md 2번 블록
+# (baseline 7.50% → extended 100%, 전국 4,533 trials)
+_HO_USE_PREFIX_RE = re.compile(r"^(?:아파트|오피스텔|상가|주상복합|빌라)\s+")
+_HO_FLOOR_PREFIX_RE = re.compile(r"^(?:상가|지하)?\d+층\s*")
+_HO_BASEMENT_PREFIX_RE = re.compile(r"^(?:지하|비)(?=\d)")
+
 
 def _normalize_dong_ho(value: str) -> str:
     """
@@ -940,52 +947,108 @@ def _normalize_dong_ho(value: str) -> str:
     return _DONG_HO_STRIP_RE.sub("", value).strip()
 
 
+def _normalize_ho_nm(value: str) -> str:
+    """
+    hoNm의 용도/층/지하 접두 변형을 제거한 뒤 동/호 접미사까지 정리한다.
+
+    예: "아파트 1406" → "1406", "9층 903호" → "903", "지하101" → "B101"
+    """
+    s = (value or "").strip()
+    if not s:
+        return s
+    s = _HO_USE_PREFIX_RE.sub("", s)
+    s = _HO_FLOOR_PREFIX_RE.sub("", s)
+    s = _HO_BASEMENT_PREFIX_RE.sub("B", s)
+    return _DONG_HO_STRIP_RE.sub("", s).strip()
+
+
+@dataclass
+class MatchResult:
+    """전유공용 매칭 결과. dong_candidates 존재 시 사용자 재선택 필요."""
+
+    matched: list[dict]
+    dong_candidates: list[str]
+
+
 def _match_exclusive_use_items(
     items: list[dict],
     dong_nm: str | None,
     ho_nm: str | None,
-) -> list[dict]:
+) -> MatchResult:
     """
-    전유공용면적 항목 중 동/호가 일치하고 전유부인 항목을 반환한다.
+    전유공용면적 항목 중 동/호가 일치하는 전유부 항목을 반환한다.
 
     Input:
         items (list[dict]): 전유공용면적 API 응답 항목 목록
-        dong_nm (str | None): 동 명칭 (예: "101", "A")
-        ho_nm (str | None): 호 명칭 (예: "803", "201")
+        dong_nm (str | None): 동 명칭 (예: "101", "A", "현대그린아파트")
+        ho_nm (str | None): 호 명칭 (예: "803", "201호", "아파트 1406")
 
     Output:
-        list[dict]: exposPubuseGbCd=="1"(전유부)이고 동/호가 일치하는 항목 목록
+        MatchResult:
+          - matched: 최종 매칭된 전유부 항목. 진행 가능할 때만 비어있지 않음.
+          - dong_candidates: 호 매칭 결과가 복수이고 dong_nm만으로 좁히지
+            못한 경우의 distinct dongNm 목록. 비어있으면 ambiguity 없음.
 
     Description:
-        필터링 순서:
-        1) exposPubuseGbCd=="1" (전유부만)
-        2) hoNm 정규화 매칭 (호수 접미사 제거 후 비교)
-        3) dongNm 정규화 매칭 시도 → 실패 시 2단계 결과 유지
+        분기:
+        - 호 매칭 0건 → matched=[], candidates=[]
+        - 호 매칭 1건 → matched=[item], candidates=[]
+        - 호 매칭 ≥2건 & 정확한 dong_nm으로 1건으로 좁혀짐 → 진행
+        - 호 매칭 ≥2건 & dong_nm 없음 / dong 필터 후 0건
+          → matched=[], candidates=[...]  (프론트에서 재선택 요구)
+
+        hoNm 비교에는 _normalize_ho_nm (용도/층/지하 접두 흡수).
+        dongNm 비교에는 _normalize_dong_ho (suffix strip만).
     """
-    # 전유부만 필터
     exclusive_items = [
         item for item in items if str(item.get("exposPubuseGbCd", "")) == "1"
     ]
 
-    matched = exclusive_items
-    if ho_nm:
-        norm_ho = _normalize_dong_ho(ho_nm)
-        matched = [
-            item
-            for item in matched
-            if _normalize_dong_ho(item.get("hoNm") or "") == norm_ho
-        ]
-    if dong_nm and matched:
+    if not ho_nm:
+        # 호수 미지정: ambiguity 판정 대상 아님. 호출자가 원하는 의미로 해석.
+        return MatchResult(matched=exclusive_items, dong_candidates=[])
+
+    norm_ho = _normalize_ho_nm(ho_nm)
+    ho_matched = [
+        item
+        for item in exclusive_items
+        if _normalize_ho_nm(item.get("hoNm") or "") == norm_ho
+    ]
+
+    if len(ho_matched) <= 1:
+        return MatchResult(matched=ho_matched, dong_candidates=[])
+
+    if dong_nm:
         norm_dong = _normalize_dong_ho(dong_nm)
         dong_filtered = [
             item
-            for item in matched
+            for item in ho_matched
             if _normalize_dong_ho(item.get("dongNm") or "") == norm_dong
         ]
         if dong_filtered:
-            matched = dong_filtered
+            return MatchResult(matched=dong_filtered, dong_candidates=[])
 
-    return matched
+    # 복수 매칭 + (dong_nm 없음 OR dong 필터 후 0건): 사용자 재선택 필요
+    seen: set[str] = set()
+    candidates: list[str] = []
+    for item in ho_matched:
+        dn = (item.get("dongNm") or "").strip()
+        if dn and dn not in seen:
+            seen.add(dn)
+            candidates.append(dn)
+    return MatchResult(matched=[], dong_candidates=candidates)
+
+
+@dataclass
+class ExclusiveAreaResult:
+    """전유공용면적 조회 결과.
+
+    dong_candidates가 비어있지 않으면 복수 동에 같은 호가 존재해
+    사용자 재선택이 필요한 상태. 이 경우 area는 None.
+    """
+
+    area: float | None
+    dong_candidates: list[str]
 
 
 async def fetch_exclusive_area(
@@ -994,7 +1057,7 @@ async def fetch_exclusive_area(
     service_key: str,
     dong_nm: str | None,
     ho_nm: str | None,
-) -> float | None:
+) -> ExclusiveAreaResult:
     """
     전유공용면적 API에서 특정 동/호의 전용면적(㎡)을 조회한다.
 
@@ -1006,25 +1069,21 @@ async def fetch_exclusive_area(
         ho_nm (str | None): 호 명칭 (예: "803", "201")
 
     Output:
-        float | None: 전용면적(㎡). 조회 실패 또는 매칭 실패 시 None
+        ExclusiveAreaResult:
+          - area: 전용면적(㎡). 조회 실패/매칭 실패/복수 매칭 시 None
+          - dong_candidates: 복수 동에 같은 호가 존재하여 재선택이
+            필요한 경우의 후보 동 목록. 그 외에는 빈 리스트.
 
     Description:
-        dongNm만 서버 측 필터링에 사용하고, hoNm은 서버에 보내지 않는다.
-        hoNm 형식이 건물마다 다르므로("301" vs "301호") 서버 정확 매칭이
-        불안정하여 클라이언트 측 _match_exclusive_use_items로 정규화 매칭한다.
-        조회 실패 시 예외를 전파하지 않고 None을 반환한다 (선택적 enrichment).
+        dongNm은 서버로 보내지 않고 전량 조회 후 클라이언트에서 매칭한다.
+        (dongNm을 서버에 보내면 포맷 불일치 시 0건 반환되는 케이스가 있어
+        재선택 후보도 못 뽑게 됨.)
+        hoNm도 서버에 보내지 않고 클라이언트에서 _normalize_ho_nm으로 매칭.
     """
     if not ho_nm:
-        return None
+        return ExclusiveAreaResult(area=None, dong_candidates=[])
 
     params = _build_common_params(address_params, service_key)
-    # dongNm: 서버 측 필터링 사용 (접미사 없이 보내야 매칭됨)
-    if dong_nm:
-        params["dongNm"] = _normalize_dong_ho(dong_nm)
-    # hoNm: 서버 파라미터로 보내지 않음
-    # - 건물에 따라 hoNm 형식이 다름 ("301" vs "301호")
-    # - 서버는 정확 매칭이라 한쪽 형식으로 고정 시 반대쪽 건물 실패
-    # - 대신 클라이언트 측 _match_exclusive_use_items의 정규화 매칭에 의존
     params["numOfRows"] = 1000
 
     logger.info(
@@ -1045,17 +1104,28 @@ async def fetch_exclusive_area(
         data = response.json()
     except (httpx.HTTPError, ValueError):
         logger.warning("전유공용면적 API 호출 실패")
-        return None
+        return ExclusiveAreaResult(area=None, dong_candidates=[])
 
     items = _extract_items(data)
-    matched = _match_exclusive_use_items(items, dong_nm, ho_nm)
-    if matched:
+    result = _match_exclusive_use_items(items, dong_nm, ho_nm)
+
+    if result.dong_candidates:
+        logger.info(
+            "전유공용면적 동 재선택 필요: dong=%s ho=%s candidates=%s",
+            dong_nm,
+            ho_nm,
+            result.dong_candidates,
+        )
+        return ExclusiveAreaResult(area=None, dong_candidates=result.dong_candidates)
+
+    if result.matched:
         try:
-            value = float(matched[0]["area"])
-            return value if value > 0 else None
+            value = float(result.matched[0]["area"])
+            area = value if value > 0 else None
+            return ExclusiveAreaResult(area=area, dong_candidates=[])
         except (KeyError, ValueError, TypeError):
-            logger.warning("전유공용면적 area 파싱 실패: %s", matched[0])
-            return None
+            logger.warning("전유공용면적 area 파싱 실패: %s", result.matched[0])
+            return ExclusiveAreaResult(area=None, dong_candidates=[])
 
     logger.info("전유공용면적 매칭 실패: dong=%s ho=%s", dong_nm, ho_nm)
-    return None
+    return ExclusiveAreaResult(area=None, dong_candidates=[])

@@ -51,6 +51,7 @@ def _to_nest_address_validation_data(
     validated_address: ValidatedNestAddress,
     resolution_result: PropertyTypeResolutionResult,
     exclusive_area: float | None = None,
+    dong_candidates: list[str] | None = None,
 ) -> NestAddressValidationData:
     return NestAddressValidationData(
         road_address=validated_address.road_address,
@@ -73,6 +74,7 @@ def _to_nest_address_validation_data(
         property_type_reason=resolution_result.reason,
         property_type_candidates=resolution_result.candidates,
         exclusive_area=exclusive_area,
+        dong_candidates=dong_candidates or [],
     )
 
 
@@ -126,8 +128,9 @@ async def validate_nest_address(
             or build_ledger_address_params(validated_address)
         )
 
-        # 전유공용면적 API로 전용면적 조회 (실패해도 주소 검증 자체는 성공)
-        exclusive_area = await fetch_exclusive_area(
+        # 전유공용면적 API로 전용면적 조회 (실패해도 주소 검증 자체는 성공).
+        # 복수 동에 동일 호가 존재하면 dong_candidates로 재선택 요구를 전달.
+        exclusive_result = await fetch_exclusive_area(
             address_params=address_params,
             http_client=http_client,
             service_key=settings.BUILDING_REGISTER_SERVICE_KEY,
@@ -138,7 +141,8 @@ async def validate_nest_address(
         return _to_nest_address_validation_data(
             validated_address=validated_address,
             resolution_result=resolution_result,
-            exclusive_area=exclusive_area,
+            exclusive_area=exclusive_result.area,
+            dong_candidates=exclusive_result.dong_candidates,
         )
     finally:
         if owns_client:
