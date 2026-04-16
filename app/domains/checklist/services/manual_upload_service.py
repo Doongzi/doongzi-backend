@@ -152,6 +152,21 @@ def _verify_s3_key_ownership(
 ) -> None:
     """
     클라이언트가 전달한 s3_key가 예상 prefix에 속하는지 검증합니다 (path traversal 차단).
+
+    Input:
+        - s3_key (str): 클라이언트가 전달한 S3 오브젝트 키
+        - user_id (uuid.UUID): 요청 사용자 ID
+        - nest_id (uuid.UUID): 대상 둥지 ID
+        - doc_type (DocumentTypeEnum): 문서 종류 (REGISTRY | LEDGER)
+
+    Output:
+        - None
+
+    Exception:
+        - ManualUploadPathMismatchException(400): s3_key가 예상 prefix 밖이거나 tail에 '/', '..' 포함
+
+    Description:
+        - prefix 일치 여부와 tail segment의 path traversal 패턴을 검사합니다.
     """
     expected_prefix = _build_expected_prefix(user_id, nest_id, doc_type)
     if not s3_key.startswith(expected_prefix):
@@ -172,10 +187,19 @@ def _verify_uploaded_object(s3_key: str) -> None:
     """
     업로드된 S3 오브젝트의 크기·ContentType·매직바이트를 검증합니다.
 
+    Input:
+        - s3_key (str): 검증 대상 S3 오브젝트 키
+
+    Output:
+        - None
+
     Exception:
         - ManualUploadFileTooLargeException(400): ContentLength가 10MB 초과
         - ManualUploadInvalidContentTypeException(400): ContentType이 application/pdf 아님
         - ManualUploadInvalidPdfException(400): 앞 5바이트가 `%PDF-`가 아님
+
+    Description:
+        - HeadObject로 크기·ContentType을 확인하고, Range GET으로 PDF 매직바이트를 검증합니다.
     """
     meta = s3.head_object(s3_key)
 
