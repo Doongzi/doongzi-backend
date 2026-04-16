@@ -35,6 +35,7 @@ from app.models.enums import (
 )
 from app.models.issuance import IssuanceTask
 from app.models.nest import Nest
+from app.domains.checklist.services.ocr_service import request_ocr
 
 logger = logging.getLogger("checklist.manual_upload.service")
 
@@ -276,6 +277,14 @@ async def complete_manual_upload(
         issuance_task.id,
         file_record.id,
     )
+
+    try:
+        await request_ocr(db, nest_id, file_record.id, user_id)
+    except Exception:
+        logger.exception(
+            "OCR dispatch after manual upload failed: file_id=%s", file_record.id
+        )
+
     return issuance_task
 
 
