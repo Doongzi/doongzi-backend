@@ -1,6 +1,7 @@
 import ssl
 
 from celery import Celery
+from celery.schedules import crontab
 
 from app.core.config import get_settings
 
@@ -13,6 +14,7 @@ celery_app = Celery(
     # Worker 시작 시 자동으로 discover할 태스크 모듈 목록
     include=[
         "app.domains.auth.tasks",
+        "app.domains.checklist.tasks",
     ],
 )
 
@@ -36,6 +38,14 @@ celery_app.conf.update(
 celery_app.conf.task_routes = {
     "issuance.*": {"queue": "issuance"},
     "ocr.*": {"queue": "ocr"},
+}
+
+# 5분마다 PENDING/PROCESSING 고착 태스크를 FAILED로 자동 정리 (backend worker 실행)
+celery_app.conf.beat_schedule = {
+    "cleanup-stale-issuance-tasks": {
+        "task": "beat.cleanup_stale_tasks",
+        "schedule": crontab(minute="*/5"),
+    },
 }
 
 # rediss:// 사용 시 ssl_cert_reqs 명시 필요 (ElastiCache는 VPC 내부 통신이므로 CERT_NONE)
