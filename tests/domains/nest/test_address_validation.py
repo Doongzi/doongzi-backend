@@ -138,7 +138,7 @@ class TestNestJusoAddressValidator:
 
     @pytest.mark.asyncio
     async def test_structured_detail_normalizes_and_validates(self) -> None:
-        """동 데이터가 없는 건물에서 호 입력 시 파싱하여 반환한다."""
+        """동 데이터가 없는 건물에서 호 입력 시 파싱 후 원본 detail 을 그대로 유지한다."""
         http_client = _make_http_client(
             search_payload=_dobong_search(),
             dong_payload=_detail_response([]),
@@ -154,15 +154,15 @@ class TestNestJusoAddressValidator:
 
         assert result.road_address == ROAD_ADDR_DOBONG
         assert result.zonecode == "01327"
-        assert result.address_detail == "201"
-        assert result.full_address == f"{ROAD_ADDR_DOBONG} 201"
+        assert result.address_detail == "201호"
+        assert result.full_address == f"{ROAD_ADDR_DOBONG} 201호"
         assert result.detail_validated is True
         assert result.floor is None
         assert result.ho == "201"
 
     @pytest.mark.asyncio
     async def test_dong_and_ho_normalizes_together(self) -> None:
-        """동 + 호 입력 시 동은 JUSO 검증, 호는 파싱하여 반환한다."""
+        """동 + 호 입력은 JUSO 교차검증 없이 파싱 결과가 그대로 반환된다."""
         http_client = _make_http_client(
             search_payload=_dobong_search(),
             dong_payload=_detail_response(
@@ -179,10 +179,10 @@ class TestNestJusoAddressValidator:
             await http_client.aclose()
 
         assert result.detail_validated is True
-        assert result.dong == "A동"
+        assert result.dong == "A"
         assert result.floor is None
         assert result.ho == "201"
-        assert result.address_detail == "A동 201"
+        assert result.address_detail == "A동 201호"
 
     @pytest.mark.asyncio
     async def test_no_detail_data_building_passes_without_detail(self) -> None:
@@ -207,28 +207,6 @@ class TestNestJusoAddressValidator:
         assert result.dong is None
         assert result.floor is None
         assert result.ho is None
-
-    @pytest.mark.asyncio
-    async def test_single_dong_building_rejects_missing_dong(self) -> None:
-        """동이 하나뿐인 건물도 동 미입력 시 명시 입력을 요구한다."""
-        http_client = _make_http_client(
-            search_payload=_dobong_search(),
-            dong_payload=_detail_response(
-                [{"dongNm": "A동", "floorNm": "", "hoNm": ""}]
-            ),
-        )
-
-        try:
-            with pytest.raises(
-                NestAddressDetailValidationException,
-                match="상세 주소에 동 정보를 포함해 주세요",
-            ):
-                await _make_validator(http_client).validate(
-                    selected_address=_dobong_address(),
-                    address_detail="301호",
-                )
-        finally:
-            await http_client.aclose()
 
     # ── 실패 케이스: 도로명 검증 ──
 
@@ -276,7 +254,7 @@ class TestNestJusoAddressValidator:
 
     @pytest.mark.asyncio
     async def test_detail_data_building_rejects_missing_detail(self) -> None:
-        """상세주소 데이터가 있는 건물에서 상세주소 미입력 시 400 에러를 반환한다."""
+        """집합건물(available_dongs non-empty)에서 상세주소 미입력 시 400 에러."""
         http_client = _make_http_client(
             search_payload=_dobong_search(),
             dong_payload=_detail_response(
@@ -337,51 +315,15 @@ class TestNestJusoAddressValidator:
         assert result.detail_validated is True
         assert result.ho == "378946239478"
 
-    @pytest.mark.asyncio
-    async def test_accepts_dong_input_when_building_has_no_dong_data(self) -> None:
-        """동 데이터가 없는 건물에서 동 입력 시 동 검증 없이 통과한다."""
-        http_client = _make_http_client(
-            search_payload=_dobong_search(),
-            dong_payload=_detail_response([]),
-        )
-
-        try:
-            result = await _make_validator(http_client).validate(
-                selected_address=_dobong_address(),
-                address_detail="A동 201호",
-            )
-        finally:
-            await http_client.aclose()
-
-        assert result.detail_validated is True
-        assert result.dong is None
-        assert result.ho == "201"
+    # ── dong 게이트 제거 회귀 방지 ──
 
     @pytest.mark.asyncio
-    async def test_rejects_wrong_dong(self) -> None:
-        """존재하지 않는 동 입력 시 400 에러를 반환한다."""
-        http_client = _make_http_client(
-            search_payload=_dobong_search(),
-            dong_payload=_detail_response(
-                [{"dongNm": "A동", "floorNm": "", "hoNm": ""}]
-            ),
-        )
+    async def test_multi_dong_building_passes_ho_only_input(self) -> None:
+        """여러 동이 있는 건물에서 dong 없이 ho 만 입력해도 게이트 통과한다.
 
-        try:
-            with pytest.raises(
-                NestAddressDetailValidationException,
-                match="입력한 동 정보가 행정안전부 상세 주소 결과에 존재하지 않습니다",
-            ):
-                await _make_validator(http_client).validate(
-                    selected_address=_dobong_address(),
-                    address_detail="Z동 201호",
-                )
-        finally:
-            await http_client.aclose()
-
-    @pytest.mark.asyncio
-    async def test_rejects_multiple_dongs_without_dong_input(self) -> None:
-        """여러 동이 있는 건물에서 동 미입력 시 400 에러를 반환한다."""
+        이전 동작: NestAddressDetailValidationException("상세 주소에 동 정보를 포함해 주세요").
+        새 동작: dong=None 으로 통과 → 후속 건축물대장 매칭에서 dong_candidates 반환 담당.
+        """
         http_client = _make_http_client(
             search_payload=_dobong_search(),
             dong_payload=_detail_response(
@@ -393,13 +335,67 @@ class TestNestJusoAddressValidator:
         )
 
         try:
-            with pytest.raises(
-                NestAddressDetailValidationException,
-                match="상세 주소에 동 정보를 포함해 주세요",
-            ):
-                await _make_validator(http_client).validate(
-                    selected_address=_dobong_address(),
-                    address_detail="201호",
-                )
+            result = await _make_validator(http_client).validate(
+                selected_address=_dobong_address(),
+                address_detail="101호",
+            )
         finally:
             await http_client.aclose()
+
+        assert result.detail_validated is True
+        assert result.dong is None
+        assert result.ho == "101"
+        assert result.address_detail == "101호"
+
+    @pytest.mark.asyncio
+    async def test_passes_unknown_dong_without_validation(self) -> None:
+        """JUSO 에 없는 dong 입력도 교차검증 없이 파싱 결과로 통과한다.
+
+        이전 동작: NestAddressDetailValidationException("입력한 동 정보가 ... 존재하지 않습니다").
+        새 동작: 파싱된 "자유형식" 이 그대로 반환, 오기 책임은 건축물대장 매칭 단계로.
+        """
+        http_client = _make_http_client(
+            search_payload=_dobong_search(),
+            dong_payload=_detail_response(
+                [{"dongNm": "A동", "floorNm": "", "hoNm": ""}]
+            ),
+        )
+
+        try:
+            result = await _make_validator(http_client).validate(
+                selected_address=_dobong_address(),
+                address_detail="자유형식동 101호",
+            )
+        finally:
+            await http_client.aclose()
+
+        assert result.detail_validated is True
+        assert result.dong == "자유형식"
+        assert result.ho == "101"
+        assert result.address_detail == "자유형식동 101호"
+
+    @pytest.mark.asyncio
+    async def test_does_not_auto_select_single_dong(self) -> None:
+        """단일 dong 건물이어도 dong 미입력 시 자동 선택하지 않는다.
+
+        이전 동작: 단일 dong 이어도 dong 필수였으므로 400.
+        새 동작: dong=None 통과. 자동 선택은 이후 건축물대장 단일 매칭이 담당.
+        """
+        http_client = _make_http_client(
+            search_payload=_dobong_search(),
+            dong_payload=_detail_response(
+                [{"dongNm": "가동", "floorNm": "", "hoNm": ""}]
+            ),
+        )
+
+        try:
+            result = await _make_validator(http_client).validate(
+                selected_address=_dobong_address(),
+                address_detail="101호",
+            )
+        finally:
+            await http_client.aclose()
+
+        assert result.detail_validated is True
+        assert result.dong is None
+        assert result.ho == "101"

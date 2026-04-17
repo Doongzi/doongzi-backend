@@ -130,9 +130,11 @@ class NestJusoAddressValidator:
 
         Description:
             1) 선택 주소를 도로명주소 검색 API로 검증 (도로명, 우편번호 일치 확인)
-            2) 건물의 동 데이터 존재 여부를 확인
-            3) 동 데이터가 있는 건물 → 동은 사용자 입력을 필수로 받아 검증
+            2) 건물의 동 데이터 존재 여부 확인 (빈 detail 차단 판단에만 사용)
+            3) 동 데이터가 있는 건물 → 상세주소 필수, dong 매칭은 하지 않음
             4) 동 데이터가 없는 건물 (단독주택 등) → 상세주소 없이 통과
+            5) 사용자 입력 dong 은 JUSO 교차검증 없이 그대로 파싱 결과로 전달 —
+               오기 dong 의 책임은 후속 건축물대장 매칭 단계(dong_candidates)로 이관
         """
         popup_road_address = _clean_text(selected_address.road_address)
         search_keyword = popup_road_address or _clean_text(selected_address.address)
@@ -186,36 +188,13 @@ class NestJusoAddressValidator:
                 "상세 주소에서 동, 층, 호를 인식할 수 없습니다. 예: A동 2층 201호"
             )
 
-        # --- 동 검증 (JUSO 동 데이터가 있는 경우만) ---
-        validated_dong: str | None = None
-        if available_dongs:
-            if not parsed_detail.dong:
-                raise NestAddressDetailValidationException(
-                    "해당 건물에는 상세 주소에 동 정보를 포함해 주세요."
-                )
-            validated_dong = _find_matching_dong(
-                expected_dong=parsed_detail.dong,
-                available_dongs=available_dongs,
-            )
-            if not validated_dong:
-                raise NestAddressDetailValidationException(
-                    "입력한 동 정보가 행정안전부 상세 주소 결과에 존재하지 않습니다."
-                )
-
-        # --- 층/호는 사용자 입력을 신뢰 (JUSO 상세 API에 데이터 없는 건물이 대다수) ---
-        normalized_detail = _build_detail_text(
-            dong=validated_dong,
-            floor=parsed_detail.floor,
-            ho=parsed_detail.ho,
-        )
-        if not normalized_detail:
-            normalized_detail = detail_text
-
+        # dong 매칭 게이트 제거: 사용자 입력 dong 은 JUSO 교차검증하지 않고
+        # `_clean_text` 처리된 원본 detail 을 그대로 address_detail 에 저장한다.
         return self._build_validated_address(
             resolved=resolved,
-            address_detail=normalized_detail,
+            address_detail=detail_text,
             detail_validated=True,
-            dong=validated_dong,
+            dong=parsed_detail.dong,
             floor=parsed_detail.floor,
             ho=parsed_detail.ho,
         )
@@ -463,46 +442,6 @@ def _parse_detail_address(detail_text: str) -> ParsedDetailAddress:
     )
 
 
-def _find_matching_dong(expected_dong: str, available_dongs: list[str]) -> str | None:
-    """
-    입력된 동 이름과 일치하는 동을 후보 목록에서 찾아 반환합니다.
-
-    Input:
-        expected_dong (str): 사용자가 입력한 동 이름
-        available_dongs (list[str]): 행정안전부 API에서 조회한 동 후보 목록
-
-    Output:
-        str | None: 일치하는 동 이름 (없으면 None)
-    """
-    normalized_expected = _normalize_dong_name(expected_dong)
-    for dong in available_dongs:
-        if _normalize_dong_name(dong) == normalized_expected:
-            return dong
-    return None
-
-
-def _build_detail_text(
-    dong: str | None,
-    floor: str | None,
-    ho: str | None,
-) -> str | None:
-    """
-    동/층/호를 공백으로 결합하여 상세 주소 문자열을 생성합니다.
-
-    Input:
-        dong (str | None): 동 이름
-        floor (str | None): 층 이름
-        ho (str | None): 호 이름
-
-    Output:
-        str | None: 결합된 상세 주소 (모든 값이 None이면 None)
-    """
-    parts = [part for part in [dong, floor, ho] if part]
-    if not parts:
-        return None
-    return " ".join(parts)
-
-
 def _clean_text(value: str | None) -> str | None:
     """
     문자열의 연속 공백을 하나로 치환하고 앞뒤 공백을 제거합니다.
@@ -531,22 +470,6 @@ def _same_text(left: str, right: str) -> bool:
         bool: 정규화 후 동일하면 True
     """
     return _clean_text(left) == _clean_text(right)
-
-
-def _normalize_dong_name(value: str | None) -> str | None:
-    """
-    동 이름에서 '동' 접미사를 제거하고 대문자로 정규화합니다.
-
-    Input:
-        value (str | None): 정규화할 동 이름
-
-    Output:
-        str | None: 정규화된 동 이름 (빈 값이면 None)
-    """
-    cleaned = _clean_text(value)
-    if not cleaned:
-        return None
-    return cleaned.removesuffix("동").replace(" ", "").upper()
 
 
 def _as_dict(value: Any) -> dict[str, Any]:
