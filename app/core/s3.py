@@ -28,6 +28,22 @@ PRESIGNED_UPLOAD_EXPIRY = (
     60 * 10
 )  # pre-signed 업로드 URL 유효 시간: 10분 (put_object용)
 
+# head_object가 404로 응답할 때 ClientError.response["Error"]["Code"]에 들어올 수 있는 값.
+# AWS/boto3 버전에 따라 "404", "NotFound", "NoSuchKey" 셋 중 하나로 내려옴.
+_NOT_FOUND_ERROR_CODES = {"404", "NotFound", "NoSuchKey"}
+
+
+class S3ObjectNotFoundError(Exception):
+    """S3 오브젝트가 존재하지 않을 때 발생합니다 (HeadObject 404 / NoSuchKey).
+
+    업로드 없이 complete API를 호출한 경우처럼, 서버 오류가 아닌 클라이언트 오류로
+    변환되어야 하는 상황을 구분하기 위해 일반 RuntimeError와 분리한다.
+    """
+
+    def __init__(self, s3_key: str):
+        self.s3_key = s3_key
+        super().__init__(f"S3 오브젝트를 찾을 수 없습니다: {s3_key}")
+
 
 def _get_client() -> BaseClient:
     """
@@ -233,7 +249,9 @@ def head_object(s3_key: str) -> dict:
         dict: boto3 head_object 응답 (ContentLength, ContentType 등 포함)
 
     Exception:
-        RuntimeError: 오브젝트가 없거나 호출 실패 시 발생.
+        S3ObjectNotFoundError: 오브젝트가 존재하지 않는 경우(404/NoSuchKey). 클라이언트
+            오류로 변환되어야 하는 상황이므로 RuntimeError와 분리된 전용 예외를 사용한다.
+        RuntimeError: 그 외 AWS 오류(권한, 네트워크 등).
 
     Description:
         - 수동 업로드 complete 단계에서 실제 업로드된 파일의 크기·Content-Type을
@@ -245,7 +263,13 @@ def head_object(s3_key: str) -> dict:
 
     try:
         return client.head_object(Bucket=settings.S3_BUCKET_NAME, Key=s3_key)
-    except (BotoCoreError, ClientError) as e:
+    except ClientError as e:
+        code = e.response.get("Error", {}).get("Code", "")
+        if code in _NOT_FOUND_ERROR_CODES:
+            raise S3ObjectNotFoundError(s3_key) from e
+        logger.error("S3 head_object 실패: %s → %s", s3_key, e)
+        raise RuntimeError(f"S3 head_object 실패: {e}") from e
+    except BotoCoreError as e:
         logger.error("S3 head_object 실패: %s → %s", s3_key, e)
         raise RuntimeError(f"S3 head_object 실패: {e}") from e
 

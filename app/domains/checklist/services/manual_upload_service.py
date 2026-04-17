@@ -24,6 +24,7 @@ from app.domains.checklist.exceptions import (
     ManualUploadFileTooLargeException,
     ManualUploadInvalidContentTypeException,
     ManualUploadInvalidPdfException,
+    ManualUploadObjectNotFoundException,
     ManualUploadPathMismatchException,
 )
 from app.domains.nest.exceptions import NestNotFoundException, NestPermissionException
@@ -194,6 +195,8 @@ def _verify_uploaded_object(s3_key: str) -> None:
         - None
 
     Exception:
+        - ManualUploadObjectNotFoundException(400): presign은 받았지만 PUT 업로드가 실제로
+          완료되지 않아 S3에 오브젝트가 존재하지 않는 경우 (클라이언트 오류로 변환)
         - ManualUploadFileTooLargeException(400): ContentLength가 10MB 초과
         - ManualUploadInvalidContentTypeException(400): ContentType이 application/pdf 아님
         - ManualUploadInvalidPdfException(400): 앞 5바이트가 `%PDF-`가 아님
@@ -201,7 +204,10 @@ def _verify_uploaded_object(s3_key: str) -> None:
     Description:
         - HeadObject로 크기·ContentType을 확인하고, Range GET으로 PDF 매직바이트를 검증합니다.
     """
-    meta = s3.head_object(s3_key)
+    try:
+        meta = s3.head_object(s3_key)
+    except s3.S3ObjectNotFoundError as e:
+        raise ManualUploadObjectNotFoundException() from e
 
     size = meta.get("ContentLength", 0)
     if size > MANUAL_UPLOAD_MAX_BYTES:
@@ -240,6 +246,7 @@ async def complete_manual_upload(
         - NestNotFoundException(404) / NestPermissionException(403)
         - ManualUploadDocumentTypeNotSupportedException(400)
         - ManualUploadPathMismatchException(400): s3_key가 예상 prefix 밖
+        - ManualUploadObjectNotFoundException(400): 업로드가 완료되지 않아 S3에 오브젝트가 없음
         - ManualUploadFileTooLargeException(400)
         - ManualUploadInvalidContentTypeException(400)
         - ManualUploadInvalidPdfException(400)

@@ -100,6 +100,20 @@ class ManualUploadPathMismatchException(BadRequestException):
         super().__init__(detail=detail)
 
 
+class ManualUploadObjectNotFoundException(BadRequestException):
+    """complete 단계에서 대상 S3 오브젝트를 찾을 수 없는 경우 발생합니다.
+
+    FE가 presigned URL로의 PUT 업로드를 건너뛰거나 실패한 뒤 complete를 호출하면
+    서버에서 파일을 찾지 못한다. AWS 장애(500)와 구분해 클라이언트 오류로 돌려준다.
+    """
+
+    def __init__(
+        self,
+        detail: str = "업로드된 파일을 찾을 수 없어요. 먼저 파일을 업로드해 주세요.",
+    ):
+        super().__init__(detail=detail)
+
+
 class ManualUploadFileTooLargeException(BadRequestException):
     """업로드된 파일이 허용 크기를 초과한 경우 발생합니다."""
 
