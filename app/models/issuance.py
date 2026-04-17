@@ -57,7 +57,10 @@ class IssuanceTask(Base, TimestampMixin):
     error_code: Mapped[IssuanceErrorCodeEnum | None] = mapped_column(
         Enum(IssuanceErrorCodeEnum, native_enum=False)
     )
+    # PROCESSING 전환 시 issuance-worker가 자신의 ID를 기록. beat의 Celery 워커 생존 확인에 사용
+    worker_id: Mapped[str | None] = mapped_column(String, nullable=True)
     # 자동 발급(둥지 생성 시) vs 수동 발급(사용자 요청)
+    # 파일 획득 경로: AUTO=자동 발급, MANUAL=사용자 요청 발급, MANUAL_UPLOAD=사용자 PDF 직접 업로드
     triggered_by: Mapped[IssuanceTriggeredByEnum] = mapped_column(
         Enum(IssuanceTriggeredByEnum, native_enum=False, length=10),
         default=IssuanceTriggeredByEnum.AUTO,
