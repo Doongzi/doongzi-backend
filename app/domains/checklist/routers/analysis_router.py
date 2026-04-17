@@ -44,12 +44,15 @@ router = APIRouter()
 )
 async def issue_registry(
     nestId: uuid.UUID,
+    force: bool = False,
     db: AsyncSession = Depends(get_db),
     user_id: uuid.UUID = Depends(get_current_user_uuid),
 ) -> BaseResponse[IssuanceData]:
     """
     Input:
         nestId (uuid.UUID): 등기부등본 발급 대상 둥지 ID
+        force (bool): 이미 성공한 파일이 있어도 새로 발급하려는 명시적 요청인지 여부 (쿼리 파라미터).
+            등기부등본은 캐시 재사용이 없으므로 동작 변화는 없지만, 두 문서 타입 간 API 대칭을 위해 허용합니다.
         db (AsyncSession): 비동기 데이터베이스 세션
         user_id (uuid.UUID): JWT access token에서 추출한 현재 사용자 ID
 
@@ -73,6 +76,7 @@ async def issue_registry(
         user_id=user_id,
         doc_type=DocumentTypeEnum.REGISTRY,
         triggered_by=IssuanceTriggeredByEnum.MANUAL,
+        force=force,
     )
 
     return BaseResponse(
@@ -157,12 +161,15 @@ async def get_registry_issue_status(
 )
 async def issue_ledger(
     nestId: uuid.UUID,
+    force: bool = False,
     db: AsyncSession = Depends(get_db),
     user_id: uuid.UUID = Depends(get_current_user_uuid),
 ) -> BaseResponse[IssuanceData]:
     """
     Input:
         nestId (uuid.UUID): 건축물대장 발급 대상 둥지 ID
+        force (bool): 이미 성공한 파일이 있어도 새로 발급하려는 명시적 요청인지 여부 (쿼리 파라미터).
+            True이면 기존 SUCCESS 태스크 재사용 로직을 건너뛰고 새 태스크를 생성합니다.
         db (AsyncSession): 비동기 데이터베이스 세션
         user_id (uuid.UUID): JWT access token에서 추출한 현재 사용자 ID
 
@@ -186,6 +193,7 @@ async def issue_ledger(
         user_id=user_id,
         doc_type=DocumentTypeEnum.LEDGER,
         triggered_by=IssuanceTriggeredByEnum.MANUAL,
+        force=force,
     )
 
     return BaseResponse(
