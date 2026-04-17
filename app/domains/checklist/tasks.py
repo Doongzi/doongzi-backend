@@ -4,10 +4,12 @@ from datetime import datetime, timedelta, timezone
 
 from redis import Redis as SyncRedis
 from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+from sqlalchemy.pool import NullPool
 
 from app.core.celery_app import celery_app
+from app.core.config import get_settings
 from app.core.redis import get_cache_sync_client
-from app.db.session import async_session_factory
 from app.domains.checklist.services.issuance_service import _is_stale_pending_task
 from app.models.enums import IssuanceErrorCodeEnum, TaskStatusEnum
 from app.models.issuance import IssuanceTask
@@ -82,13 +84,31 @@ def cleanup_stale_tasks() -> dict:
         - backend는 비동기 SQLAlchemy를 사용하므로 asyncio.run()으로 비동기 함수를 호출합니다.
     """
     redis_client = get_cache_sync_client()
-    return asyncio.run(_cleanup_stale_tasks_async(redis_client))
+    # NullPool: prefork worker에서 asyncio.run()을 호출할 때마다 새 이벤트 루프가 생성되므로
+    # 커넥션 풀을 재사용하면 "Future attached to a different loop" 에러 발생.
+    # NullPool은 커넥션을 풀링하지 않아 루프 경계 문제를 원천 차단함.
+    settings = get_settings()
+    engine = create_async_engine(str(settings.database_url), poolclass=NullPool)
+    session_factory = async_sessionmaker(
+        bind=engine,
+        class_=AsyncSession,
+        autoflush=False,
+        autocommit=False,
+        expire_on_commit=False,
+    )
+    try:
+        return asyncio.run(_cleanup_stale_tasks_async(redis_client, session_factory))
+    finally:
+        asyncio.run(engine.dispose())
 
 
-async def _cleanup_stale_tasks_async(redis_client: SyncRedis) -> dict:
+async def _cleanup_stale_tasks_async(
+    redis_client: SyncRedis, session_factory: async_sessionmaker
+) -> dict:
     """
     Input:
         - redis_client (SyncRedis): 워커 heartbeat 키 조회용 동기 Redis 클라이언트
+        - session_factory (async_sessionmaker): NullPool 엔진 기반 세션 팩토리
 
     Output:
         dict: 정리된 태스크 ID 목록 {"cleaned": [str, ...]}
@@ -105,7 +125,7 @@ async def _cleanup_stale_tasks_async(redis_client: SyncRedis) -> dict:
     stale_ids: list[str] = []
 
     try:
-        async with async_session_factory() as session:
+        async with session_factory() as session:
             result = await session.execute(
                 select(IssuanceTask).where(
                     IssuanceTask.status.in_(
