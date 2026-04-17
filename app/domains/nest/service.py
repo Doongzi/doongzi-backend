@@ -8,8 +8,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.core.config import get_settings
+from app.core.exceptions import InternalServerErrorException
 from app.core.s3 import generate_presigned_url
 from app.domains.nest.exceptions import (
+    NestAddressValidationException,
     NestChecklistAlreadyInitializedException,
     NestDuplicateAddressException,
     NestNotFoundException,
@@ -21,10 +23,16 @@ from app.domains.nest.schemas import (
     NestAddressValidationRequest,
     NestCreateRequest,
     NestData,
+    NestResolveAreaResponse,
     NestUpdateRequest,
 )
-from app.domains.nest.utils import NestJusoAddressValidator, ValidatedNestAddress
+from app.domains.nest.utils import (
+    NestJusoAddressValidator,
+    ValidatedNestAddress,
+    _parse_detail_address,
+)
 from app.domains.nest.utils.building_ledger import (
+    ExclusiveAreaResult,
     PropertyTypeResolutionResult,
     build_ledger_address_params,
     fetch_exclusive_area,
@@ -78,6 +86,34 @@ def _to_nest_address_validation_data(
     )
 
 
+async def _run_area_pipeline(
+    validated_address: ValidatedNestAddress,
+    http_client: httpx.AsyncClient,
+    service_key: str,
+) -> tuple[PropertyTypeResolutionResult, ExclusiveAreaResult]:
+    """
+    주택유형 판정 → corrected_params 있으면 그걸로, 없으면 원본 params로 전용면적 조회.
+    validate_nest_address 와 resolve_nest_exclusive_area 두 진입점이 공유한다.
+    """
+    resolution_result = await resolve_property_type_from_validated_address(
+        validated_address=validated_address,
+        http_client=http_client,
+        service_key=service_key,
+    )
+    address_params = (
+        resolution_result.corrected_address_params
+        or build_ledger_address_params(validated_address)
+    )
+    exclusive_result = await fetch_exclusive_area(
+        address_params=address_params,
+        http_client=http_client,
+        service_key=service_key,
+        dong_nm=validated_address.dong,
+        ho_nm=validated_address.ho,
+    )
+    return resolution_result, exclusive_result
+
+
 async def validate_nest_address(
     payload: NestAddressValidationRequest,
     http_client: httpx.AsyncClient | None = None,
@@ -116,31 +152,135 @@ async def validate_nest_address(
             selected_address=payload.selected_address,
             address_detail=payload.address_detail,
         )
-        resolution_result = await resolve_property_type_from_validated_address(
+        resolution_result, exclusive_result = await _run_area_pipeline(
             validated_address=validated_address,
             http_client=http_client,
             service_key=settings.BUILDING_REGISTER_SERVICE_KEY,
         )
-
-        # fallback으로 보정된 params가 있으면 사용, 없으면 원본
-        address_params = (
-            resolution_result.corrected_address_params
-            or build_ledger_address_params(validated_address)
-        )
-
-        # 전유공용면적 API로 전용면적 조회 (실패해도 주소 검증 자체는 성공).
-        # 복수 동에 동일 호가 존재하면 dong_candidates로 재선택 요구를 전달.
-        exclusive_result = await fetch_exclusive_area(
-            address_params=address_params,
-            http_client=http_client,
-            service_key=settings.BUILDING_REGISTER_SERVICE_KEY,
-            dong_nm=validated_address.dong,
-            ho_nm=validated_address.ho,
-        )
-
         return _to_nest_address_validation_data(
             validated_address=validated_address,
             resolution_result=resolution_result,
+            exclusive_area=exclusive_result.area,
+            dong_candidates=exclusive_result.dong_candidates,
+        )
+    finally:
+        if owns_client:
+            await http_client.aclose()
+
+
+async def resolve_nest_exclusive_area(
+    db: AsyncSession,
+    nest_id: uuid.UUID,
+    user_id: uuid.UUID,
+    selected_dong: str | None,
+    http_client: httpx.AsyncClient | None = None,
+) -> NestResolveAreaResponse:
+    """
+    Input:
+        db (AsyncSession): 비동기 DB 세션
+        nest_id (uuid.UUID): 대상 둥지 ID
+        user_id (uuid.UUID): 요청 사용자 ID (소유권 검증용)
+        selected_dong (str | None): picker 에서 선택한 dongNm 원본값 (최초 호출은 None)
+        http_client (httpx.AsyncClient | None): 외부 주입용 HTTP 클라이언트
+
+    Output:
+        NestResolveAreaResponse: 전용면적 (확정 시) + dong_candidates (ambiguity 시)
+
+    Exception:
+        NestNotFoundException(404): 둥지가 존재하지 않음
+        NestPermissionException(403): 소유권 없음
+
+    Description:
+        상세 페이지에서 "전용면적 확인하기" 버튼으로 호출. nest.address_road 로 JUSO
+        재조회 → ValidatedNestAddress 재구성 → _run_area_pipeline 실행.
+        - selected_dong 은 면적 계산 힌트 (_match_exclusive_use_items 의 dong 필터용)
+        - 면적 확정 시 nest.exclusive_area 갱신
+        - selected_dong 이 주어진 확정 케이스는 nest.address_detail 도 "{selected_dong} [{floor}층] {ho}호" 로 갱신 (후속 IROS 발급이 동일 동 정보 사용)
+        - JUSO 재조회가 no-result 또는 일시 장애면 empty response 로 downgrade
+          (사용자는 수동 입력 경로로 우회).
+    """
+    settings = get_settings()
+    owns_client = http_client is None
+    if owns_client:
+        http_client = httpx.AsyncClient()
+
+    try:
+        result = await db.execute(select(Nest).where(Nest.id == nest_id))
+        nest = result.scalar_one_or_none()
+        if not nest:
+            raise NestNotFoundException()
+        if nest.user_id != user_id:
+            raise NestPermissionException()
+
+        parsed = _parse_detail_address(nest.address_detail or "")
+        if not parsed.ho:
+            return NestResolveAreaResponse(exclusive_area=None, dong_candidates=[])
+
+        validator = NestJusoAddressValidator(
+            http_client=http_client,
+            search_api_key=settings.JUSO_API_KEY,
+            detail_api_key=settings.JUSO_DETAIL_API_KEY,
+        )
+        try:
+            resolved = await validator.search_road_address(nest.address_road)
+        except NestAddressValidationException:
+            logger.warning(
+                "resolve-area JUSO lookup returned no result: nest_id=%s, address_road=%s",
+                nest.id,
+                nest.address_road,
+            )
+            return NestResolveAreaResponse(exclusive_area=None, dong_candidates=[])
+        except InternalServerErrorException:
+            logger.exception(
+                "resolve-area JUSO lookup failed: nest_id=%s, address_road=%s",
+                nest.id,
+                nest.address_road,
+            )
+            return NestResolveAreaResponse(exclusive_area=None, dong_candidates=[])
+
+        validated = ValidatedNestAddress(
+            road_address=resolved.road_address,
+            jibun_address=resolved.jibun_address,
+            zonecode=resolved.zonecode,
+            building_name=resolved.building_name,
+            address_detail=nest.address_detail,
+            full_address=f"{resolved.road_address} {nest.address_detail or ''}".strip(),
+            detail_validated=True,
+            dong=selected_dong or parsed.dong,
+            floor=parsed.floor,
+            ho=parsed.ho,
+            adm_cd=resolved.adm_cd,
+            rn_mgt_sn=resolved.rn_mgt_sn,
+            udrt_yn=resolved.udrt_yn,
+            buld_mnnm=resolved.buld_mnnm,
+            buld_slno=resolved.buld_slno,
+            lnbr_mnnm=resolved.lnbr_mnnm,
+            lnbr_slno=resolved.lnbr_slno,
+            mt_yn=resolved.mt_yn,
+            bd_mgt_sn=resolved.bd_mgt_sn,
+        )
+
+        _, exclusive_result = await _run_area_pipeline(
+            validated_address=validated,
+            http_client=http_client,
+            service_key=settings.BUILDING_REGISTER_SERVICE_KEY,
+        )
+
+        if exclusive_result.area is not None:
+            nest.exclusive_area = exclusive_result.area
+            # picker 선택으로 면적이 확정되면 동 정보를 address_detail 에 반영해
+            # 후속 자동발급(IROS) 검색에서 동일한 동 정보를 사용하도록 한다.
+            if selected_dong and parsed.ho:
+                # selected_dong 은 _match_exclusive_use_items 가 반환한 원본 dongNm
+                # (예: "가동", "101동") 이므로 그대로 사용. "동" 접미사 재부착 금지.
+                detail_parts = [selected_dong]
+                if parsed.floor:
+                    detail_parts.append(f"{parsed.floor}층")
+                detail_parts.append(f"{parsed.ho}호")
+                nest.address_detail = " ".join(detail_parts)
+            await db.commit()
+
+        return NestResolveAreaResponse(
             exclusive_area=exclusive_result.area,
             dong_candidates=exclusive_result.dong_candidates,
         )

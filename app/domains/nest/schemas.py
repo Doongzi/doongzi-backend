@@ -133,7 +133,7 @@ class NestCreateRequest(BaseModel):
 
 
 class NestUpdateRequest(BaseModel):
-    """둥지 수정 요청. name·memo만 변경 가능. None 필드는 변경 없음."""
+    """둥지 수정 요청. name·memo·exclusive_area만 변경 가능. None 필드는 변경 없음."""
 
     model_config = ConfigDict(str_strip_whitespace=True, extra="ignore")
 
@@ -141,6 +141,46 @@ class NestUpdateRequest(BaseModel):
         default=None, min_length=1, max_length=100, description="둥지 이름"
     )
     memo: str | None = Field(default=None, description="메모")
+    exclusive_area: float | None = Field(
+        default=None,
+        gt=0,
+        description=(
+            "전용면적 (㎡). 상세 페이지 수동 입력 PATCH 경로용. "
+            "None 필드는 변경 없음 — model_dump(exclude_unset=True) 로 분기되므로 "
+            "값을 보내지 않으면 기존 값이 유지된다."
+        ),
+    )
+
+
+class NestResolveAreaRequest(BaseModel):
+    """상세 페이지에서 전용면적 재조회 요청. picker 선택 dong 을 힌트로 전달."""
+
+    model_config = ConfigDict(populate_by_name=True, extra="ignore", str_strip_whitespace=True)
+
+    selected_dong: str | None = Field(
+        default=None,
+        alias="selectedDong",
+        description=(
+            "사용자가 candidates 에서 선택한 ledger 동 이름 (면적 계산 힌트). "
+            "최초 호출에는 None, picker 응답 후 재호출에는 dongNm 원본값."
+        ),
+    )
+
+
+class NestResolveAreaResponse(BaseModel):
+    """전용면적 재조회 응답. validate-address 의 area 관련 부분집합."""
+
+    exclusive_area: float | None = Field(
+        default=None,
+        description="전용면적 (㎡). None 이면 자동 확정 실패 — 프론트는 candidates 또는 수동 입력 분기.",
+    )
+    dong_candidates: list[str] = Field(
+        default_factory=list,
+        description=(
+            "복수 동에 동일 호수가 존재해 사용자 재선택이 필요한 후보 동 목록. "
+            "비어있지 않으면 프론트는 picker 모달을 띄우고 selected_dong 으로 재호출해야 한다."
+        ),
+    )
 
 
 class NestData(BaseModel):
