@@ -9,11 +9,13 @@ import pytest
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.s3 import S3ObjectNotFoundError
 from app.domains.checklist.exceptions import (
     ManualUploadDocumentTypeNotSupportedException,
     ManualUploadFileTooLargeException,
     ManualUploadInvalidContentTypeException,
     ManualUploadInvalidPdfException,
+    ManualUploadObjectNotFoundException,
     ManualUploadPathMismatchException,
 )
 from app.domains.checklist.services.manual_upload_service import (
@@ -268,6 +270,33 @@ class TestCompleteManualUpload:
                 doc_type=DocumentTypeEnum.REGISTRY,
                 s3_key=wrong_doc_key,
             )
+
+    @pytest.mark.asyncio
+    async def test_object_not_uploaded_raises_400(
+        self, db_session: AsyncSession
+    ) -> None:
+        """업로드 없이 complete가 호출되면 500이 아니라 400으로 응답해야 한다."""
+        user = await _create_user(db_session)
+        nest = await _create_nest(db_session, user.id)
+        s3_key = self._valid_key(user.id, nest.id, "ledger")
+
+        with (
+            patch(
+                "app.domains.checklist.services.manual_upload_service.s3.head_object",
+                side_effect=S3ObjectNotFoundError(s3_key),
+            ),
+            patch(
+                "app.domains.checklist.services.manual_upload_service.s3.delete_object",
+            ),
+        ):
+            with pytest.raises(ManualUploadObjectNotFoundException):
+                await complete_manual_upload(
+                    db=db_session,
+                    nest_id=nest.id,
+                    user_id=user.id,
+                    doc_type=DocumentTypeEnum.LEDGER,
+                    s3_key=s3_key,
+                )
 
     @pytest.mark.asyncio
     async def test_file_size_exceeded_rolls_back_s3(

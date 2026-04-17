@@ -189,7 +189,7 @@ def _to_nest_data(
     Input:
         nest (Nest): 둥지 ORM 객체
         issuance_map (dict | None): document_type별 최신 발급 정보
-            예: {"REGISTRY": {"task_id": ..., "status": ..., "file_url": ...}, ...}
+            예: {"REGISTRY": {"status": ..., "has_file": ..., "file_url": ...}, ...}
         include_file_url (bool): True이면 file_url을 포함 (상세용)
 
     Output:
@@ -216,6 +216,8 @@ def _to_nest_data(
         updated_at=nest.updated_at,
         latest_registry_status=registry.get("status"),
         latest_ledger_status=ledger.get("status"),
+        has_registry_file=registry.get("has_file", False),
+        has_ledger_file=ledger.get("has_file", False),
         latest_registry_file_url=registry.get("file_url") if include_file_url else None,
         latest_ledger_file_url=ledger.get("file_url") if include_file_url else None,
     )
@@ -226,17 +228,31 @@ async def _build_issuance_map_for_nests(
     nest_ids: list[uuid.UUID],
     include_file_url: bool = False,
 ) -> dict[uuid.UUID, dict[str, dict[str, Any]]]:
-    """둥지 ID 목록에 대해 document_type별 최신 IssuanceTask를 조회한다."""
+    """둥지 ID 목록에 대해 document_type별 최신 task 상태와 최신 성공 파일을 분리 조회한다.
+
+    Input:
+        db (AsyncSession): 비동기 DB 세션
+        nest_ids (list[uuid.UUID]): 조회할 둥지 ID 목록
+        include_file_url (bool): True이면 최신 SUCCESS 파일의 presigned URL을 entry에 포함
+
+    Output:
+        dict[nest_id, dict[doc_type_key, {"status": ..., "has_file": ..., "file_url"?: ...}]]
+
+    Description:
+        - status는 가장 최근 IssuanceTask(모든 status 포함)의 status.
+        - has_file 및 file_url은 가장 최근의 status=SUCCESS AND file_id IS NOT NULL 인
+          IssuanceTask를 기준으로 산정. 최신 task가 FAILED/PROCESSING이어도 과거 성공 파일이
+          있으면 has_file=True, file_url도 제공됨.
+    """
     if not nest_ids:
         return {}
 
-    # ROW_NUMBER window function으로 nest_id + document_type별 최신 1건 추출
-    ranked = (
+    # 최신 task (status 용): 모든 status 포함 ROW_NUMBER 파티션
+    latest_ranked = (
         select(
             IssuanceTask.nest_id,
             IssuanceTask.document_type,
             IssuanceTask.status,
-            IssuanceTask.file_id,
             func.row_number()
             .over(
                 partition_by=[IssuanceTask.nest_id, IssuanceTask.document_type],
@@ -247,34 +263,62 @@ async def _build_issuance_map_for_nests(
         .where(IssuanceTask.nest_id.in_(nest_ids))
         .subquery()
     )
+    latest_query = select(
+        latest_ranked.c.nest_id,
+        latest_ranked.c.document_type,
+        latest_ranked.c.status,
+    ).where(latest_ranked.c.rn == 1)
+    latest_rows = (await db.execute(latest_query)).all()
 
-    query = select(
-        ranked.c.nest_id,
-        ranked.c.document_type,
-        ranked.c.status,
-        ranked.c.file_id,
-    ).where(ranked.c.rn == 1)
+    # 최신 SUCCESS task (has_file / file_url 용): SUCCESS + file_id 존재만 필터링한 뒤 ROW_NUMBER
+    success_ranked = (
+        select(
+            IssuanceTask.nest_id,
+            IssuanceTask.document_type,
+            IssuanceTask.file_id,
+            func.row_number()
+            .over(
+                partition_by=[IssuanceTask.nest_id, IssuanceTask.document_type],
+                order_by=IssuanceTask.created_at.desc(),
+            )
+            .label("rn"),
+        )
+        .where(
+            IssuanceTask.nest_id.in_(nest_ids),
+            IssuanceTask.status == TaskStatusEnum.SUCCESS,
+            IssuanceTask.file_id.is_not(None),
+        )
+        .subquery()
+    )
+    success_query = select(
+        success_ranked.c.nest_id,
+        success_ranked.c.document_type,
+        success_ranked.c.file_id,
+    ).where(success_ranked.c.rn == 1)
+    success_rows = (await db.execute(success_query)).all()
 
-    rows = (await db.execute(query)).all()
+    def _doc_key(doc_type: Any) -> str:
+        return doc_type if isinstance(doc_type, str) else doc_type.value
 
     result: dict[uuid.UUID, dict[str, dict[str, Any]]] = {}
-    for row in rows:
-        nest_id = row.nest_id
-        doc_type_key = (
-            row.document_type
-            if isinstance(row.document_type, str)
-            else row.document_type.value
-        )
-        entry: dict[str, Any] = {
-            "status": row.status,
-        }
 
-        if include_file_url and row.status == TaskStatusEnum.SUCCESS and row.file_id:
+    for row in latest_rows:
+        entry = result.setdefault(row.nest_id, {}).setdefault(
+            _doc_key(row.document_type), {}
+        )
+        entry["status"] = row.status
+        entry["has_file"] = False  # 기본값, 아래 루프에서 덮어씀
+
+    for row in success_rows:
+        entry = result.setdefault(row.nest_id, {}).setdefault(
+            _doc_key(row.document_type), {}
+        )
+        entry["has_file"] = True
+
+        if include_file_url and row.file_id:
             file_record = await db.get(File, row.file_id)
             if file_record and file_record.s3_url:
                 entry["file_url"] = generate_presigned_url(file_record.s3_url)
-
-        result.setdefault(nest_id, {})[doc_type_key] = entry
 
     return result
 

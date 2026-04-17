@@ -93,6 +93,7 @@ async def request_issuance(
     user_id: uuid.UUID,
     doc_type: DocumentTypeEnum,
     triggered_by: IssuanceTriggeredByEnum = IssuanceTriggeredByEnum.AUTO,
+    force: bool = False,
 ) -> IssuanceTask:
     """
     Input:
@@ -101,6 +102,9 @@ async def request_issuance(
         - user_id (uuid.UUID): 발급 요청 사용자 ID
         - doc_type (DocumentTypeEnum): 발급할 문서 종류
         - triggered_by (IssuanceTriggeredByEnum): 자동(둥지 생성) 또는 수동(사용자 요청) 발급 구분
+        - force (bool): True이면 LEDGER SUCCESS 캐시 재사용을 건너뛰고 새 task를 생성합니다.
+          사용자가 "이미 파일이 있는데도 새로 떼겠다"고 확인 모달을 통과한 경우에 사용합니다.
+          PROCESSING/PENDING 재사용은 force 여부와 무관하게 유지됩니다(중복 dispatch 방지).
 
     Output:
         - IssuanceTask: 새로 생성했거나 재사용한 발급 작업 레코드
@@ -112,7 +116,7 @@ async def request_issuance(
 
     Description:
         - 둥지 존재 여부와 소유 권한을 먼저 검증합니다.
-        - 건축물대장(LEDGER)은 이미 SUCCESS이고 file_id가 있는 작업이 있으면 그대로 반환합니다.
+        - 건축물대장(LEDGER)은 force=False일 때만 SUCCESS이고 file_id가 있는 작업이 있으면 그대로 반환합니다.
           이 경우 triggered_by 승격은 수행하지 않습니다(이미 완료된 캐시 응답이므로).
         - PROCESSING 작업이 있으면 해당 작업을 재사용합니다.
         - PENDING 작업이 있으면 stale 여부를 다시 확인해 재사용하거나 FAILED로 마감합니다.
@@ -130,7 +134,8 @@ async def request_issuance(
 
     # 건축물대장은 변경이 거의 없으므로 SUCCESS 태스크 재사용
     # 등기부등본은 계약 과정에서 재발급이 필요하므로 재사용하지 않음
-    if doc_type == DocumentTypeEnum.LEDGER:
+    # force=True면 사용자가 확인 모달을 통과해 명시적으로 새 발급을 요청한 경우이므로 캐시를 건너뜀
+    if doc_type == DocumentTypeEnum.LEDGER and not force:
         success_task_result = await db.execute(
             select(IssuanceTask)
             .where(
