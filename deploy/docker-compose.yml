@@ -21,3 +21,12 @@ services:
       dockerfile: deploy/Dockerfile
     networks:
       - appnet
+
+  # [Beat] - 공통 설정만 남김
+  beat:
+    container_name: doongzi-beat
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    networks:
+      - appnet
