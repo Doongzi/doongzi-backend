@@ -18,7 +18,7 @@ JUSO_DETAIL_URL = "https://business.juso.go.kr/addrlink/addrDetailApi.do"
 JUSO_TIMEOUT = 10.0
 
 _SPACE_RE = re.compile(r"\s+")
-_DONG_RE = re.compile(r"(?P<dong>[가-힣0-9A-Za-z-]+)\s*동")
+_DONG_RE = re.compile(r"(?P<dong>[^\s층호]+)(?=\s+\d+\s*(?:층|호))")
 _FLOOR_RE = re.compile(
     r"(?P<floor>B\s*\d+|지하\s*\d+|\d+)\s*층",
     re.IGNORECASE,

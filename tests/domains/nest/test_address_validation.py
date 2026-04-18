@@ -8,7 +8,10 @@ from app.domains.nest.exceptions import (
     NestAddressValidationException,
 )
 from app.domains.nest.schemas import DaumPostcodeAddressPayload
-from app.domains.nest.utils.address_validation import NestJusoAddressValidator
+from app.domains.nest.utils.address_validation import (
+    NestJusoAddressValidator,
+    _parse_detail_address,
+)
 
 ROAD_ADDR_DOBONG = "서울특별시 도봉구 마들로 696"
 JIBUN_ADDR_DOBONG = "서울특별시 도봉구 방학동 720-33"
@@ -179,7 +182,9 @@ class TestNestJusoAddressValidator:
             await http_client.aclose()
 
         assert result.detail_validated is True
-        assert result.dong == "A"
+        # dong 은 ledger dongNm 원본을 그대로 보존 (_normalize_dong_ho 가 suffix 를
+        # 제거하므로 매칭 결과는 "A" 와 동일, round-trip 안정성만 확보)
+        assert result.dong == "A동"
         assert result.floor is None
         assert result.ho == "201"
         assert result.address_detail == "A동 201호"
@@ -370,7 +375,8 @@ class TestNestJusoAddressValidator:
             await http_client.aclose()
 
         assert result.detail_validated is True
-        assert result.dong == "자유형식"
+        # dong 은 층/호 앵커 앞 토큰을 통째로 반환 (ledger dongNm round-trip 용)
+        assert result.dong == "자유형식동"
         assert result.ho == "101"
         assert result.address_detail == "자유형식동 101호"
 
@@ -399,3 +405,50 @@ class TestNestJusoAddressValidator:
         assert result.detail_validated is True
         assert result.dong is None
         assert result.ho == "101"
+
+
+class TestParseDetailAddress:
+    """_parse_detail_address 의 dong 파싱 round-trip 동작 검증.
+
+    핵심: _match_exclusive_use_items 가 반환한 ledger dongNm (예: "가동",
+    "101동", "현대그린아파트") 을 resolve_nest_exclusive_area 가 address_detail
+    에 써넣은 뒤, 이후 같은 detail 을 재파싱할 때 dongNm 이 그대로 복원돼야
+    동일한 picker 를 다시 보여주지 않는다.
+    """
+
+    def test_hangul_dong_with_suffix(self) -> None:
+        """'가동' 처럼 한글 + '동' 접미사 케이스."""
+        parsed = _parse_detail_address("가동 101호")
+        assert parsed.dong == "가동"
+        assert parsed.ho == "101"
+
+    def test_numeric_dong_with_suffix(self) -> None:
+        """'101동' 처럼 숫자 + '동' 접미사 케이스."""
+        parsed = _parse_detail_address("101동 2층 101호")
+        assert parsed.dong == "101동"
+        assert parsed.floor == "2"
+        assert parsed.ho == "101"
+
+    def test_non_dong_suffix_round_trip(self) -> None:
+        """ledger dongNm 이 '동' 으로 끝나지 않아도 층/호 앞 토큰을 dong 으로 회수.
+
+        회귀 방지: 이전에는 `\\s*동` 리터럴 요구 때문에 '현대그린아파트' 같은
+        dongNm 이 재파싱되지 않아 resolve-area 호출 시 picker 가 다시 떴다.
+        """
+        parsed = _parse_detail_address("현대그린아파트 2층 101호")
+        assert parsed.dong == "현대그린아파트"
+        assert parsed.floor == "2"
+        assert parsed.ho == "101"
+
+    def test_no_dong_prefix_returns_none(self) -> None:
+        """층/호 만 있는 detail 은 dong 이 None."""
+        parsed = _parse_detail_address("2층 101호")
+        assert parsed.dong is None
+        assert parsed.floor == "2"
+        assert parsed.ho == "101"
+
+    def test_ho_only_returns_none_dong(self) -> None:
+        """호 만 있는 detail 도 dong 이 None."""
+        parsed = _parse_detail_address("101호")
+        assert parsed.dong is None
+        assert parsed.ho == "101"
