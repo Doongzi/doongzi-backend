@@ -12,6 +12,7 @@ from datetime import datetime, timezone
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from pydantic import ValidationError
 
 from app.core.exceptions import InternalServerErrorException
 from app.domains.nest.exceptions import (
@@ -20,6 +21,7 @@ from app.domains.nest.exceptions import (
     NestNotFoundException,
     NestPermissionException,
 )
+from app.domains.nest.schemas import NestResolveAreaRequest
 from app.domains.nest.service import _run_area_pipeline, resolve_nest_exclusive_area
 from app.domains.nest.utils.address_validation import (
     ResolvedRoadAddress,
@@ -637,3 +639,28 @@ async def test_pipeline_uses_original_params_when_no_correction() -> None:
     assert address_params.b_code == "1168010500"
     assert address_params.main_address_no == "720"
     assert address_params.sub_address_no == "33"
+
+
+# ---------------------------------------------------------------------------
+# NestResolveAreaRequest 스키마 유효성 검증
+# ---------------------------------------------------------------------------
+
+
+class TestNestResolveAreaRequest:
+    """selected_dong 길이 상한. address_detail(VARCHAR(255)) 에 연결되므로
+    422 (pydantic) 가 commit 시점 500 (StringDataRightTruncation) 을 막는다.
+    """
+
+    def test_accepts_selected_dong_within_limit(self) -> None:
+        req = NestResolveAreaRequest(selectedDong="가동")
+        assert req.selected_dong == "가동"
+
+    def test_accepts_none(self) -> None:
+        req = NestResolveAreaRequest()
+        assert req.selected_dong is None
+
+    def test_rejects_selected_dong_exceeding_max_length(self) -> None:
+        with pytest.raises(ValidationError) as exc_info:
+            NestResolveAreaRequest(selectedDong="A" * 101)
+        errors = exc_info.value.errors()
+        assert any(e["type"] == "string_too_long" for e in errors)

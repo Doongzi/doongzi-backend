@@ -162,9 +162,11 @@ class NestResolveAreaRequest(BaseModel):
     selected_dong: str | None = Field(
         default=None,
         alias="selectedDong",
+        max_length=100,
         description=(
             "사용자가 candidates 에서 선택한 ledger 동 이름 (면적 계산 힌트). "
-            "최초 호출에는 None, picker 응답 후 재호출에는 dongNm 원본값."
+            "최초 호출에는 None, picker 응답 후 재호출에는 dongNm 원본값. "
+            "address_detail(VARCHAR(255)) 에 연결되는 경로이므로 100자 상한."
         ),
     )
 
