@@ -155,7 +155,9 @@ class NestUpdateRequest(BaseModel):
 class NestResolveAreaRequest(BaseModel):
     """상세 페이지에서 전용면적 재조회 요청. picker 선택 dong 을 힌트로 전달."""
 
-    model_config = ConfigDict(populate_by_name=True, extra="ignore", str_strip_whitespace=True)
+    model_config = ConfigDict(
+        populate_by_name=True, extra="ignore", str_strip_whitespace=True
+    )
 
     selected_dong: str | None = Field(
         default=None,
