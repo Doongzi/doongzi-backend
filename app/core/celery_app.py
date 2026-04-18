@@ -43,7 +43,7 @@ celery_app.conf.task_routes = {
 
 # 5분마다 PENDING/PROCESSING 고착 태스크를 FAILED로 자동 정리 (backend worker 실행)
 celery_app.conf.beat_schedule = {
-    "cleanup-stale-issuance-tasks": {
+    "cleanup-stale-tasks": {
         "task": "beat.cleanup_stale_tasks",
         "schedule": crontab(minute="*/5"),
     },
