@@ -87,6 +87,7 @@ class TaskStatusEnum(KoreanEnum):
 class IssuanceTriggeredByEnum(KoreanEnum):
     AUTO = ("AUTO", "자동 발급")
     MANUAL = ("MANUAL", "수동 발급")
+    MANUAL_UPLOAD = ("MANUAL_UPLOAD", "사용자 직접 업로드")
 
 
 class IssuanceErrorCodeEnum(KoreanEnum):
@@ -109,4 +110,19 @@ class OcrErrorCodeEnum(KoreanEnum):
     DISPATCH_FAILED = ("DISPATCH_FAILED", "OCR 태스크 전송 실패")
     OCR_FAILED = ("OCR_FAILED", "OCR 처리 실패")
     SAVE_FAILED = ("SAVE_FAILED", "OCR 결과 저장 실패")
+    UNKNOWN = ("UNKNOWN", "알 수 없는 오류")
+
+
+class ClauseStatusEnum(KoreanEnum):
+    TOXIC_MANDATORY = ("TOXIC_MANDATORY", "독소(강행규정위반)")
+    TOXIC_CONDITIONAL = ("TOXIC_CONDITIONAL", "독소(상황따라유효)")
+    CAUTION = ("CAUTION", "주의")
+    NORMAL = ("NORMAL", "정상")
+
+
+class ClauseErrorCodeEnum(KoreanEnum):
+    DISPATCH_FAILED = ("DISPATCH_FAILED", "분석 태스크 전송 실패")
+    ANALYSIS_FAILED = ("ANALYSIS_FAILED", "분석 처리 실패")
+    SAVE_FAILED = ("SAVE_FAILED", "분석 결과 저장 실패")
+    RESULT_EXPIRED = ("RESULT_EXPIRED", "분석 결과 만료")
     UNKNOWN = ("UNKNOWN", "알 수 없는 오류")

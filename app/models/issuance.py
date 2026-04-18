@@ -20,12 +20,15 @@ if TYPE_CHECKING:
 
 class IssuanceTask(Base, TimestampMixin):
     """
-    등기부등본/건축물대장 자동 발급 비동기 태스크의 상태를 추적하는 모델입니다.
+    등기부등본/건축물대장의 **파일 획득 이력**을 기록하는 모델입니다.
 
     Description:
-        - Celery 태스크가 시작되면 PENDING으로 생성되고, 완료/실패 시 상태가 업데이트됩니다.
-        - 성공 시 file_id에 발급된 파일 레코드가 연결됩니다.
-        - 실패 시 error_code에 실패 원인이 기록됩니다.
+        - triggered_by로 파일이 어떤 경로로 들어왔는지 구분합니다:
+          AUTO(둥지 생성 시 자동 발급) / MANUAL(사용자 요청 재발급) / MANUAL_UPLOAD(사용자 PDF 직접 업로드).
+        - AUTO·MANUAL: Celery 태스크가 PENDING으로 생성되고 완료/실패 시 상태 전이.
+        - MANUAL_UPLOAD: 사용자 업로드 검증 완료 시 SUCCESS + file_id로 바로 insert (celery_task_id/error_code는 NULL).
+        - 성공 시 file_id에 획득된 파일 레코드가 연결됩니다.
+        - 실패 시 error_code에 실패 원인이 기록됩니다 (AUTO·MANUAL 전용).
     """
 
     __tablename__ = "issuance_task"
@@ -62,7 +65,7 @@ class IssuanceTask(Base, TimestampMixin):
     # 자동 발급(둥지 생성 시) vs 수동 발급(사용자 요청)
     # 파일 획득 경로: AUTO=자동 발급, MANUAL=사용자 요청 발급, MANUAL_UPLOAD=사용자 PDF 직접 업로드
     triggered_by: Mapped[IssuanceTriggeredByEnum] = mapped_column(
-        Enum(IssuanceTriggeredByEnum, native_enum=False, length=10),
+        Enum(IssuanceTriggeredByEnum, native_enum=False, length=20),
         default=IssuanceTriggeredByEnum.AUTO,
         server_default="AUTO",
     )

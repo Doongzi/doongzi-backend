@@ -15,6 +15,9 @@ from app.domains.checklist.schemas import (
     IssuanceData,
     IssuanceStatusData,
     LLMReportData,
+    ManualUploadCompleteData,
+    ManualUploadCompleteRequest,
+    ManualUploadPresignData,
     OcrStatusData,
 )
 from app.domains.checklist.services.issuance_service import (
@@ -23,6 +26,10 @@ from app.domains.checklist.services.issuance_service import (
     request_issuance,
 )
 from app.domains.checklist.services.llm_service import analyze_registry_with_llm
+from app.domains.checklist.services.manual_upload_service import (
+    complete_manual_upload,
+    create_manual_upload_url,
+)
 from app.models.analysis import File as FileModel
 from app.models.enums import DocumentTypeEnum, IssuanceTriggeredByEnum, TaskStatusEnum
 from app.models.ocr import OcrTask
@@ -37,12 +44,15 @@ router = APIRouter()
 )
 async def issue_registry(
     nestId: uuid.UUID,
+    force: bool = False,
     db: AsyncSession = Depends(get_db),
     user_id: uuid.UUID = Depends(get_current_user_uuid),
 ) -> BaseResponse[IssuanceData]:
     """
     Input:
         nestId (uuid.UUID): 등기부등본 발급 대상 둥지 ID
+        force (bool): 이미 성공한 파일이 있어도 새로 발급하려는 명시적 요청인지 여부 (쿼리 파라미터).
+            등기부등본은 캐시 재사용이 없으므로 동작 변화는 없지만, 두 문서 타입 간 API 대칭을 위해 허용합니다.
         db (AsyncSession): 비동기 데이터베이스 세션
         user_id (uuid.UUID): JWT access token에서 추출한 현재 사용자 ID
 
@@ -66,6 +76,7 @@ async def issue_registry(
         user_id=user_id,
         doc_type=DocumentTypeEnum.REGISTRY,
         triggered_by=IssuanceTriggeredByEnum.MANUAL,
+        force=force,
     )
 
     return BaseResponse(
@@ -150,12 +161,15 @@ async def get_registry_issue_status(
 )
 async def issue_ledger(
     nestId: uuid.UUID,
+    force: bool = False,
     db: AsyncSession = Depends(get_db),
     user_id: uuid.UUID = Depends(get_current_user_uuid),
 ) -> BaseResponse[IssuanceData]:
     """
     Input:
         nestId (uuid.UUID): 건축물대장 발급 대상 둥지 ID
+        force (bool): 이미 성공한 파일이 있어도 새로 발급하려는 명시적 요청인지 여부 (쿼리 파라미터).
+            True이면 기존 SUCCESS 태스크 재사용 로직을 건너뛰고 새 태스크를 생성합니다.
         db (AsyncSession): 비동기 데이터베이스 세션
         user_id (uuid.UUID): JWT access token에서 추출한 현재 사용자 ID
 
@@ -179,6 +193,7 @@ async def issue_ledger(
         user_id=user_id,
         doc_type=DocumentTypeEnum.LEDGER,
         triggered_by=IssuanceTriggeredByEnum.MANUAL,
+        force=force,
     )
 
     return BaseResponse(
@@ -338,4 +353,195 @@ async def get_ledger_issue_status(
             file_url=file_url,
             error_code=issuance_task.error_code,
         )
+    )
+
+
+@router.post(
+    "/registry/manual-upload-url",
+    response_model=BaseResponse[ManualUploadPresignData],
+    status_code=status.HTTP_201_CREATED,
+)
+async def create_registry_manual_upload_url(
+    nestId: uuid.UUID,
+    db: AsyncSession = Depends(get_db),
+    user_id: uuid.UUID = Depends(get_current_user_uuid),
+) -> BaseResponse[ManualUploadPresignData]:
+    """
+    Input:
+        nestId (uuid.UUID): 수동 업로드 대상 둥지 ID
+        db (AsyncSession): 비동기 데이터베이스 세션
+        user_id (uuid.UUID): JWT access token에서 추출한 현재 사용자 ID
+
+    Output:
+        BaseResponse[ManualUploadPresignData]: 등기부등본 업로드용 presigned PUT URL과 s3_key
+
+    Exception:
+        MissingTokenException(401): Authorization 헤더가 없는 경우
+        WrongTokenTypeException(401): refresh token을 전달한 경우
+        InvalidTokenException(401): 토큰이 유효하지 않거나 UUID 형식이 아닌 경우
+        NestNotFoundException(404): 대상 둥지를 찾을 수 없는 경우
+        NestPermissionException(403): 요청 사용자가 둥지 소유자가 아닌 경우
+
+    Description:
+        - 자동/수동 발급 실패 시 사용자가 직접 받아온 PDF를 업로드하기 위한 presigned PUT URL을 발급합니다.
+        - 클라이언트는 반환된 upload_url로 Content-Type: application/pdf 헤더와 함께 직접 PUT 업로드합니다.
+    """
+    upload_url, s3_key = await create_manual_upload_url(
+        db=db,
+        nest_id=nestId,
+        user_id=user_id,
+        doc_type=DocumentTypeEnum.REGISTRY,
+    )
+    return BaseResponse(
+        status=status.HTTP_201_CREATED,
+        message="Created",
+        data=ManualUploadPresignData(upload_url=upload_url, s3_key=s3_key),
+    )
+
+
+@router.post(
+    "/registry/manual-upload-complete",
+    response_model=BaseResponse[ManualUploadCompleteData],
+    status_code=status.HTTP_201_CREATED,
+)
+async def complete_registry_manual_upload(
+    nestId: uuid.UUID,
+    body: ManualUploadCompleteRequest,
+    db: AsyncSession = Depends(get_db),
+    user_id: uuid.UUID = Depends(get_current_user_uuid),
+) -> BaseResponse[ManualUploadCompleteData]:
+    """
+    Input:
+        nestId (uuid.UUID): 수동 업로드 대상 둥지 ID
+        body (ManualUploadCompleteRequest): s3_key를 포함한 완료 요청 본문
+        db (AsyncSession): 비동기 데이터베이스 세션
+        user_id (uuid.UUID): JWT access token에서 추출한 현재 사용자 ID
+
+    Output:
+        BaseResponse[ManualUploadCompleteData]: 생성된 IssuanceTask ID와 상태(SUCCESS)
+
+    Exception:
+        MissingTokenException(401): Authorization 헤더가 없는 경우
+        WrongTokenTypeException(401): refresh token을 전달한 경우
+        InvalidTokenException(401): 토큰이 유효하지 않거나 UUID 형식이 아닌 경우
+        NestNotFoundException(404): 대상 둥지를 찾을 수 없는 경우
+        NestPermissionException(403): 요청 사용자가 둥지 소유자가 아닌 경우
+        ManualUploadPathMismatchException(400): s3_key가 예상 prefix 밖
+        ManualUploadFileTooLargeException(400): 파일 크기가 10MB 초과
+        ManualUploadInvalidContentTypeException(400): Content-Type이 application/pdf가 아님
+        ManualUploadInvalidPdfException(400): PDF 매직바이트 검증 실패
+
+    Description:
+        - presign으로 받은 s3_key를 다시 검증하고 S3에서 실제 업로드된 파일의 메타데이터/매직바이트를 확인합니다.
+        - 검증 통과 시 File + IssuanceTask(MANUAL_UPLOAD, SUCCESS) 레코드를 한 트랜잭션으로 insert합니다.
+    """
+    issuance_task = await complete_manual_upload(
+        db=db,
+        nest_id=nestId,
+        user_id=user_id,
+        doc_type=DocumentTypeEnum.REGISTRY,
+        s3_key=body.s3_key,
+    )
+    return BaseResponse(
+        status=status.HTTP_201_CREATED,
+        message="Created",
+        data=ManualUploadCompleteData(
+            issuance_task_id=issuance_task.id,
+            status=issuance_task.status,
+        ),
+    )
+
+
+@router.post(
+    "/ledger/manual-upload-url",
+    response_model=BaseResponse[ManualUploadPresignData],
+    status_code=status.HTTP_201_CREATED,
+)
+async def create_ledger_manual_upload_url(
+    nestId: uuid.UUID,
+    db: AsyncSession = Depends(get_db),
+    user_id: uuid.UUID = Depends(get_current_user_uuid),
+) -> BaseResponse[ManualUploadPresignData]:
+    """
+    Input:
+        nestId (uuid.UUID): 수동 업로드 대상 둥지 ID
+        db (AsyncSession): 비동기 데이터베이스 세션
+        user_id (uuid.UUID): JWT access token에서 추출한 현재 사용자 ID
+
+    Output:
+        BaseResponse[ManualUploadPresignData]: 건축물대장 업로드용 presigned PUT URL과 s3_key
+
+    Exception:
+        MissingTokenException(401): Authorization 헤더가 없는 경우
+        WrongTokenTypeException(401): refresh token을 전달한 경우
+        InvalidTokenException(401): 토큰이 유효하지 않거나 UUID 형식이 아닌 경우
+        NestNotFoundException(404): 대상 둥지를 찾을 수 없는 경우
+        NestPermissionException(403): 요청 사용자가 둥지 소유자가 아닌 경우
+
+    Description:
+        - 자동/수동 발급 실패 시 사용자가 직접 받아온 건축물대장 PDF를 업로드하기 위한 presigned PUT URL을 발급합니다.
+    """
+    upload_url, s3_key = await create_manual_upload_url(
+        db=db,
+        nest_id=nestId,
+        user_id=user_id,
+        doc_type=DocumentTypeEnum.LEDGER,
+    )
+    return BaseResponse(
+        status=status.HTTP_201_CREATED,
+        message="Created",
+        data=ManualUploadPresignData(upload_url=upload_url, s3_key=s3_key),
+    )
+
+
+@router.post(
+    "/ledger/manual-upload-complete",
+    response_model=BaseResponse[ManualUploadCompleteData],
+    status_code=status.HTTP_201_CREATED,
+)
+async def complete_ledger_manual_upload(
+    nestId: uuid.UUID,
+    body: ManualUploadCompleteRequest,
+    db: AsyncSession = Depends(get_db),
+    user_id: uuid.UUID = Depends(get_current_user_uuid),
+) -> BaseResponse[ManualUploadCompleteData]:
+    """
+    Input:
+        nestId (uuid.UUID): 수동 업로드 대상 둥지 ID
+        body (ManualUploadCompleteRequest): s3_key를 포함한 완료 요청 본문
+        db (AsyncSession): 비동기 데이터베이스 세션
+        user_id (uuid.UUID): JWT access token에서 추출한 현재 사용자 ID
+
+    Output:
+        BaseResponse[ManualUploadCompleteData]: 생성된 IssuanceTask ID와 상태(SUCCESS)
+
+    Exception:
+        MissingTokenException(401): Authorization 헤더가 없는 경우
+        WrongTokenTypeException(401): refresh token을 전달한 경우
+        InvalidTokenException(401): 토큰이 유효하지 않거나 UUID 형식이 아닌 경우
+        NestNotFoundException(404): 대상 둥지를 찾을 수 없는 경우
+        NestPermissionException(403): 요청 사용자가 둥지 소유자가 아닌 경우
+        ManualUploadPathMismatchException(400): s3_key가 예상 prefix 밖
+        ManualUploadFileTooLargeException(400): 파일 크기가 10MB 초과
+        ManualUploadInvalidContentTypeException(400): Content-Type이 application/pdf가 아님
+        ManualUploadInvalidPdfException(400): PDF 매직바이트 검증 실패
+
+    Description:
+        - presign으로 받은 s3_key를 다시 검증하고 S3에서 실제 업로드된 파일의 메타데이터/매직바이트를 확인합니다.
+        - 검증 통과 시 File + IssuanceTask(MANUAL_UPLOAD, SUCCESS) 레코드를 한 트랜잭션으로 insert합니다.
+    """
+    issuance_task = await complete_manual_upload(
+        db=db,
+        nest_id=nestId,
+        user_id=user_id,
+        doc_type=DocumentTypeEnum.LEDGER,
+        s3_key=body.s3_key,
+    )
+    return BaseResponse(
+        status=status.HTTP_201_CREATED,
+        message="Created",
+        data=ManualUploadCompleteData(
+            issuance_task_id=issuance_task.id,
+            status=issuance_task.status,
+        ),
     )

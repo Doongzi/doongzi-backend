@@ -51,7 +51,7 @@ x-local-environment: &local-environment
 services:
   # 로컬 PostgreSQL 컨테이너
   db:
-    image: postgres:15-alpine
+    image: pgvector/pgvector:pg15
     container_name: doongzi-db
     volumes:
       - postgres_data:/var/lib/postgresql/data

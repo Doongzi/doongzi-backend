@@ -421,6 +421,64 @@ class TestRequestIssuance:
             )
 
     @pytest.mark.asyncio
+    async def test_ledger_force_skips_success_reuse(
+        self,
+        db_session: AsyncSession,
+    ) -> None:
+        """force=True이면 LEDGER SUCCESS 캐시를 건너뛰고 새 태스크를 dispatch합니다."""
+        user = await _create_user(db_session)
+        nest = await _create_nest(db_session, user.id)
+        existing = await _create_issuance_task(
+            db_session,
+            nest.id,
+            DocumentTypeEnum.LEDGER,
+            TaskStatusEnum.SUCCESS,
+        )
+
+        with patch(
+            "app.domains.checklist.services.issuance_service.celery_app"
+        ) as mock_celery:
+            mock_celery.send_task.return_value = MagicMock(id="celery-force-123")
+
+            result = await request_issuance(
+                db_session,
+                nest.id,
+                user.id,
+                DocumentTypeEnum.LEDGER,
+                force=True,
+            )
+
+        assert result.id != existing.id
+        assert result.status == TaskStatusEnum.PENDING
+        mock_celery.send_task.assert_called_once()
+
+    @pytest.mark.asyncio
+    async def test_ledger_force_still_reuses_processing_task(
+        self,
+        db_session: AsyncSession,
+    ) -> None:
+        """force=True여도 PROCESSING 재사용은 유지됩니다(중복 dispatch 방지)."""
+        user = await _create_user(db_session)
+        nest = await _create_nest(db_session, user.id)
+        existing = await _create_issuance_task(
+            db_session,
+            nest.id,
+            DocumentTypeEnum.LEDGER,
+            TaskStatusEnum.PROCESSING,
+        )
+
+        result = await request_issuance(
+            db_session,
+            nest.id,
+            user.id,
+            DocumentTypeEnum.LEDGER,
+            force=True,
+        )
+
+        assert result.id == existing.id
+        assert result.status == TaskStatusEnum.PROCESSING
+
+    @pytest.mark.asyncio
     async def test_celery_dispatch_failure_marks_task_failed(
         self,
         db_session: AsyncSession,

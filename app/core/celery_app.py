@@ -38,6 +38,7 @@ celery_app.conf.update(
 celery_app.conf.task_routes = {
     "issuance.*": {"queue": "issuance"},
     "ocr.*": {"queue": "ocr"},
+    "clause.*": {"queue": "clause"},
 }
 
 # 5분마다 PENDING/PROCESSING 고착 태스크를 FAILED로 자동 정리 (backend worker 실행)

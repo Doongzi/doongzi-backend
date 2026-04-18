@@ -13,6 +13,45 @@ from app.models.enums import (
 )
 
 
+class ManualUploadPresignData(BaseModel):
+    """
+    수동 업로드용 presigned PUT URL 응답 스키마입니다.
+
+    Description:
+        - POST /nests/{nestId}/analysis/{docType}/manual-upload-url 응답에 사용합니다.
+        - 클라이언트는 upload_url로 PDF를 PUT한 뒤 s3_key를 complete 호출에 전달합니다.
+    """
+
+    upload_url: str = Field(..., description="S3 presigned PUT URL (10분 유효)")
+    s3_key: str = Field(..., description="업로드 대상 S3 오브젝트 키")
+
+
+class ManualUploadCompleteRequest(BaseModel):
+    """
+    수동 업로드 완료 요청 스키마입니다.
+
+    Description:
+        - POST /nests/{nestId}/analysis/{docType}/manual-upload-complete 요청에 사용합니다.
+    """
+
+    s3_key: str = Field(
+        ..., max_length=500, description="presign 단계에서 발급받은 S3 오브젝트 키"
+    )
+
+
+class ManualUploadCompleteData(BaseModel):
+    """
+    수동 업로드 완료 응답 스키마입니다.
+
+    Description:
+        - POST /nests/{nestId}/analysis/{docType}/manual-upload-complete 응답에 사용합니다.
+        - 최신 파일 URL 등은 포함하지 않으며, 클라이언트는 이후 nest 재조회로 최신 상태를 얻습니다.
+    """
+
+    issuance_task_id: uuid.UUID
+    status: TaskStatusEnum
+
+
 class IssuanceData(BaseModel):
     """
     발급 요청 생성 응답 스키마입니다.
