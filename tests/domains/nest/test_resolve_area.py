@@ -16,6 +16,7 @@ import pytest
 from app.core.exceptions import InternalServerErrorException
 from app.domains.nest.exceptions import (
     NestAddressValidationException,
+    NestDuplicateAddressException,
     NestNotFoundException,
     NestPermissionException,
 )
@@ -51,11 +52,23 @@ class _FakeNest:
         self.created_at = NOW
 
 
-def _mock_db(nest: _FakeNest | None) -> AsyncMock:
+def _mock_db(nest: _FakeNest | None, *extra_scalars: object) -> AsyncMock:
+    """execute 모킹. 기본은 nest SELECT 1회. extra_scalars 를 넘기면 그만큼
+    후속 execute 가 추가 mock 결과를 반환 (예: 중복 주소 검사 SELECT).
+    """
     mock_db = AsyncMock()
-    mock_result = MagicMock()
-    mock_result.scalar_one_or_none.return_value = nest
-    mock_db.execute.return_value = mock_result
+    if not extra_scalars:
+        mock_result = MagicMock()
+        mock_result.scalar_one_or_none.return_value = nest
+        mock_db.execute.return_value = mock_result
+        return mock_db
+
+    result_mocks = []
+    for value in (nest, *extra_scalars):
+        r = MagicMock()
+        r.scalar_one_or_none.return_value = value
+        result_mocks.append(r)
+    mock_db.execute.side_effect = result_mocks
     return mock_db
 
 
@@ -204,7 +217,8 @@ async def test_resolve_with_hint_returns_area() -> None:
     """picker 선택 dong 힌트로 재호출 시 매칭 성공."""
     user_id = uuid.uuid4()
     nest = _FakeNest(user_id=user_id, address_detail="101호")
-    mock_db = _mock_db(nest)
+    # None = 중복 주소 없음 (덮어쓰기 직전 _assert_no_duplicate_address 통과)
+    mock_db = _mock_db(nest, None)
 
     with (
         patch(
@@ -281,7 +295,8 @@ async def test_resolve_updates_address_detail_when_dong_selected() -> None:
     """
     user_id = uuid.uuid4()
     nest = _FakeNest(user_id=user_id, address_detail="2층 101호")
-    mock_db = _mock_db(nest)
+    # None = 중복 주소 없음 (덮어쓰기 직전 _assert_no_duplicate_address 통과)
+    mock_db = _mock_db(nest, None)
 
     with (
         patch(
@@ -338,6 +353,50 @@ async def test_resolve_preserves_address_detail_when_no_dong_selected() -> None:
         )
 
     assert nest.address_detail == "2층 101호"
+
+
+@pytest.mark.asyncio
+async def test_resolve_raises_when_new_detail_collides_with_existing_nest() -> None:
+    """picker 선택으로 재구성한 detail 이 동일 유저의 다른 활성 둥지와 충돌하면 409.
+
+    시나리오: Nest A "가동 101호" 가 이미 존재하는 상태에서, Nest B "101호" 의
+    resolve-area 가 selected_dong="가동" 으로 호출되어 B 의 detail 이 "가동 101호"
+    로 재구성되는 경우. create_nest 의 (user_id, address_road, address_detail)
+    유일성 불변식을 뚫지 않도록 덮어쓰기 전에 차단되어야 한다.
+    """
+    user_id = uuid.uuid4()
+    nest_b = _FakeNest(user_id=user_id, address_detail="101호")
+    colliding_nest_id = uuid.uuid4()
+    # 두 번째 execute 결과 = Nest A 의 id (중복 발견 → 예외)
+    mock_db = _mock_db(nest_b, colliding_nest_id)
+
+    with (
+        patch(
+            "app.domains.nest.service.NestJusoAddressValidator.search_road_address",
+            new=AsyncMock(return_value=_resolved_road_address()),
+        ),
+        patch(
+            "app.domains.nest.service._run_area_pipeline",
+            new=AsyncMock(
+                return_value=(
+                    _apt_resolution(),
+                    ExclusiveAreaResult(area=28.2, dong_candidates=[]),
+                )
+            ),
+        ),
+    ):
+        with pytest.raises(NestDuplicateAddressException):
+            await resolve_nest_exclusive_area(
+                db=mock_db,
+                nest_id=nest_b.id,
+                user_id=user_id,
+                selected_dong="가동",
+            )
+
+    # 덮어쓰기는 예외 전에 차단 — detail/area 모두 원본 보존, commit 금지
+    assert nest_b.address_detail == "101호"
+    assert nest_b.exclusive_area is None
+    mock_db.commit.assert_not_awaited()
 
 
 # ---------------------------------------------------------------------------

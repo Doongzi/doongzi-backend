@@ -267,9 +267,9 @@ async def resolve_nest_exclusive_area(
         )
 
         if exclusive_result.area is not None:
-            nest.exclusive_area = exclusive_result.area
             # picker 선택으로 면적이 확정되면 동 정보를 address_detail 에 반영해
             # 후속 자동발급(IROS) 검색에서 동일한 동 정보를 사용하도록 한다.
+            new_detail: str | None = None
             if selected_dong and parsed.ho:
                 # selected_dong 은 _match_exclusive_use_items 가 반환한 원본 dongNm
                 # (예: "가동", "101동") 이므로 그대로 사용. "동" 접미사 재부착 금지.
@@ -277,7 +277,23 @@ async def resolve_nest_exclusive_area(
                 if parsed.floor:
                     detail_parts.append(f"{parsed.floor}층")
                 detail_parts.append(f"{parsed.ho}호")
-                nest.address_detail = " ".join(detail_parts)
+                candidate = " ".join(detail_parts)
+                if candidate != nest.address_detail:
+                    new_detail = candidate
+
+            # 덮어쓰기가 create_nest 의 (user_id, address_road, address_detail)
+            # 유일성 불변식을 뚫지 않도록 사전 검증.
+            if new_detail is not None:
+                await _assert_no_duplicate_address(
+                    db,
+                    user_id=nest.user_id,
+                    address_road=nest.address_road,
+                    address_detail=new_detail,
+                    exclude_nest_id=nest.id,
+                )
+                nest.address_detail = new_detail
+
+            nest.exclusive_area = exclusive_result.area
             await db.commit()
 
         return NestResolveAreaResponse(
@@ -292,6 +308,38 @@ async def resolve_nest_exclusive_area(
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
+
+
+async def _assert_no_duplicate_address(
+    db: AsyncSession,
+    *,
+    user_id: uuid.UUID,
+    address_road: str,
+    address_detail: str | None,
+    exclude_nest_id: uuid.UUID | None = None,
+) -> None:
+    """(user_id, address_road, address_detail) 조합으로 활성 둥지 중복 여부 검사.
+
+    INSERT (create_nest) 와 UPDATE (resolve_nest_exclusive_area 의 detail 덮어쓰기)
+    양쪽이 공유하는 불변식. resolve 경로는 자기 자신을 후보에서 제외하기 위해
+    exclude_nest_id 를 넘긴다.
+    """
+    detail_cond = (
+        Nest.address_detail.is_(None)
+        if address_detail is None
+        else Nest.address_detail == address_detail
+    )
+    conditions = [
+        Nest.user_id == user_id,
+        Nest.address_road == address_road,
+        detail_cond,
+        Nest.deleted_at.is_(None),
+    ]
+    if exclude_nest_id is not None:
+        conditions.append(Nest.id != exclude_nest_id)
+    duplicate = await db.execute(select(Nest.id).where(*conditions))
+    if duplicate.scalar_one_or_none() is not None:
+        raise NestDuplicateAddressException()
 
 
 async def _get_property_type_id(
@@ -611,21 +659,12 @@ async def create_nest(
         5. commit (한 트랜잭션)
         6. Celery 건축물대장 PDF 발급 dispatch (fire-and-forget)
     """
-    detail_cond = (
-        Nest.address_detail.is_(None)
-        if payload.address_detail is None
-        else Nest.address_detail == payload.address_detail
+    await _assert_no_duplicate_address(
+        db,
+        user_id=user_id,
+        address_road=payload.address_road,
+        address_detail=payload.address_detail,
     )
-    duplicate = await db.execute(
-        select(Nest.id).where(
-            Nest.user_id == user_id,
-            Nest.address_road == payload.address_road,
-            detail_cond,
-            Nest.deleted_at.is_(None),
-        )
-    )
-    if duplicate.scalar_one_or_none() is not None:
-        raise NestDuplicateAddressException()
 
     type_id = await _get_property_type_id(db, payload.property_type)
 
