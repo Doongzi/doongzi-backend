@@ -131,8 +131,7 @@ services:
     user: appuser
     ports:
       - "8000:8000"
-    <<: *backend-secrets
-    <<: *backend-environment
+    <<: [*backend-secrets, *backend-environment]
     deploy:
       resources:
         reservations:
@@ -147,8 +146,7 @@ services:
     restart: always
     user: appuser
     command: celery -A app.core.celery_app worker -Q celery --loglevel=info
-    <<: *backend-secrets
-    <<: *backend-environment
+    <<: [*backend-secrets, *backend-environment]
     deploy:
       resources:
         reservations:
@@ -164,8 +162,7 @@ services:
     restart: unless-stopped
     user: appuser
     command: celery -A app.core.celery_app beat --loglevel=info
-    <<: *backend-secrets
-    <<: *backend-environment
+    <<: [*backend-secrets, *backend-environment]
     deploy:
       resources:
         reservations:
