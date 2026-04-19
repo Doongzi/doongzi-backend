@@ -1,3 +1,128 @@
+# 모든 백엔드 서비스(app, worker, beat)가 공유하는 secrets/environment 앵커
+x-backend-secrets: &backend-secrets
+  secrets:
+    - source: POSTGRES_PASSWORD
+      target: POSTGRES_PASSWORD
+      uid: '1000'
+      mode: 0400
+    - source: JUSO_API_KEY
+      target: JUSO_API_KEY
+      uid: '1000'
+      mode: 0400
+    - source: JUSO_DETAIL_API_KEY
+      target: JUSO_DETAIL_API_KEY
+      uid: '1000'
+      mode: 0400
+    - source: IROS_PHONE_NUMBER
+      target: IROS_PHONE_NUMBER
+      uid: '1000'
+      mode: 0400
+    - source: IROS_TEMPORARY_PASSWORD
+      target: IROS_TEMPORARY_PASSWORD
+      uid: '1000'
+      mode: 0400
+    - source: PAYMENT_CODE_1
+      target: PAYMENT_CODE_1
+      uid: '1000'
+      mode: 0400
+    - source: PAYMENT_CODE_2
+      target: PAYMENT_CODE_2
+      uid: '1000'
+      mode: 0400
+    - source: PREPAYMENT_PASSWORD
+      target: PREPAYMENT_PASSWORD
+      uid: '1000'
+      mode: 0400
+    - source: BUILDING_REGISTER_SERVICE_KEY
+      target: BUILDING_REGISTER_SERVICE_KEY
+      uid: '1000'
+      mode: 0400
+    - source: EAIS_ID
+      target: EAIS_ID
+      uid: '1000'
+      mode: 0400
+    - source: EAIS_PASSWORD
+      target: EAIS_PASSWORD
+      uid: '1000'
+      mode: 0400
+    - source: JWT_SECRET_KEY
+      target: JWT_SECRET_KEY
+      uid: '1000'
+      mode: 0400
+    - source: SMTP_PASSWORD
+      target: SMTP_PASSWORD
+      uid: '1000'
+      mode: 0400
+    - source: KHUG_PRESALE_API_KEY
+      target: KHUG_PRESALE_API_KEY
+      uid: '1000'
+      mode: 0400
+    - source: APART_MARKET_PRICE_API_KEY
+      target: APART_MARKET_PRICE_API_KEY
+      uid: '1000'
+      mode: 0400
+    - source: OFFICETEL_MARKET_PRICE_API_KEY
+      target: OFFICETEL_MARKET_PRICE_API_KEY
+      uid: '1000'
+      mode: 0400
+    - source: ROW_HOUSE_MARKET_PRICE_API_KEY
+      target: ROW_HOUSE_MARKET_PRICE_API_KEY
+      uid: '1000'
+      mode: 0400
+    - source: DETACHED_HOUSE_MARKET_PRICE_API_KEY
+      target: DETACHED_HOUSE_MARKET_PRICE_API_KEY
+      uid: '1000'
+      mode: 0400
+    - source: COORD_API_KEY
+      target: COORD_API_KEY
+      uid: '1000'
+      mode: 0400
+    - source: GOOGLE_CLIENT_ID
+      target: GOOGLE_CLIENT_ID
+      uid: '1000'
+      mode: 0400
+    - source: KAKAO_CLIENT_ID
+      target: KAKAO_CLIENT_ID
+      uid: '1000'
+      mode: 0400
+    - source: NAVER_CLIENT_ID
+      target: NAVER_CLIENT_ID
+      uid: '1000'
+      mode: 0400
+    - source: NAVER_CLIENT_SECRET
+      target: NAVER_CLIENT_SECRET
+      uid: '1000'
+      mode: 0400
+    - source: OPENAI_API_KEY
+      target: OPENAI_API_KEY
+      uid: '1000'
+      mode: 0400
+
+x-backend-environment: &backend-environment
+  environment:
+    # ENV_MODE는 .env.dev / .env.prod 에서 주입 (dev | prod)
+    - ENV_MODE=${ENV_MODE}
+    # [CORS] 프론트엔드 URL
+    - ALL_CORS_ORIGINS=${ALL_CORS_ORIGINS}
+    # [RDS] AWS 엔드포인트
+    - POSTGRES_HOST=${POSTGRES_HOST}
+    - POSTGRES_PORT=5432
+    - POSTGRES_USER=${POSTGRES_USER}
+    - POSTGRES_DB=${POSTGRES_DB}
+    # [ElastiCache] AWS 엔드포인트
+    - REDIS_HOST=${REDIS_HOST}
+    - REDIS_PORT=${REDIS_PORT:-6379}
+    - REDIS_TLS=true
+    # [S3] EC2에서는 IAM Role로 인증
+    - AWS_REGION=ap-northeast-2
+    - S3_BUCKET_NAME=${S3_BUCKET_NAME}
+    # [SMTP] 이메일 발송 설정
+    - SMTP_HOST=${SMTP_HOST}
+    - SMTP_PORT=${SMTP_PORT}
+    - SMTP_USER=${SMTP_USER}
+    # [LLM - OpenAI API]
+    - LLM_MODEL=${LLM_MODEL}
+
 services:
   app:
     image: srogsrogi/doongzi-backend:${IMAGE_TAG}
@@ -6,130 +131,7 @@ services:
     user: appuser
     ports:
       - "8000:8000"
-
-    # [Secret] 민감 정보는 파일로 마운트 → pydantic-settings가 /run/secrets/{필드명} 으로 읽음
-    secrets:
-      - source: POSTGRES_PASSWORD
-        target: POSTGRES_PASSWORD
-        uid: '1000' # appuser의 UID
-        mode: 0400  # 읽기 전용
-      - source: JUSO_API_KEY
-        target: JUSO_API_KEY
-        uid: '1000'
-        mode: 0400
-      - source: JUSO_DETAIL_API_KEY
-        target: JUSO_DETAIL_API_KEY
-        uid: '1000'
-        mode: 0400
-      - source: IROS_PHONE_NUMBER
-        target: IROS_PHONE_NUMBER
-        uid: '1000'
-        mode: 0400
-      - source: IROS_TEMPORARY_PASSWORD
-        target: IROS_TEMPORARY_PASSWORD
-        uid: '1000'
-        mode: 0400
-      - source: PAYMENT_CODE_1
-        target: PAYMENT_CODE_1
-        uid: '1000'
-        mode: 0400
-      - source: PAYMENT_CODE_2
-        target: PAYMENT_CODE_2
-        uid: '1000'
-        mode: 0400
-      - source: PREPAYMENT_PASSWORD
-        target: PREPAYMENT_PASSWORD
-        uid: '1000'
-        mode: 0400
-      - source: BUILDING_REGISTER_SERVICE_KEY
-        target: BUILDING_REGISTER_SERVICE_KEY
-        uid: '1000'
-        mode: 0400
-      - source: EAIS_ID
-        target: EAIS_ID
-        uid: '1000'
-        mode: 0400
-      - source: EAIS_PASSWORD
-        target: EAIS_PASSWORD
-        uid: '1000'
-        mode: 0400
-      - source: JWT_SECRET_KEY
-        target: JWT_SECRET_KEY
-        uid: '1000'
-        mode: 0400
-      - source: SMTP_PASSWORD
-        target: SMTP_PASSWORD
-        uid: '1000'
-        mode: 0400
-      - source: KHUG_PRESALE_API_KEY
-        target: KHUG_PRESALE_API_KEY
-        uid: '1000'
-        mode: 0400
-      - source: APART_MARKET_PRICE_API_KEY
-        target: APART_MARKET_PRICE_API_KEY
-        uid: '1000'
-        mode: 0400
-      - source: OFFICETEL_MARKET_PRICE_API_KEY
-        target: OFFICETEL_MARKET_PRICE_API_KEY
-        uid: '1000'
-        mode: 0400
-      - source: ROW_HOUSE_MARKET_PRICE_API_KEY
-        target: ROW_HOUSE_MARKET_PRICE_API_KEY
-        uid: '1000'
-        mode: 0400
-      - source: DETACHED_HOUSE_MARKET_PRICE_API_KEY
-        target: DETACHED_HOUSE_MARKET_PRICE_API_KEY
-        uid: '1000'
-        mode: 0400
-      - source: COORD_API_KEY
-        target: COORD_API_KEY
-        uid: '1000'
-        mode: 0400
-      - source: GOOGLE_CLIENT_ID
-        target: GOOGLE_CLIENT_ID
-        uid: '1000'
-        mode: 0400
-      - source: KAKAO_CLIENT_ID
-        target: KAKAO_CLIENT_ID
-        uid: '1000'
-        mode: 0400
-      - source: NAVER_CLIENT_ID
-        target: NAVER_CLIENT_ID
-        uid: '1000'
-        mode: 0400
-      - source: NAVER_CLIENT_SECRET
-        target: NAVER_CLIENT_SECRET
-        uid: '1000'
-        mode: 0400
-      - source: OPENAI_API_KEY
-        target: OPENAI_API_KEY
-        uid: '1000'
-        mode: 0400
-
-    environment:
-      # ENV_MODE는 .env.dev / .env.prod 에서 주입 (dev | prod)
-      - ENV_MODE=${ENV_MODE}
-      # [CORS] 프론트엔드 URL
-      - ALL_CORS_ORIGINS=${ALL_CORS_ORIGINS}
-      # [RDS] AWS 엔드포인트
-      - POSTGRES_HOST=${POSTGRES_HOST}
-      - POSTGRES_PORT=5432
-      - POSTGRES_USER=${POSTGRES_USER}
-      - POSTGRES_DB=${POSTGRES_DB}
-      # [ElastiCache] AWS 엔드포인트
-      - REDIS_HOST=${REDIS_HOST}
-      - REDIS_PORT=${REDIS_PORT:-6379}
-      - REDIS_TLS=true
-      # [S3] EC2에서는 IAM Role로 인증
-      - AWS_REGION=ap-northeast-2
-      - S3_BUCKET_NAME=${S3_BUCKET_NAME}
-      # [SMTP] 이메일 발송 설정
-      - SMTP_HOST=${SMTP_HOST}
-      - SMTP_PORT=${SMTP_PORT}
-      - SMTP_USER=${SMTP_USER}
-      # [LLM - OpenAI API]
-      - LLM_MODEL=${LLM_MODEL}
-
+    <<: [*backend-secrets, *backend-environment]
     deploy:
       resources:
         reservations:
@@ -144,121 +146,7 @@ services:
     restart: always
     user: appuser
     command: celery -A app.core.celery_app worker -Q celery --loglevel=info
-    secrets:
-      - source: POSTGRES_PASSWORD
-        target: POSTGRES_PASSWORD
-        uid: '1000'
-        mode: 0400
-      - source: JUSO_API_KEY
-        target: JUSO_API_KEY
-        uid: '1000'
-        mode: 0400
-      - source: JUSO_DETAIL_API_KEY
-        target: JUSO_DETAIL_API_KEY
-        uid: '1000'
-        mode: 0400
-      - source: IROS_PHONE_NUMBER
-        target: IROS_PHONE_NUMBER
-        uid: '1000'
-        mode: 0400
-      - source: IROS_TEMPORARY_PASSWORD
-        target: IROS_TEMPORARY_PASSWORD
-        uid: '1000'
-        mode: 0400
-      - source: PAYMENT_CODE_1
-        target: PAYMENT_CODE_1
-        uid: '1000'
-        mode: 0400
-      - source: PAYMENT_CODE_2
-        target: PAYMENT_CODE_2
-        uid: '1000'
-        mode: 0400
-      - source: PREPAYMENT_PASSWORD
-        target: PREPAYMENT_PASSWORD
-        uid: '1000'
-        mode: 0400
-      - source: BUILDING_REGISTER_SERVICE_KEY
-        target: BUILDING_REGISTER_SERVICE_KEY
-        uid: '1000'
-        mode: 0400
-      - source: EAIS_ID
-        target: EAIS_ID
-        uid: '1000'
-        mode: 0400
-      - source: EAIS_PASSWORD
-        target: EAIS_PASSWORD
-        uid: '1000'
-        mode: 0400
-      - source: JWT_SECRET_KEY
-        target: JWT_SECRET_KEY
-        uid: '1000'
-        mode: 0400
-      - source: SMTP_PASSWORD
-        target: SMTP_PASSWORD
-        uid: '1000'
-        mode: 0400
-      - source: KHUG_PRESALE_API_KEY
-        target: KHUG_PRESALE_API_KEY
-        uid: '1000'
-        mode: 0400
-      - source: APART_MARKET_PRICE_API_KEY
-        target: APART_MARKET_PRICE_API_KEY
-        uid: '1000'
-        mode: 0400
-      - source: OFFICETEL_MARKET_PRICE_API_KEY
-        target: OFFICETEL_MARKET_PRICE_API_KEY
-        uid: '1000'
-        mode: 0400
-      - source: ROW_HOUSE_MARKET_PRICE_API_KEY
-        target: ROW_HOUSE_MARKET_PRICE_API_KEY
-        uid: '1000'
-        mode: 0400
-      - source: DETACHED_HOUSE_MARKET_PRICE_API_KEY
-        target: DETACHED_HOUSE_MARKET_PRICE_API_KEY
-        uid: '1000'
-        mode: 0400
-      - source: COORD_API_KEY
-        target: COORD_API_KEY
-        uid: '1000'
-        mode: 0400
-      - source: GOOGLE_CLIENT_ID
-        target: GOOGLE_CLIENT_ID
-        uid: '1000'
-        mode: 0400
-      - source: KAKAO_CLIENT_ID
-        target: KAKAO_CLIENT_ID
-        uid: '1000'
-        mode: 0400
-      - source: NAVER_CLIENT_ID
-        target: NAVER_CLIENT_ID
-        uid: '1000'
-        mode: 0400
-      - source: NAVER_CLIENT_SECRET
-        target: NAVER_CLIENT_SECRET
-        uid: '1000'
-        mode: 0400
-      - source: OPENAI_API_KEY
-        target: OPENAI_API_KEY
-        uid: '1000'
-        mode: 0400
-
-    environment:
-      - ENV_MODE=${ENV_MODE}
-      - ALL_CORS_ORIGINS=${ALL_CORS_ORIGINS}
-      - POSTGRES_HOST=${POSTGRES_HOST}
-      - POSTGRES_PORT=5432
-      - POSTGRES_USER=${POSTGRES_USER}
-      - POSTGRES_DB=${POSTGRES_DB}
-      - REDIS_HOST=${REDIS_HOST}
-      - REDIS_PORT=${REDIS_PORT:-6379}
-      - REDIS_TLS=true
-      - AWS_REGION=ap-northeast-2
-      - S3_BUCKET_NAME=${S3_BUCKET_NAME}
-      - SMTP_HOST=${SMTP_HOST}
-      - SMTP_PORT=${SMTP_PORT}
-      - SMTP_USER=${SMTP_USER}
-      # [LLM - OpenAI API]
-      - LLM_MODEL=${LLM_MODEL}
+    <<: [*backend-secrets, *backend-environment]
     deploy:
       resources:
         reservations:
@@ -267,6 +155,22 @@ services:
         limits:
           cpus: '2.0'
           memory: 2G
+
+  # beat와 worker는 반드시 별도 컨테이너로 분리 (동일 프로세스 --beat 방식은 프로덕션 비권장)
+  beat:
+    image: srogsrogi/doongzi-backend:${IMAGE_TAG}
+    restart: unless-stopped
+    user: appuser
+    command: celery -A app.core.celery_app beat --loglevel=info
+    <<: [*backend-secrets, *backend-environment]
+    deploy:
+      resources:
+        reservations:
+          cpus: '0.1'
+          memory: 256M
+        limits:
+          cpus: '0.5'
+          memory: 512M
 
 # [Secret 정의] 호스트의 secrets/ 폴더 파일을 매핑
 # 파일명 = 필드명 (pydantic-settings의 secrets_dir 규칙)
