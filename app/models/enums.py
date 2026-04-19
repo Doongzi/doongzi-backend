@@ -129,4 +129,5 @@ class ClauseErrorCodeEnum(KoreanEnum):
     LLM_FAILED = ("LLM_FAILED", "LLM 호출 실패")
     STALE_PENDING = ("STALE_PENDING", "대기 태스크 시간 초과")
     STALE_PROCESSING = ("STALE_PROCESSING", "처리 중 태스크 시간 초과")
+    WORKER_DEAD = ("WORKER_DEAD", "워커 사망")
     UNKNOWN = ("UNKNOWN", "알 수 없는 오류")
