@@ -267,7 +267,7 @@ async def analyze_insurance_eligibility(
         reasons.append(
             IneligibleReasonData(
                 code="DEPOSIT_LIMIT_EXCEEDED",
-                message=f"전세보증금({deposit // 100_000_000}억원)이 {region_name} 한도({deposit_limit // 100_000_000}억원)를 초과합니다.",
+                message=f"전세보증금({round(deposit / 100_000_000, 1)}억원)이 {region_name} 한도({deposit_limit // 100_000_000}억원)를 초과합니다.",
             )
         )
 
