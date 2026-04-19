@@ -60,6 +60,7 @@ def _to_nest_address_validation_data(
     resolution_result: PropertyTypeResolutionResult,
     exclusive_area: float | None = None,
     dong_candidates: list[str] | None = None,
+    matched_dong: str | None = None,
 ) -> NestAddressValidationData:
     return NestAddressValidationData(
         road_address=validated_address.road_address,
@@ -83,6 +84,7 @@ def _to_nest_address_validation_data(
         property_type_candidates=resolution_result.candidates,
         exclusive_area=exclusive_area,
         dong_candidates=dong_candidates or [],
+        matched_dong=matched_dong,
     )
 
 
@@ -162,6 +164,7 @@ async def validate_nest_address(
             resolution_result=resolution_result,
             exclusive_area=exclusive_result.area,
             dong_candidates=exclusive_result.dong_candidates,
+            matched_dong=exclusive_result.matched_dong,
         )
     finally:
         if owns_client:
@@ -214,7 +217,9 @@ async def resolve_nest_exclusive_area(
 
         parsed = _parse_detail_address(nest.address_detail or "")
         if not parsed.ho:
-            return NestResolveAreaResponse(exclusive_area=None, dong_candidates=[])
+            return NestResolveAreaResponse(
+                exclusive_area=None, dong_candidates=[], matched_dong=None
+            )
 
         validator = NestJusoAddressValidator(
             http_client=http_client,
@@ -229,14 +234,18 @@ async def resolve_nest_exclusive_area(
                 nest.id,
                 nest.address_road,
             )
-            return NestResolveAreaResponse(exclusive_area=None, dong_candidates=[])
+            return NestResolveAreaResponse(
+                exclusive_area=None, dong_candidates=[], matched_dong=None
+            )
         except InternalServerErrorException:
             logger.exception(
                 "resolve-area JUSO lookup failed: nest_id=%s, address_road=%s",
                 nest.id,
                 nest.address_road,
             )
-            return NestResolveAreaResponse(exclusive_area=None, dong_candidates=[])
+            return NestResolveAreaResponse(
+                exclusive_area=None, dong_candidates=[], matched_dong=None
+            )
 
         validated = ValidatedNestAddress(
             road_address=resolved.road_address,
@@ -267,13 +276,16 @@ async def resolve_nest_exclusive_area(
         )
 
         if exclusive_result.area is not None:
-            # picker 선택으로 면적이 확정되면 동 정보를 address_detail 에 반영해
+            # 면적이 확정되면 동 정보를 address_detail 에 반영해
             # 후속 자동발급(IROS) 검색에서 동일한 동 정보를 사용하도록 한다.
+            # - picker 선택(selected_dong) 경로
+            # - dong 없이 호만 입력했는데 ledger 단일 매칭으로 동을 식별한 경로(matched_dong)
             new_detail: str | None = None
-            if selected_dong and parsed.ho:
-                # selected_dong 은 _match_exclusive_use_items 가 반환한 원본 dongNm
+            dong_to_apply = selected_dong or exclusive_result.matched_dong
+            if dong_to_apply and parsed.ho:
+                # dong_to_apply 는 _match_exclusive_use_items 가 반환한 원본 dongNm
                 # (예: "가동", "101동") 이므로 그대로 사용. "동" 접미사 재부착 금지.
-                detail_parts = [selected_dong]
+                detail_parts = [dong_to_apply]
                 if parsed.floor:
                     detail_parts.append(f"{parsed.floor}층")
                 detail_parts.append(f"{parsed.ho}호")
@@ -299,6 +311,7 @@ async def resolve_nest_exclusive_area(
         return NestResolveAreaResponse(
             exclusive_area=exclusive_result.area,
             dong_candidates=exclusive_result.dong_candidates,
+            matched_dong=exclusive_result.matched_dong,
         )
     finally:
         if owns_client:

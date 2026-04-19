@@ -327,7 +327,7 @@ async def test_resolve_updates_address_detail_when_dong_selected() -> None:
 
 @pytest.mark.asyncio
 async def test_resolve_preserves_address_detail_when_no_dong_selected() -> None:
-    """selected_dong=None 이면 매칭 성공해도 address_detail 원본 보존."""
+    """selected_dong=None + matched_dong 미식별 → address_detail 원본 보존."""
     user_id = uuid.uuid4()
     nest = _FakeNest(user_id=user_id, address_detail="2층 101호")
     mock_db = _mock_db(nest)
@@ -355,6 +355,45 @@ async def test_resolve_preserves_address_detail_when_no_dong_selected() -> None:
         )
 
     assert nest.address_detail == "2층 101호"
+
+
+@pytest.mark.asyncio
+async def test_resolve_applies_matched_dong_when_user_omitted_dong() -> None:
+    """사용자가 동 미입력 + ledger 단일 매칭으로 동 식별 시 address_detail 자동 반영.
+
+    후속 IROS 발급이 동일한 동 정보를 사용하도록 보장하기 위함.
+    """
+    user_id = uuid.uuid4()
+    nest = _FakeNest(user_id=user_id, address_detail="2층 101호")
+    # None = 중복 주소 없음 (덮어쓰기 직전 _assert_no_duplicate_address 통과)
+    mock_db = _mock_db(nest, None)
+
+    with (
+        patch(
+            "app.domains.nest.service.NestJusoAddressValidator.search_road_address",
+            new=AsyncMock(return_value=_resolved_road_address()),
+        ),
+        patch(
+            "app.domains.nest.service._run_area_pipeline",
+            new=AsyncMock(
+                return_value=(
+                    _apt_resolution(),
+                    ExclusiveAreaResult(
+                        area=28.2, dong_candidates=[], matched_dong="가동"
+                    ),
+                )
+            ),
+        ),
+    ):
+        result = await resolve_nest_exclusive_area(
+            db=mock_db,
+            nest_id=nest.id,
+            user_id=user_id,
+            selected_dong=None,
+        )
+
+    assert nest.address_detail == "가동 2층 101호"
+    assert result.matched_dong == "가동"
 
 
 @pytest.mark.asyncio

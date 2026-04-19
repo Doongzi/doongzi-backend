@@ -1044,10 +1044,15 @@ class ExclusiveAreaResult:
 
     dong_candidates가 비어있지 않으면 복수 동에 같은 호가 존재해
     사용자 재선택이 필요한 상태. 이 경우 area는 None.
+
+    matched_dong은 ho가 단일 매칭된 경우 그 item의 dongNm. 사용자가
+    dong 미입력 상태였던 경우 프론트에서 주소 상세에 자동 채워넣어
+    후속 IROS 발급에서 동일 동 정보를 재사용하도록 돕는다.
     """
 
     area: float | None
     dong_candidates: list[str]
+    matched_dong: str | None = None
 
 
 async def fetch_exclusive_area(
@@ -1118,13 +1123,22 @@ async def fetch_exclusive_area(
         return ExclusiveAreaResult(area=None, dong_candidates=result.dong_candidates)
 
     if result.matched:
+        matched_dong = (result.matched[0].get("dongNm") or "").strip() or None
         try:
             value = float(result.matched[0]["area"])
             area = value if value > 0 else None
-            return ExclusiveAreaResult(area=area, dong_candidates=[])
+            return ExclusiveAreaResult(
+                area=area,
+                dong_candidates=[],
+                matched_dong=matched_dong,
+            )
         except (KeyError, ValueError, TypeError):
             logger.warning("전유공용면적 area 파싱 실패: %s", result.matched[0])
-            return ExclusiveAreaResult(area=None, dong_candidates=[])
+            return ExclusiveAreaResult(
+                area=None,
+                dong_candidates=[],
+                matched_dong=matched_dong,
+            )
 
     logger.info("전유공용면적 매칭 실패: dong=%s ho=%s", dong_nm, ho_nm)
     return ExclusiveAreaResult(area=None, dong_candidates=[])

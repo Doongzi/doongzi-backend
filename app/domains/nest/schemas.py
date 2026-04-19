@@ -105,6 +105,15 @@ class NestAddressValidationData(BaseModel):
             "빈 리스트면 재선택 불필요."
         ),
     )
+    matched_dong: str | None = Field(
+        default=None,
+        description=(
+            "호 매칭이 단일 건이었던 경우 해당 item의 dongNm 원본값. "
+            "사용자가 dong 없이 호만 입력해도 서버가 단일 동을 식별한 케이스에 "
+            "값이 채워지며, 프론트는 이를 address_detail에 자동 반영해 "
+            "후속 IROS 발급이 동일 동 정보를 사용하도록 한다."
+        ),
+    )
 
 
 class NestCreateRequest(BaseModel):
@@ -183,6 +192,15 @@ class NestResolveAreaResponse(BaseModel):
         description=(
             "복수 동에 동일 호수가 존재해 사용자 재선택이 필요한 후보 동 목록. "
             "비어있지 않으면 프론트는 picker 모달을 띄우고 selected_dong 으로 재호출해야 한다."
+        ),
+    )
+    matched_dong: str | None = Field(
+        default=None,
+        description=(
+            "호가 단일 매칭된 경우 해당 item의 dongNm 원본값. "
+            "수동 확인 버튼(예: 상세 페이지)에서 사용자가 dong 없이 호만 입력했어도 "
+            "서버가 단일 동을 식별한 케이스에 값이 채워지며, "
+            "프론트는 이를 address_detail에 반영해 동일 동 정보로 후속 발급을 진행한다."
         ),
     )
 

@@ -940,6 +940,27 @@ class TestFetchExclusiveArea:
         assert result.dong_candidates == []
 
     @pytest.mark.asyncio
+    async def test_single_match_returns_matched_dong(self):
+        """dong 미입력 + 호 단일 매칭 → matched_dong 에 item의 dongNm 원본값."""
+        items = [
+            _make_exclusive_use_item(
+                dong_nm="가동", ho_nm="202", area=43.06, gb_cd="1"
+            ),
+            _make_exclusive_use_item(
+                dong_nm="가동", ho_nm="301", area=59.30, gb_cd="1"
+            ),
+        ]
+        resp = _make_mock_http_response(_wrap_exclusive_use_response(items))
+        client = _make_mock_http_client(resp)
+
+        result = await fetch_exclusive_area(
+            _DEFAULT_ADDR_PARAMS, client, "key", dong_nm=None, ho_nm="202호"
+        )
+        assert result.area == 43.06
+        assert result.dong_candidates == []
+        assert result.matched_dong == "가동"
+
+    @pytest.mark.asyncio
     async def test_dong_and_ho_not_passed_to_api(self):
         """dongNm도 hoNm도 서버에 보내지 않고 클라이언트에서 매칭한다."""
         items = [
