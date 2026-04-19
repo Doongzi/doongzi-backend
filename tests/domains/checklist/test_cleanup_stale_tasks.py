@@ -55,11 +55,13 @@ def _clause_task(
     status: TaskStatusEnum,
     created_at: datetime = NOW,
     updated_at: datetime = NOW,
+    worker_id: str | None = None,
 ) -> MagicMock:
     task = MagicMock(spec=ClauseTask)
     task.status = status
     task.created_at = created_at
     task.updated_at = updated_at
+    task.worker_id = worker_id
     return task
 
 
@@ -241,7 +243,7 @@ class TestClassifyStaleClauseTask:
             status=TaskStatusEnum.PENDING,
             created_at=NOW - CLAUSE_PENDING_TIMEOUT + timedelta(seconds=1),
         )
-        assert _classify_stale_clause_task(task, NOW) is None
+        assert _classify_stale_clause_task(task, NOW, _redis()) is None
 
     def test_pending_exactly_at_timeout_is_stale(self) -> None:
         task = _clause_task(
@@ -249,7 +251,8 @@ class TestClassifyStaleClauseTask:
             created_at=NOW - CLAUSE_PENDING_TIMEOUT,
         )
         assert (
-            _classify_stale_clause_task(task, NOW) == ClauseErrorCodeEnum.STALE_PENDING
+            _classify_stale_clause_task(task, NOW, _redis())
+            == ClauseErrorCodeEnum.STALE_PENDING
         )
 
     def test_pending_past_timeout_returns_stale_pending(self) -> None:
@@ -258,7 +261,8 @@ class TestClassifyStaleClauseTask:
             created_at=NOW - CLAUSE_PENDING_TIMEOUT - timedelta(seconds=1),
         )
         assert (
-            _classify_stale_clause_task(task, NOW) == ClauseErrorCodeEnum.STALE_PENDING
+            _classify_stale_clause_task(task, NOW, _redis())
+            == ClauseErrorCodeEnum.STALE_PENDING
         )
 
     def test_pending_naive_datetime_treated_as_utc(self) -> None:
@@ -267,7 +271,8 @@ class TestClassifyStaleClauseTask:
         ).replace(tzinfo=None)
         task = _clause_task(status=TaskStatusEnum.PENDING, created_at=naive_created_at)
         assert (
-            _classify_stale_clause_task(task, NOW) == ClauseErrorCodeEnum.STALE_PENDING
+            _classify_stale_clause_task(task, NOW, _redis())
+            == ClauseErrorCodeEnum.STALE_PENDING
         )
 
     # PROCESSING 분기
@@ -276,8 +281,9 @@ class TestClassifyStaleClauseTask:
         task = _clause_task(
             status=TaskStatusEnum.PROCESSING,
             updated_at=NOW - CLAUSE_PROCESSING_TIMEOUT + timedelta(seconds=1),
+            worker_id="clause-worker-1",
         )
-        assert _classify_stale_clause_task(task, NOW) is None
+        assert _classify_stale_clause_task(task, NOW, _redis(key_exists=True)) is None
 
     def test_processing_exactly_at_timeout_is_stale(self) -> None:
         task = _clause_task(
@@ -285,7 +291,7 @@ class TestClassifyStaleClauseTask:
             updated_at=NOW - CLAUSE_PROCESSING_TIMEOUT,
         )
         assert (
-            _classify_stale_clause_task(task, NOW)
+            _classify_stale_clause_task(task, NOW, _redis())
             == ClauseErrorCodeEnum.STALE_PROCESSING
         )
 
@@ -295,7 +301,7 @@ class TestClassifyStaleClauseTask:
             updated_at=NOW - CLAUSE_PROCESSING_TIMEOUT - timedelta(seconds=1),
         )
         assert (
-            _classify_stale_clause_task(task, NOW)
+            _classify_stale_clause_task(task, NOW, _redis())
             == ClauseErrorCodeEnum.STALE_PROCESSING
         )
 
@@ -307,7 +313,29 @@ class TestClassifyStaleClauseTask:
             status=TaskStatusEnum.PROCESSING, updated_at=naive_updated_at
         )
         assert (
-            _classify_stale_clause_task(task, NOW)
+            _classify_stale_clause_task(task, NOW, _redis())
+            == ClauseErrorCodeEnum.STALE_PROCESSING
+        )
+
+    def test_processing_worker_dead_returns_worker_dead(self) -> None:
+        task = _clause_task(
+            status=TaskStatusEnum.PROCESSING,
+            updated_at=NOW - timedelta(seconds=1),
+            worker_id="clause-worker-1",
+        )
+        assert (
+            _classify_stale_clause_task(task, NOW, _redis(key_exists=False))
+            == ClauseErrorCodeEnum.WORKER_DEAD
+        )
+
+    def test_processing_no_worker_id_skips_heartbeat_check(self) -> None:
+        task = _clause_task(
+            status=TaskStatusEnum.PROCESSING,
+            updated_at=NOW - CLAUSE_PROCESSING_TIMEOUT - timedelta(seconds=1),
+            worker_id=None,
+        )
+        assert (
+            _classify_stale_clause_task(task, NOW, _redis(key_exists=False))
             == ClauseErrorCodeEnum.STALE_PROCESSING
         )
 
@@ -315,11 +343,11 @@ class TestClassifyStaleClauseTask:
 
     def test_success_task_returns_none(self) -> None:
         task = _clause_task(status=TaskStatusEnum.SUCCESS)
-        assert _classify_stale_clause_task(task, NOW) is None
+        assert _classify_stale_clause_task(task, NOW, _redis()) is None
 
     def test_failed_task_returns_none(self) -> None:
         task = _clause_task(status=TaskStatusEnum.FAILED)
-        assert _classify_stale_clause_task(task, NOW) is None
+        assert _classify_stale_clause_task(task, NOW, _redis()) is None
 
 
 # ---------------------------------------------------------------------------
