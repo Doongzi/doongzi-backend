@@ -43,6 +43,9 @@ class ClauseTask(Base, TimestampMixin):
     # Celery task 식별자. worker 시작 후 기록되므로 nullable
     celery_task_id: Mapped[str | None] = mapped_column(String(255), nullable=True)
 
+    # clause-worker 인스턴스 식별자. WORKER_DEAD 판정에 사용
+    worker_id: Mapped[str | None] = mapped_column(String(255), nullable=True)
+
     status: Mapped[TaskStatusEnum] = mapped_column(
         Enum(TaskStatusEnum, native_enum=False),
         default=TaskStatusEnum.PENDING,
