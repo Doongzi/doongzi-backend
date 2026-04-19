@@ -85,11 +85,12 @@ async def analyze_clauses(
         raise ClauseUserRateLimitException()
 
     tasks = []
-    for clause_text in clauses:
+    for idx, clause_text in enumerate(clauses):
         task = ClauseTask(
             nest_id=nest_id,
             input_clause=clause_text,
             status=TaskStatusEnum.PENDING,
+            clause_index=idx,
         )
         db.add(task)
         tasks.append(task)
@@ -98,19 +99,20 @@ async def analyze_clauses(
     for task in tasks:
         await db.refresh(task)
 
-    # Celery task 발행 (실패한 task는 FAILED로 마킹 후 계속 진행)
-    for task in tasks:
-        try:
-            celery_result = celery_app.send_task(
-                CLAUSE_SEARCH_TASK,
-                args=[task.input_clause],
-                queue="clause",
-            )
+    # 입력 전체를 하나의 Celery task로 발행해 워커 하나가 전담하도록 함
+    try:
+        celery_result = celery_app.send_task(
+            CLAUSE_SEARCH_TASK,
+            args=[clauses],
+            queue="clause",
+        )
+        for task in tasks:
             task.celery_task_id = celery_result.id
-        except Exception:
+    except Exception:
+        for task in tasks:
             task.status = TaskStatusEnum.FAILED
             task.error_code = ClauseErrorCodeEnum.DISPATCH_FAILED
-            logger.exception("clause dispatch failed: task_id=%s", task.id)
+        logger.exception("clause dispatch failed: nest_id=%s", nest_id)
 
     await db.commit()
     return tasks
@@ -172,7 +174,8 @@ async def poll_and_process(
         logger.error("clause worker failed: task_id=%s", task.id)
         return task
 
-    chunks: list[dict] = celery_result.result or []
+    batch_result: list[list[dict]] = celery_result.result or []
+    chunks: list[dict] = batch_result[task.clause_index] if batch_result else []
 
     try:
         await _call_llm_and_save(db, task, chunks)
