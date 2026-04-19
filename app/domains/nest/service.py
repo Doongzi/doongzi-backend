@@ -279,9 +279,7 @@ async def resolve_nest_exclusive_area(
             # 외부 API 호출 대기 동안 사용자가 다른 경로로 exclusive_area 를 이미
             # 채웠을 수 있다(다른 탭에서의 수동 PATCH, 동시 resolve-area 등).
             # 최신 상태를 다시 읽어와 lost update 를 방지한다.
-            await db.refresh(
-                nest, attribute_names=["exclusive_area", "address_detail"]
-            )
+            await db.refresh(nest, attribute_names=["exclusive_area", "address_detail"])
             if nest.exclusive_area is not None:
                 logger.info(
                     "resolve-area skip overwrite: nest_id=%s already has exclusive_area=%s",
