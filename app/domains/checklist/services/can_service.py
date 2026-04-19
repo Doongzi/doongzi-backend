@@ -23,13 +23,15 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import joinedload
 from sqlalchemy import select
 
+from app.core.config import get_settings
 from app.domains.checklist.schemas import (
     RiskAnalysisData,
     RiskInputsData,
     RiskThresholdData,
 )
-from app.domains.price.address import ResolvedAddress
+from app.domains.price.clients.juso_client import JusoClient
 from app.domains.price.enums import HousingType
+from app.domains.price.exceptions import AddressResolutionError
 from app.domains.price.schemas import EnrichedPriceQuery
 from app.domains.price.service import get_price
 from app.models.enums import PropertyTypeEnum, RiskLevelEnum
@@ -70,6 +72,24 @@ def _is_dagagu(property_type: PropertyTypeEnum) -> bool:
     return property_type == PropertyTypeEnum.DAGAGU
 
 
+def _format_krw(amount: int) -> str:
+    """금액을 '(X억) Y만원' 형식으로 포맷한다.
+
+    억 단위는 값이 있을 때만 표기, 만 단위는 잔여값이 있을 때 천단위 구분자로 표기.
+    예:
+        550,000,000 → "5억 5,000만원"
+        700,000,000 →  "7억원"
+        90,000,000 → "9,000만원"
+    """
+    eok = amount // 100_000_000
+    man = (amount % 100_000_000) // 10_000
+    if eok > 0 and man > 0:
+        return f"{eok}억 {man:,}만원"
+    if eok > 0:
+        return f"{eok}억원"
+    return f"{man:,}만원"
+
+
 # ────────────────────────────────────────────────────────────────
 # 위험 등급 판정
 # ────────────────────────────────────────────────────────────────
@@ -108,12 +128,12 @@ def _generate_risk_description(
 
     if senior_claim_amount > 0:
         return (
-            f"선순위채권({senior_claim_amount:,}원) + 보증금({deposit:,}원)이 "
-            f"시세({estimated_price:,}원)의 {ratio_percent:.1f}%로 [{desc}] 수준입니다."
+            f"선순위채권({_format_krw(senior_claim_amount)}) + 보증금({_format_krw(deposit)})이 "
+            f"시세({_format_krw(estimated_price)})의 {ratio_percent:.1f}%로 [{desc}] 수준입니다."
         )
     else:
         return (
-            f"보증금({deposit:,}원)이 시세({estimated_price:,}원)의 "
+            f"보증금({_format_krw(deposit)})이 시세({_format_krw(estimated_price)})의 "
             f"{deposit_ratio:.1f}%로 [{desc}] 수준입니다."
         )
 
@@ -137,7 +157,7 @@ def _calculate_thresholds(
     danger_max = max(0, danger_max)
 
     if safe_max > 0:
-        message = f"선순위채권이 {safe_max:,}원 이하면 안전, {caution_max:,}원 초과 시 위험합니다."
+        message = f"선순위채권이 {_format_krw(safe_max)} 이하면 안전, {_format_krw(caution_max)} 초과 시 위험합니다."
     else:
         message = (
             "보증금만으로도 시세의 70%를 초과합니다. 선순위채권이 있으면 위험합니다."
@@ -244,21 +264,28 @@ async def analyze_underwater_risk(
     if exclusive_area is None:
         exclusive_area = 0.0
 
-    # 4. 시세 조회
-    # ResolvedAddress 생성 (간소화 - 실제로는 JusoClient로 정규화 필요할 수 있음)
-    resolved_address = ResolvedAddress(
-        road_address=nest.address_road,
-        jibun_address=None,
-        sido="",
-        sigungu="",
-        bjdong="",
-        bonbun="",
-        bubun="",
-        pnu_code="",
-        bjdong_code="",
-        sigungu_code="",
-        building_name=nest.name,
+    # 4. 시세 조회 - Juso API로 주소 정규화 (PNU/법정동코드 등 채우기)
+    settings = get_settings()
+    juso_client = JusoClient(
+        http_client,
+        api_key=settings.JUSO_API_KEY,
+        coord_api_key=settings.COORD_API_KEY or None,
     )
+    try:
+        resolved_address = await juso_client.resolve(
+            nest.address_road,
+            include_coord=False,
+        )
+    except AddressResolutionError as e:
+        logger.warning(
+            "[CAN] 주소 정규화 실패: nest=%s, address=%s, reason=%s",
+            nest_id,
+            nest.address_road,
+            e.reason,
+        )
+        raise PriceNotFoundException(
+            nest_id, "주소 정규화에 실패하여 시세를 조회할 수 없습니다."
+        )
 
     query = EnrichedPriceQuery(
         address=resolved_address,

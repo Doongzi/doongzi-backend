@@ -22,6 +22,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import joinedload
 
+from app.core.config import get_settings
 from app.domains.checklist.schemas import (
     IneligibleReasonData,
     InsuranceAnalysisData,
@@ -33,8 +34,9 @@ from app.domains.checklist.exceptions import (
     InsuranceUserRateLimitException,
 )
 from app.domains.nest.exceptions import NestNotFoundException, NestPermissionException
-from app.domains.price.address import ResolvedAddress
+from app.domains.price.clients.juso_client import JusoClient
 from app.domains.price.enums import HousingType
+from app.domains.price.exceptions import AddressResolutionError
 from app.domains.price.schemas import EnrichedPriceQuery
 from app.domains.price.service import get_price
 from app.models.analysis import File
@@ -99,6 +101,24 @@ def _get_deposit_limit(is_metropolitan: bool) -> int:
 def _property_to_housing(property_type: PropertyTypeEnum) -> HousingType:
     """PropertyTypeEnum을 HousingType으로 변환한다."""
     return PROPERTY_TO_HOUSING.get(property_type, HousingType.VILLA)
+
+
+def _format_krw(amount: int) -> str:
+    """금액을 '(X억) Y만원' 형식으로 포맷한다.
+
+    억 단위는 값이 있을 때만 표기, 만 단위는 잔여값이 있을 때 천단위 구분자로 표기.
+    예:
+        550,000,000 → "5억 5,000만원"
+        700,000,000 →  "7억원"
+        90,000,000 → "9,000만원"
+    """
+    eok = amount // 100_000_000
+    man = (amount % 100_000_000) // 10_000
+    if eok > 0 and man > 0:
+        return f"{eok}억 {man:,}만원"
+    if eok > 0:
+        return f"{eok}억원"
+    return f"{man:,}만원"
 
 
 # ────────────────────────────────────────────────────────────────
@@ -176,47 +196,55 @@ async def analyze_insurance_eligibility(
         # 다가구/단독은 전용면적 0으로 처리
         area_for_query = exclusive_area or 0.0
 
-        resolved_address = ResolvedAddress(
-            road_address=address,
-            jibun_address=None,
-            sido="",
-            sigungu="",
-            bjdong="",
-            bonbun="",
-            bubun="",
-            pnu_code="",
-            bjdong_code="",
-            sigungu_code="",
-            building_name=nest.name,
+        # Juso API로 주소 정규화 (PNU/법정동코드 등 채우기)
+        settings = get_settings()
+        juso_client = JusoClient(
+            http_client,
+            api_key=settings.JUSO_API_KEY,
+            coord_api_key=settings.COORD_API_KEY or None,
         )
-
-        query = EnrichedPriceQuery(
-            address=resolved_address,
-            housing_type=_property_to_housing(property_type),
-            exclusive_area=area_for_query,
-            floor=None,
-            dong=None,
-            ho=None,
-            deposit=deposit,
-            completion_date=None,
-        )
-
+        resolved_address = None
         try:
-            price_result = await get_price(db, http_client, query)
-            if price_result and price_result.price > 0:
-                estimated_price = price_result.price
-                logger.info(
-                    "[INSURANCE] 시세 조회 성공: nest=%s, price=%d, source=%s",
-                    nest_id,
-                    estimated_price,
-                    price_result.source,
-                )
-        except Exception as e:
-            logger.warning(
-                "[INSURANCE] 시세 조회 실패: nest=%s, error=%s",
-                nest_id,
-                str(e),
+            resolved_address = await juso_client.resolve(
+                address,
+                include_coord=False,
             )
+        except AddressResolutionError as e:
+            logger.warning(
+                "[INSURANCE] 주소 정규화 실패: nest=%s, address=%s, reason=%s",
+                nest_id,
+                address,
+                e.reason,
+            )
+
+        if resolved_address is not None:
+            query = EnrichedPriceQuery(
+                address=resolved_address,
+                housing_type=_property_to_housing(property_type),
+                exclusive_area=area_for_query,
+                floor=None,
+                dong=None,
+                ho=None,
+                deposit=deposit,
+                completion_date=None,
+            )
+
+            try:
+                price_result = await get_price(db, http_client, query)
+                if price_result and price_result.price > 0:
+                    estimated_price = price_result.price
+                    logger.info(
+                        "[INSURANCE] 시세 조회 성공: nest=%s, price=%d, source=%s",
+                        nest_id,
+                        estimated_price,
+                        price_result.source,
+                    )
+            except Exception as e:
+                logger.warning(
+                    "[INSURANCE] 시세 조회 실패: nest=%s, error=%s",
+                    nest_id,
+                    str(e),
+                )
 
     # 4. 등기부등본 OCR 데이터 조회
     file_stmt = (
@@ -267,7 +295,7 @@ async def analyze_insurance_eligibility(
         reasons.append(
             IneligibleReasonData(
                 code="DEPOSIT_LIMIT_EXCEEDED",
-                message=f"전세보증금({round(deposit / 100_000_000, 1)}억원)이 {region_name} 한도({deposit_limit // 100_000_000}억원)를 초과합니다.",
+                message=f"전세보증금({_format_krw(deposit)})이 {region_name} 한도({_format_krw(deposit_limit)})를 초과합니다.",
             )
         )
 
