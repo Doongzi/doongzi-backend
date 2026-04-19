@@ -681,6 +681,54 @@ async def test_pipeline_uses_original_params_when_no_correction() -> None:
 
 
 # ---------------------------------------------------------------------------
+# race condition (lost update) 방지
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_resolve_skips_overwrite_when_exclusive_area_already_set() -> None:
+    """외부 API 대기 동안 다른 경로로 nest.exclusive_area 가 채워졌을 때,
+    refresh 이후 가드가 발동해 덮어쓰기 없이 기존 값을 반환한다 (lost update 방지).
+    """
+    user_id = uuid.uuid4()
+    nest = _FakeNest(user_id=user_id, address_detail="101호")
+    mock_db = _mock_db(nest)
+
+    async def _refresh_side_effect(obj, attribute_names=None) -> None:  # noqa: ANN001
+        # 다른 탭 / 수동 PATCH 로 이미 채워진 상태를 시뮬레이션
+        obj.exclusive_area = 30.5
+
+    mock_db.refresh = AsyncMock(side_effect=_refresh_side_effect)
+
+    with (
+        patch(
+            "app.domains.nest.service.NestJusoAddressValidator.search_road_address",
+            new=AsyncMock(return_value=_resolved_road_address()),
+        ),
+        patch(
+            "app.domains.nest.service._run_area_pipeline",
+            new=AsyncMock(
+                return_value=(
+                    _apt_resolution(),
+                    ExclusiveAreaResult(area=28.2, dong_candidates=[]),
+                )
+            ),
+        ),
+    ):
+        result = await resolve_nest_exclusive_area(
+            db=mock_db,
+            nest_id=nest.id,
+            user_id=user_id,
+            selected_dong=None,
+        )
+
+    assert result.exclusive_area == 30.5
+    assert result.dong_candidates == []
+    assert nest.exclusive_area == 30.5
+    mock_db.commit.assert_not_awaited()
+
+
+# ---------------------------------------------------------------------------
 # NestResolveAreaRequest 스키마 유효성 검증
 # ---------------------------------------------------------------------------
 
