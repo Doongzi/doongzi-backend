@@ -15,6 +15,7 @@ celery_app = Celery(
     include=[
         "app.domains.auth.tasks",
         "app.domains.checklist.tasks",
+        "app.domains.clause.tasks",
     ],
 )
 
