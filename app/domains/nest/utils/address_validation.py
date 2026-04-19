@@ -18,12 +18,19 @@ JUSO_DETAIL_URL = "https://business.juso.go.kr/addrlink/addrDetailApi.do"
 JUSO_TIMEOUT = 10.0
 
 _SPACE_RE = re.compile(r"\s+")
-_DONG_RE = re.compile(r"(?P<dong>[^\s층호]+)(?=\s+\d+\s*(?:층|호))")
 _FLOOR_RE = re.compile(
     r"(?P<floor>B\s*\d+|지하\s*\d+|\d+)\s*층",
     re.IGNORECASE,
 )
 _HO_RE = re.compile(r"(?P<ho>[0-9A-Za-z-]+)\s*호")
+# dong 은 "<dong> <floor>층" 또는 "<dong> <ho>호" 앞부분으로 식별한다.
+# lookahead는 _FLOOR_RE / _HO_RE 와 같은 패턴을 받아야 지하/B 층 주소에서도
+# dong 이 유실되지 않는다 (예: "A동 지하1층 101호", "A동 B1층 101호").
+_DONG_RE = re.compile(
+    r"(?P<dong>[^\s층호]+)"
+    r"(?=\s+(?:(?:B\s*\d+|지하\s*\d+|\d+)\s*층|[0-9A-Za-z-]+\s*호))",
+    re.IGNORECASE,
+)
 
 
 @dataclass(frozen=True)

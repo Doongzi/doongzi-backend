@@ -452,3 +452,20 @@ class TestParseDetailAddress:
         parsed = parse_detail_address("101호")
         assert parsed.dong is None
         assert parsed.ho == "101"
+
+    def test_dong_with_basement_korean_floor(self) -> None:
+        """'지하N층' 앞에서도 dong 이 파싱된다.
+
+        회귀 방지: lookahead가 `\\d+` 만 받아 '지하1층' 앞 dong 이 유실됐다.
+        """
+        parsed = parse_detail_address("A동 지하1층 101호")
+        assert parsed.dong == "A동"
+        assert parsed.floor == "지하1"
+        assert parsed.ho == "101"
+
+    def test_dong_with_basement_b_floor(self) -> None:
+        """'BN층' 앞에서도 dong 이 파싱된다 (회귀 방지)."""
+        parsed = parse_detail_address("A동 B1층 101호")
+        assert parsed.dong == "A동"
+        assert parsed.floor == "B1"
+        assert parsed.ho == "101"
