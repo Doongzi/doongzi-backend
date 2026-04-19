@@ -182,7 +182,7 @@ class NestJusoAddressValidator:
                 ho=None,
             )
 
-        parsed_detail = _parse_detail_address(detail_text)
+        parsed_detail = parse_detail_address(detail_text)
         if not parsed_detail.has_any_component:
             raise NestAddressDetailValidationException(
                 "상세 주소에서 동, 층, 호를 인식할 수 없습니다. 예: A동 2층 201호"
@@ -405,7 +405,7 @@ class NestJusoAddressValidator:
         )
 
 
-def _parse_detail_address(detail_text: str) -> ParsedDetailAddress:
+def parse_detail_address(detail_text: str) -> ParsedDetailAddress:
     """
     상세 주소 문자열에서 동/층/호를 정규표현식으로 파싱합니다.
 

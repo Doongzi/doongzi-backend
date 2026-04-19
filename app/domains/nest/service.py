@@ -29,7 +29,7 @@ from app.domains.nest.schemas import (
 from app.domains.nest.utils import (
     NestJusoAddressValidator,
     ValidatedNestAddress,
-    _parse_detail_address,
+    parse_detail_address,
 )
 from app.domains.nest.utils.building_ledger import (
     ExclusiveAreaResult,
@@ -215,7 +215,7 @@ async def resolve_nest_exclusive_area(
         if nest.user_id != user_id:
             raise NestPermissionException()
 
-        parsed = _parse_detail_address(nest.address_detail or "")
+        parsed = parse_detail_address(nest.address_detail or "")
         if not parsed.ho:
             return NestResolveAreaResponse(
                 exclusive_area=None, dong_candidates=[], matched_dong=None
@@ -737,7 +737,7 @@ async def update_nest(
         db (AsyncSession): 데이터베이스 비동기 세션
         nest_id (uuid.UUID): 수정할 둥지 ID
         user_id (uuid.UUID): 수정 사용자 ID
-        payload (NestUpdateRequest): 수정 요청 데이터 (name·memo만 변경 가능, None 필드는 변경 없음)
+        payload (NestUpdateRequest): 수정 요청 데이터 (name·memo·exclusive_area 변경 가능, None 필드는 변경 없음)
 
     Output:
         NestData: 수정된 둥지 정보
@@ -747,8 +747,9 @@ async def update_nest(
         NestPermissionException(403): 소유권이 없는 경우
 
     Description:
-        인증된 사용자가 소유한 둥지의 이름·메모를 수정합니다.
-        계약 유형·보증금·월세·주택유형은 생성 후 변경 불가입니다.
+        인증된 사용자가 소유한 둥지의 이름·메모·전용면적을 수정합니다.
+        전용면적은 상세 페이지 수동 입력 fallback 용. 계약 유형·보증금·월세·
+        주택유형은 생성 후 변경 불가입니다.
     """
     result = await db.execute(
         select(Nest).options(selectinload(Nest.property_type)).where(Nest.id == nest_id)
