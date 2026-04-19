@@ -63,9 +63,9 @@ METROPOLITAN_AREA = {
 DEPOSIT_LIMIT_METROPOLITAN = 700_000_000  # 수도권 7억
 DEPOSIT_LIMIT_OTHER = 500_000_000  # 기타 5억
 
-# 비율 한도
-COLLATERAL_RATIO_LIMIT = 0.9  # 담보인정비율 90%
-PRIOR_LIEN_RATIO_LIMIT = 0.6  # 선순위채권 60%
+# 비율 한도 (% 단위 — 응답 필드 prior_lien_ratio, collateral_ratio와 단위 일치)
+COLLATERAL_RATIO_LIMIT_PCT = 90.0  # 담보인정비율 90%
+PRIOR_LIEN_RATIO_LIMIT_PCT = 60.0  # 선순위채권 60%
 
 # 보증보험 가입 불가 주택 유형
 INELIGIBLE_PROPERTY_TYPES: set[PropertyTypeEnum] = set()  # 현재 모두 가능
@@ -300,20 +300,20 @@ async def analyze_insurance_eligibility(
         )
 
     # 8-2. 담보인정비율 (시세 있을 때만)
-    if collateral_ratio is not None and collateral_ratio > COLLATERAL_RATIO_LIMIT * 100:
+    if collateral_ratio is not None and collateral_ratio > COLLATERAL_RATIO_LIMIT_PCT:
         reasons.append(
             IneligibleReasonData(
                 code="COLLATERAL_RATIO_EXCEEDED",
-                message=f"담보인정비율({collateral_ratio:.1f}%)이 90%를 초과합니다.",
+                message=f"담보인정비율({collateral_ratio:.1f}%)이 {COLLATERAL_RATIO_LIMIT_PCT:g}%를 초과합니다.",
             )
         )
 
     # 8-3. 선순위채권 비율 (시세 있을 때만)
-    if prior_lien_ratio is not None and prior_lien_ratio > PRIOR_LIEN_RATIO_LIMIT * 100:
+    if prior_lien_ratio is not None and prior_lien_ratio > PRIOR_LIEN_RATIO_LIMIT_PCT:
         reasons.append(
             IneligibleReasonData(
                 code="PRIOR_LIEN_RATIO_EXCEEDED",
-                message=f"선순위채권비율({prior_lien_ratio:.1f}%)이 60%를 초과합니다.",
+                message=f"선순위채권비율({prior_lien_ratio:.1f}%)이 {PRIOR_LIEN_RATIO_LIMIT_PCT:g}%를 초과합니다.",
             )
         )
 
