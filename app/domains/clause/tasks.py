@@ -18,7 +18,7 @@ from sqlalchemy.pool import NullPool
 
 from app.core.celery_app import celery_app
 from app.core.config import get_settings
-from app.domains.clause.service import _call_llm_and_save
+from app.domains.clause.service import call_llm_and_save
 from app.models.clause import ClauseTask
 from app.models.enums import ClauseErrorCodeEnum, TaskStatusEnum
 
@@ -64,9 +64,16 @@ async def _batch_process_llm_async(
             if not task:
                 logger.error("ClauseTask not found: task_id=%s", clause_task_id)
                 continue
+            if task.status in (TaskStatusEnum.SUCCESS, TaskStatusEnum.FAILED):
+                logger.info(
+                    "ClauseTask already finalized, skip: task_id=%s status=%s",
+                    clause_task_id,
+                    task.status,
+                )
+                continue
 
             try:
-                await _call_llm_and_save(session, task, chunks)
+                await call_llm_and_save(session, task, chunks)
                 task.status = TaskStatusEnum.SUCCESS
                 await session.commit()
             except Exception:

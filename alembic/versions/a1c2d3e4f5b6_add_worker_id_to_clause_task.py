@@ -1,7 +1,7 @@
 """add_worker_id_to_clause_task
 
 Revision ID: a1c2d3e4f5b6
-Revises: 07ec3c850534
+Revises: h1a2b3c4d5e6
 Create Date: 2026-04-19 00:00:00.000000
 
 """

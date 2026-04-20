@@ -131,7 +131,7 @@ async def analyze_clauses(
     return tasks
 
 
-async def _call_llm_and_save(
+async def call_llm_and_save(
     db: AsyncSession,
     task: ClauseTask,
     chunks: list[dict],
