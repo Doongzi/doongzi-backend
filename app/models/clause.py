@@ -45,6 +45,8 @@ class ClauseTask(Base, TimestampMixin):
 
     # clause-worker 인스턴스 식별자. WORKER_DEAD 판정에 사용
     worker_id: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    # 배치 내 순서. celery 결과(list[list[dict]])에서 몇 번째 인덱스인지 추적
+    clause_index: Mapped[int] = mapped_column(default=0, nullable=False)
 
     status: Mapped[TaskStatusEnum] = mapped_column(
         Enum(TaskStatusEnum, native_enum=False),

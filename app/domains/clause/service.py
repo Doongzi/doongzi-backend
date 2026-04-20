@@ -86,11 +86,12 @@ async def analyze_clauses(
         raise ClauseUserRateLimitException()
 
     tasks = []
-    for clause_text in clauses:
+    for idx, clause_text in enumerate(clauses):
         task = ClauseTask(
             nest_id=nest_id,
             input_clause=clause_text,
             status=TaskStatusEnum.PENDING,
+            clause_index=idx,
         )
         db.add(task)
         tasks.append(task)
@@ -99,6 +100,17 @@ async def analyze_clauses(
     for task in tasks:
         await db.refresh(task)
 
+    # 입력 전체를 하나의 Celery task로 발행해 워커 하나가 전담하도록 함
+    try:
+        celery_result = celery_app.send_task(
+            CLAUSE_SEARCH_TASK,
+            args=[clauses],
+            queue="clause",
+        )
+        for task in tasks:
+            task.celery_task_id = celery_result.id
+    except Exception:
+        for task in tasks:
     # Celery chain 발행: clause.search → backend.clause.process_llm
     for task in tasks:
         try:
@@ -118,10 +130,86 @@ async def analyze_clauses(
         except Exception:
             task.status = TaskStatusEnum.FAILED
             task.error_code = ClauseErrorCodeEnum.DISPATCH_FAILED
-            logger.exception("clause dispatch failed: task_id=%s", task.id)
+        logger.exception("clause dispatch failed: nest_id=%s", nest_id)
 
     await db.commit()
     return tasks
+
+
+async def poll_and_process(
+    db: AsyncSession,
+    clause_task_id: uuid.UUID,
+) -> ClauseTask:
+    """
+    clause-worker 완료 여부를 확인하고 완료됐으면 LLM 호출 후 결과를 저장.
+
+    Input:
+        - db: 비동기 세션
+        - clause_task_id: 처리할 ClauseTask ID
+
+    Output:
+        - ClauseTask: 최신 상태의 task
+
+    Exception:
+        - ClauseTaskNotFoundException(404)
+        - InternalServerErrorException(500): LLM 호출 또는 저장 실패
+    """
+    task = await db.get(ClauseTask, clause_task_id)
+    if not task:
+        raise ClauseTaskNotFoundException()
+
+    # 이미 완료된 task는 스킵
+    if task.status in (TaskStatusEnum.SUCCESS, TaskStatusEnum.FAILED):
+        return task
+
+    if not task.celery_task_id:
+        return task
+
+    celery_result = AsyncResult(task.celery_task_id, app=celery_app)
+
+    # result_expires(1시간) 이후 Celery 결과가 삭제되면 ready()가 영원히 False를 반환함.
+    # PROCESSING 상태에서 Celery가 PENDING으로 보이고 1시간 이상 경과했으면 만료로 판단.
+    if (
+        celery_result.state == "PENDING"
+        and task.status == TaskStatusEnum.PROCESSING
+        and datetime.now(UTC) - task.updated_at > timedelta(hours=1)
+    ):
+        task.status = TaskStatusEnum.FAILED
+        task.error_code = ClauseErrorCodeEnum.RESULT_EXPIRED
+        await db.commit()
+        logger.warning("clause task stuck (result expired): task_id=%s", task.id)
+        return task
+
+    if not celery_result.ready():
+        task.status = TaskStatusEnum.PROCESSING
+        await db.commit()
+        return task
+
+    if celery_result.failed():
+        task.status = TaskStatusEnum.FAILED
+        task.error_code = ClauseErrorCodeEnum.ANALYSIS_FAILED
+        await db.commit()
+        logger.error("clause worker failed: task_id=%s", task.id)
+        return task
+
+    batch_result: list[list[dict]] = celery_result.result or []
+    chunks: list[dict] = batch_result[task.clause_index] if batch_result else []
+
+    try:
+        await _call_llm_and_save(db, task, chunks)
+    except Exception as exc:
+        task.status = TaskStatusEnum.FAILED
+        task.error_code = ClauseErrorCodeEnum.SAVE_FAILED
+        await db.commit()
+        logger.exception("clause llm/save failed: task_id=%s", task.id)
+        raise InternalServerErrorException(
+            "독소조항 분석 결과 저장에 실패했습니다."
+        ) from exc
+
+    task.status = TaskStatusEnum.SUCCESS
+    await db.commit()
+    await db.refresh(task)
+    return task
 
 
 async def _call_llm_and_save(
