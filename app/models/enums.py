@@ -125,9 +125,9 @@ class ClauseStatusEnum(KoreanEnum):
 
 class ClauseErrorCodeEnum(KoreanEnum):
     DISPATCH_FAILED = ("DISPATCH_FAILED", "분석 태스크 전송 실패")
-    ANALYSIS_FAILED = ("ANALYSIS_FAILED", "분석 처리 실패")
-    SAVE_FAILED = ("SAVE_FAILED", "분석 결과 저장 실패")
-    RESULT_EXPIRED = ("RESULT_EXPIRED", "분석 결과 만료")
+    ANALYSIS_FAILED = ("ANALYSIS_FAILED", "RAG 분석 처리 실패")
+    LLM_FAILED = ("LLM_FAILED", "LLM 호출 실패")
     STALE_PENDING = ("STALE_PENDING", "대기 태스크 시간 초과")
     STALE_PROCESSING = ("STALE_PROCESSING", "처리 중 태스크 시간 초과")
+    WORKER_DEAD = ("WORKER_DEAD", "워커 사망")
     UNKNOWN = ("UNKNOWN", "알 수 없는 오류")

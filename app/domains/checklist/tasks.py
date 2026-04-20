@@ -128,14 +128,17 @@ def _classify_stale_ocr_task(
 def _classify_stale_clause_task(
     task: ClauseTask,
     now: datetime,
+    redis_client: SyncRedis,
 ) -> ClauseErrorCodeEnum | None:
     """
     Input:
         - task (ClauseTask): 분류할 독소조항 분석 작업 레코드
         - now (datetime): 현재 UTC 기준 시각
+        - redis_client (SyncRedis): 워커 heartbeat 키 조회용 동기 Redis 클라이언트
 
     Output:
         - ClauseErrorCodeEnum.STALE_PENDING: PENDING 상태가 5분을 초과한 경우
+        - ClauseErrorCodeEnum.WORKER_DEAD: 워커 heartbeat TTL이 만료된 경우
         - ClauseErrorCodeEnum.STALE_PROCESSING: PROCESSING 상태가 10분을 초과한 경우
         - None: 정상 진행 중
 
@@ -143,8 +146,8 @@ def _classify_stale_clause_task(
         - 없음
 
     Description:
-        - clause-worker는 worker_id를 기록하지 않으므로 WORKER_DEAD 판정이 없습니다.
         - PENDING은 created_at 기준 5분, PROCESSING은 updated_at 기준 10분으로 판정합니다.
+        - PROCESSING 태스크는 worker_id가 있으면 heartbeat 생존 여부를 먼저 확인합니다.
     """
     if task.status == TaskStatusEnum.PENDING:
         created_at = task.created_at
@@ -156,6 +159,9 @@ def _classify_stale_clause_task(
 
     if task.status != TaskStatusEnum.PROCESSING:
         return None
+
+    if task.worker_id and not redis_client.exists(f"worker:{task.worker_id}"):
+        return ClauseErrorCodeEnum.WORKER_DEAD
 
     updated_at = task.updated_at
     if updated_at.tzinfo is None:
@@ -182,7 +188,7 @@ def cleanup_stale_tasks() -> dict:
         - PENDING/PROCESSING 상태로 고착된 IssuanceTask / OcrTask / ClauseTask를 FAILED로 자동 정리합니다.
         - IssuanceTask: PENDING 5분 / WORKER_DEAD / PROCESSING 20분
         - OcrTask: PENDING 5분 / WORKER_DEAD / PROCESSING 30분
-        - ClauseTask: PENDING 5분 / PROCESSING 10분 (worker_id 없어 WORKER_DEAD 미지원)
+        - ClauseTask: PENDING 5분 / WORKER_DEAD / PROCESSING 10분
         - backend는 비동기 SQLAlchemy를 사용하므로 asyncio.run()으로 비동기 함수를 호출합니다.
     """
     redis_client = get_cache_sync_client()
@@ -268,15 +274,16 @@ async def _cleanup_stale_tasks_async(
                 select(ClauseTask).where(ClauseTask.status.in_(active_statuses))
             )
             for task in clause_result.scalars().all():
-                error_code = _classify_stale_clause_task(task, now)
+                error_code = _classify_stale_clause_task(task, now, redis_client)
                 if error_code is not None:
                     task.status = TaskStatusEnum.FAILED
                     task.error_code = error_code
                     clause_ids.append(str(task.id))
                     logger.warning(
-                        "Stale clause task cleaned up: task_id=%s, error_code=%s",
+                        "Stale clause task cleaned up: task_id=%s, error_code=%s, worker_id=%s",
                         task.id,
                         error_code,
+                        task.worker_id,
                     )
 
             await session.commit()

@@ -40,9 +40,11 @@ class ClauseTask(Base, TimestampMixin):
         Text, nullable=False
     )  # 분석 요청한 특약 문장
 
-    # Celery task 식별자. worker 시작 후 기록되므로 nullable
+    # chain의 batch_process_llm task id. 현재 코드에서 직접 읽지 않으나 Flower/로그 디버깅용으로 보존
     celery_task_id: Mapped[str | None] = mapped_column(String(255), nullable=True)
 
+    # clause-worker 인스턴스 식별자. WORKER_DEAD 판정에 사용
+    worker_id: Mapped[str | None] = mapped_column(String(255), nullable=True)
     # 배치 내 순서. celery 결과(list[list[dict]])에서 몇 번째 인덱스인지 추적
     clause_index: Mapped[int] = mapped_column(default=0, nullable=False)
 

@@ -17,7 +17,6 @@ from app.domains.clause.schemas import (
 from app.domains.clause.service import (
     analyze_clauses,
     get_clause_task,
-    poll_and_process,
 )
 
 router = APIRouter()
@@ -100,22 +99,10 @@ async def get_clause_task_endpoint(
         ClauseTaskNotFoundException(404): 해당 task를 찾을 수 없는 경우
 
     Description:
-        - worker 완료 여부를 확인하고 완료됐으면 LLM 호출 후 결과를 저장합니다.
+        - Celery chain이 비동기로 처리하므로 단순 DB 조회만 수행합니다.
         - PENDING/PROCESSING이면 status만 반환, SUCCESS이면 analysis 결과도 함께 반환합니다.
         - 프론트는 SUCCESS 또는 FAILED가 될 때까지 폴링합니다.
     """
-    # 권한 검증 먼저 (LLM 호출 전 403 차단)
-    await get_clause_task(
-        db=db,
-        nest_id=nestId,
-        user_id=user_id,
-        clause_task_id=taskId,
-    )
-
-    # worker 완료 체크 + LLM 처리
-    await poll_and_process(db=db, clause_task_id=taskId)
-
-    # 최신 상태 재조회 (analysis 포함)
     task = await get_clause_task(
         db=db,
         nest_id=nestId,
