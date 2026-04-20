@@ -118,9 +118,7 @@ async def analyze_clauses(
                 args=[task_ids],
             ),
         )
-        result = job.apply_async()
-        for task in tasks:
-            task.celery_task_id = result.id
+        job.apply_async()
     except Exception:
         for task in tasks:
             task.status = TaskStatusEnum.FAILED
