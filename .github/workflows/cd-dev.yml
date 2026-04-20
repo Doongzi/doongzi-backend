@@ -59,12 +59,18 @@ jobs:
           username: ${{ secrets.DEV_EC2_USER }}
           key: ${{ secrets.DEV_EC2_SSH_KEY }}
           script: |
+            set -e
             cd ~/doongzi
             IMAGE_TAG=${{ env.SHORT_SHA }} \
             docker compose --env-file .env.dev \
               -f deploy/docker-compose.yml \
               -f deploy/docker-compose.cloud.yml \
               pull
+            IMAGE_TAG=${{ env.SHORT_SHA }} \
+            docker compose --env-file .env.dev \
+              -f deploy/docker-compose.yml \
+              -f deploy/docker-compose.cloud.yml \
+              run --rm --no-deps app alembic upgrade head
             IMAGE_TAG=${{ env.SHORT_SHA }} \
             docker compose --env-file .env.dev \
               -f deploy/docker-compose.yml \
