@@ -1,11 +1,11 @@
 """
-backend.clause.process_llm Celery task.
+backend.clause.batch_process_llm Celery task.
 
 Celery chain의 두 번째 단계:
-  clause.search (clause-worker) → [chunks] → backend.clause.process_llm (backend worker)
+  clause.search (clause-worker) → [all_chunks] → backend.clause.batch_process_llm (backend worker)
 
-Input:  chunks         (list[dict]) — clause.search 결과 (chain 자동 전달)
-        clause_task_id (str)        — public.clause_task PK (UUID 문자열)
+Input:  all_chunks     (list[list[dict]]) — clause.search 배치 결과 (chain 자동 전달)
+        clause_task_ids (list[str])        — public.clause_task PK 목록 (UUID 문자열, clause_index 순서와 1:1)
 Output: None
 """
 
@@ -25,11 +25,13 @@ from app.models.enums import ClauseErrorCodeEnum, TaskStatusEnum
 logger = logging.getLogger("clause.tasks")
 
 
-@celery_app.task(name="backend.clause.process_llm", bind=True, max_retries=1)
-def process_llm(self, chunks: list[dict], clause_task_id: str) -> None:
+@celery_app.task(name="backend.clause.batch_process_llm", bind=True, max_retries=1)
+def batch_process_llm(
+    self, all_chunks: list[list[dict]], clause_task_ids: list[str]
+) -> None:
     """
-    clause-worker RAG 결과를 받아 LLM 호출 후 ClauseAnalysis를 저장한다.
-    성공 시 ClauseTask.status = SUCCESS, 실패 시 FAILED + LLM_FAILED.
+    clause-worker 배치 RAG 결과를 받아 각 task에 대해 LLM 호출 후 ClauseAnalysis를 저장한다.
+    각 task 독립적으로 처리: 성공 시 SUCCESS, 실패 시 FAILED + LLM_FAILED.
     """
     settings = get_settings()
     engine = create_async_engine(str(settings.database_url), poolclass=NullPool)
@@ -41,37 +43,40 @@ def process_llm(self, chunks: list[dict], clause_task_id: str) -> None:
         expire_on_commit=False,
     )
     try:
-        asyncio.run(_process_llm_async(session_factory, chunks, clause_task_id))
+        asyncio.run(
+            _batch_process_llm_async(session_factory, all_chunks, clause_task_ids)
+        )
     finally:
         asyncio.run(engine.dispose())
 
 
-async def _process_llm_async(
+async def _batch_process_llm_async(
     session_factory: async_sessionmaker,
-    chunks: list[dict],
-    clause_task_id: str,
+    all_chunks: list[list[dict]],
+    clause_task_ids: list[str],
 ) -> None:
-    task_uuid = uuid.UUID(clause_task_id)
-    llm_failed = False
+    for clause_task_id, chunks in zip(clause_task_ids, all_chunks):
+        task_uuid = uuid.UUID(clause_task_id)
+        llm_failed = False
 
-    async with session_factory() as session:
-        task = await session.get(ClauseTask, task_uuid)
-        if not task:
-            logger.error("ClauseTask not found: task_id=%s", clause_task_id)
-            return
-
-        try:
-            await _call_llm_and_save(session, task, chunks)
-            task.status = TaskStatusEnum.SUCCESS
-            await session.commit()
-        except Exception:
-            llm_failed = True
-            logger.exception("LLM processing failed: task_id=%s", clause_task_id)
-
-    if llm_failed:
         async with session_factory() as session:
             task = await session.get(ClauseTask, task_uuid)
-            if task:
-                task.status = TaskStatusEnum.FAILED
-                task.error_code = ClauseErrorCodeEnum.LLM_FAILED
+            if not task:
+                logger.error("ClauseTask not found: task_id=%s", clause_task_id)
+                continue
+
+            try:
+                await _call_llm_and_save(session, task, chunks)
+                task.status = TaskStatusEnum.SUCCESS
                 await session.commit()
+            except Exception:
+                llm_failed = True
+                logger.exception("LLM processing failed: task_id=%s", clause_task_id)
+
+        if llm_failed:
+            async with session_factory() as session:
+                task = await session.get(ClauseTask, task_uuid)
+                if task:
+                    task.status = TaskStatusEnum.FAILED
+                    task.error_code = ClauseErrorCodeEnum.LLM_FAILED
+                    await session.commit()
