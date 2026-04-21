@@ -12,9 +12,14 @@ from app.domains.checklist.services.can_service import (
     _generate_risk_description,
     _is_dagagu,
     _property_to_housing,
-    RISK_THRESHOLD_CAUTION,
-    RISK_THRESHOLD_DANGER,
-    RISK_THRESHOLD_SAFE,
+    COMBINED_RATIO_CAUTION,
+    COMBINED_RATIO_DANGER,
+    COMBINED_RATIO_SAFE,
+)
+from app.domains.checklist.services.report_storage import (
+    GAP_RATIO_CAUTION,
+    GAP_RATIO_DANGER,
+    GAP_RATIO_SAFE,
 )
 from app.domains.price.enums import HousingType
 from app.models.enums import PropertyTypeEnum, RiskLevelEnum
@@ -68,37 +73,43 @@ class TestIsDagagu:
 
 
 class TestCalculateRiskLevel:
-    """위험 등급 판정 테스트."""
+    """위험 등급 판정 테스트 (gap_ratio % 기반, ERD 정의)."""
 
     def test_safe_at_threshold(self) -> None:
-        """70% 이하는 SAFE."""
-        assert _calculate_risk_level(0.70) == RiskLevelEnum.SAFE
-        assert _calculate_risk_level(0.50) == RiskLevelEnum.SAFE
-        assert _calculate_risk_level(0.0) == RiskLevelEnum.SAFE
+        """gap_ratio ≥ 30% 은 SAFE."""
+        assert _calculate_risk_level(30.0) == RiskLevelEnum.SAFE
+        assert _calculate_risk_level(50.0) == RiskLevelEnum.SAFE
+        assert _calculate_risk_level(100.0) == RiskLevelEnum.SAFE
 
     def test_caution_range(self) -> None:
-        """70% 초과 ~ 80% 이하는 CAUTION."""
-        assert _calculate_risk_level(0.71) == RiskLevelEnum.CAUTION
-        assert _calculate_risk_level(0.75) == RiskLevelEnum.CAUTION
-        assert _calculate_risk_level(0.80) == RiskLevelEnum.CAUTION
+        """20% ≤ gap_ratio < 30% 은 CAUTION."""
+        assert _calculate_risk_level(29.99) == RiskLevelEnum.CAUTION
+        assert _calculate_risk_level(25.0) == RiskLevelEnum.CAUTION
+        assert _calculate_risk_level(20.0) == RiskLevelEnum.CAUTION
 
     def test_danger_range(self) -> None:
-        """80% 초과 ~ 90% 이하는 DANGER."""
-        assert _calculate_risk_level(0.81) == RiskLevelEnum.DANGER
-        assert _calculate_risk_level(0.85) == RiskLevelEnum.DANGER
-        assert _calculate_risk_level(0.90) == RiskLevelEnum.DANGER
+        """0% < gap_ratio < 20% 은 DANGER."""
+        assert _calculate_risk_level(19.99) == RiskLevelEnum.DANGER
+        assert _calculate_risk_level(10.0) == RiskLevelEnum.DANGER
+        assert _calculate_risk_level(0.01) == RiskLevelEnum.DANGER
 
-    def test_critical_above_threshold(self) -> None:
-        """90% 초과는 CRITICAL."""
-        assert _calculate_risk_level(0.91) == RiskLevelEnum.CRITICAL
-        assert _calculate_risk_level(1.0) == RiskLevelEnum.CRITICAL
-        assert _calculate_risk_level(1.5) == RiskLevelEnum.CRITICAL
+    def test_critical_at_or_below_zero(self) -> None:
+        """gap_ratio ≤ 0% 은 CRITICAL (깡통전세)."""
+        assert _calculate_risk_level(0.0) == RiskLevelEnum.CRITICAL
+        assert _calculate_risk_level(-5.0) == RiskLevelEnum.CRITICAL
+        assert _calculate_risk_level(-50.0) == RiskLevelEnum.CRITICAL
 
-    def test_threshold_constants(self) -> None:
-        """임계값 상수가 올바른지 확인."""
-        assert RISK_THRESHOLD_SAFE == 0.7
-        assert RISK_THRESHOLD_CAUTION == 0.8
-        assert RISK_THRESHOLD_DANGER == 0.9
+    def test_gap_ratio_thresholds(self) -> None:
+        """gap_ratio 임계값 상수."""
+        assert GAP_RATIO_SAFE == 30.0
+        assert GAP_RATIO_CAUTION == 20.0
+        assert GAP_RATIO_DANGER == 0.0
+
+    def test_combined_ratio_thresholds(self) -> None:
+        """결합비율 상수 (_calculate_thresholds 전용, 역산 가이드)."""
+        assert COMBINED_RATIO_SAFE == 0.7
+        assert COMBINED_RATIO_CAUTION == 0.8
+        assert COMBINED_RATIO_DANGER == 0.9
 
 
 # ---------------------------------------------------------------------------
@@ -116,7 +127,7 @@ class TestGenerateRiskDescription:
             risk_ratio=0.6,
             deposit=300_000_000,
             estimated_price=500_000_000,
-            senior_claim_amount=50_000_000,
+            prior_lien_total=50_000_000,
         )
 
         assert "선순위채권" in desc
@@ -133,7 +144,7 @@ class TestGenerateRiskDescription:
             risk_ratio=0.6,
             deposit=300_000_000,
             estimated_price=500_000_000,
-            senior_claim_amount=0,
+            prior_lien_total=0,
         )
 
         assert "선순위채권" not in desc
@@ -147,7 +158,7 @@ class TestGenerateRiskDescription:
             risk_ratio=1.2,
             deposit=500_000_000,
             estimated_price=400_000_000,
-            senior_claim_amount=0,
+            prior_lien_total=0,
         )
 
         assert "심각" in desc
@@ -159,7 +170,7 @@ class TestGenerateRiskDescription:
             risk_ratio=0.85,
             deposit=400_000_000,
             estimated_price=500_000_000,
-            senior_claim_amount=0,
+            prior_lien_total=0,
         )
 
         assert "위험" in desc
@@ -187,7 +198,8 @@ class TestCalculateThresholds:
         assert threshold.safe_threshold == 150_000_000
         assert threshold.caution_threshold == 200_000_000
         assert threshold.danger_threshold == 250_000_000
-        assert "150,000,000원" in threshold.message
+        # _format_krw(150_000_000) = "1억 5,000만원"
+        assert "1억 5,000만원" in threshold.message
 
     def test_thresholds_when_deposit_exceeds_safe(self) -> None:
         """보증금만으로 시세의 70%를 초과할 때."""
@@ -226,52 +238,49 @@ class TestRiskScenarios:
     """실제 시나리오 기반 테스트."""
 
     def test_scenario_safe_apartment(self) -> None:
-        """아파트: 보증금 3억, 시세 5억 → SAFE (60%)."""
+        """아파트: 보증금 3억, 시세 5억 → gap_ratio 40% → SAFE."""
         deposit = 300_000_000
         estimated_price = 500_000_000
-        senior_claim = 0
 
-        risk_ratio = (senior_claim + deposit) / estimated_price
-        risk_level = _calculate_risk_level(risk_ratio)
+        gap_ratio = (estimated_price - deposit) / estimated_price * 100
+        risk_level = _calculate_risk_level(gap_ratio)
 
-        assert risk_ratio == 0.6
+        assert gap_ratio == 40.0
         assert risk_level == RiskLevelEnum.SAFE
 
     def test_scenario_critical_underwater(self) -> None:
-        """깡통전세: 보증금 4.5억, 선순위 0.5억, 시세 4억 → CRITICAL (125%)."""
+        """깡통전세: 보증금 4.5억, 시세 4억 → gap_ratio -12.5% → CRITICAL."""
         deposit = 450_000_000
         estimated_price = 400_000_000
-        senior_claim = 50_000_000
 
-        risk_ratio = (senior_claim + deposit) / estimated_price
-        risk_level = _calculate_risk_level(risk_ratio)
+        gap_ratio = (estimated_price - deposit) / estimated_price * 100
+        risk_level = _calculate_risk_level(gap_ratio)
 
-        assert risk_ratio == 1.25
+        assert gap_ratio == -12.5
         assert risk_level == RiskLevelEnum.CRITICAL
 
-    def test_scenario_dagagu_with_senior_claim(self) -> None:
-        """다가구: 보증금 2억, 선순위 1억, 시세 4억 → CAUTION (75%)."""
-        deposit = 200_000_000
+    def test_scenario_dagagu_danger(self) -> None:
+        """다가구: 보증금 3.4억, 시세 4억 → gap_ratio 15% → DANGER."""
+        deposit = 340_000_000
         estimated_price = 400_000_000
-        senior_claim = 100_000_000
 
-        risk_ratio = (senior_claim + deposit) / estimated_price
-        risk_level = _calculate_risk_level(risk_ratio)
+        gap_ratio = (estimated_price - deposit) / estimated_price * 100
+        risk_level = _calculate_risk_level(gap_ratio)
 
-        assert risk_ratio == 0.75
-        assert risk_level == RiskLevelEnum.CAUTION
+        assert gap_ratio == 15.0
+        assert risk_level == RiskLevelEnum.DANGER
 
     def test_scenario_boundary_values(self) -> None:
-        """경계값 테스트."""
-        # 정확히 70%
-        assert _calculate_risk_level(0.7) == RiskLevelEnum.SAFE
-        # 70% 초과
-        assert _calculate_risk_level(0.70001) == RiskLevelEnum.CAUTION
-        # 정확히 80%
-        assert _calculate_risk_level(0.8) == RiskLevelEnum.CAUTION
-        # 80% 초과
-        assert _calculate_risk_level(0.80001) == RiskLevelEnum.DANGER
-        # 정확히 90%
-        assert _calculate_risk_level(0.9) == RiskLevelEnum.DANGER
-        # 90% 초과
-        assert _calculate_risk_level(0.90001) == RiskLevelEnum.CRITICAL
+        """gap_ratio 경계값 테스트 (ERD 정의)."""
+        # 정확히 30% → SAFE
+        assert _calculate_risk_level(30.0) == RiskLevelEnum.SAFE
+        # 30% 미만 → CAUTION
+        assert _calculate_risk_level(29.99999) == RiskLevelEnum.CAUTION
+        # 정확히 20% → CAUTION
+        assert _calculate_risk_level(20.0) == RiskLevelEnum.CAUTION
+        # 20% 미만 → DANGER
+        assert _calculate_risk_level(19.99999) == RiskLevelEnum.DANGER
+        # 0% 초과 → DANGER
+        assert _calculate_risk_level(0.00001) == RiskLevelEnum.DANGER
+        # 정확히 0% → CRITICAL
+        assert _calculate_risk_level(0.0) == RiskLevelEnum.CRITICAL

@@ -2,14 +2,15 @@
 
 Nest 정보와 시세를 조회하여 깡통전세 위험도를 분석한다.
 
-위험도 공식:
-    risk_ratio = (선순위채권 + 보증금) / 시세
+지표:
+    gap_ratio = (시세 - 보증금) / 시세 × 100 (%)       ← risk_level 판정 기준 (ERD)
+    risk_ratio = (선순위채권 + 보증금) / 시세          ← 참고 지표 (선순위 포함)
 
-위험 등급 판정 기준 (risk_ratio 기준):
-    - SAFE:     risk_ratio <= 0.7  (선순위+보증금이 시세의 70% 이하)
-    - CAUTION:  0.7 < risk_ratio <= 0.8
-    - DANGER:   0.8 < risk_ratio <= 0.9
-    - CRITICAL: risk_ratio > 0.9  (깡통전세 위험)
+위험 등급 판정 기준 (gap_ratio 기준, ERD 정의):
+    - SAFE:     gap_ratio >= 30
+    - CAUTION:  20 <= gap_ratio < 30
+    - DANGER:    0 < gap_ratio < 20
+    - CRITICAL: gap_ratio <= 0  (깡통전세)
 """
 
 from __future__ import annotations
@@ -29,24 +30,34 @@ from app.domains.checklist.schemas import (
     RiskInputsData,
     RiskThresholdData,
 )
+from app.domains.checklist.services.ocr_parser import parse_ocr_for_insurance
+from app.domains.checklist.services.report_storage import (
+    REPORT_STALE_DAYS,
+    calculate_risk_level as _calculate_risk_level,
+    get_latest_report,
+    is_stale,
+    save_report,
+)
 from app.domains.price.clients.juso_client import JusoClient
 from app.domains.price.enums import HousingType
 from app.domains.price.exceptions import AddressResolutionError
 from app.domains.price.schemas import EnrichedPriceQuery
 from app.domains.price.service import get_price
-from app.models.enums import PropertyTypeEnum, RiskLevelEnum
+from app.models.analysis import File
+from app.models.enums import DocumentTypeEnum, PropertyTypeEnum, RiskLevelEnum
 from app.models.nest import Nest
 
 logger = logging.getLogger("checklist.can_service")
 
 # ────────────────────────────────────────────────────────────────
-# 위험 등급 임계값
+# 결합비율((선순위+보증금)/시세) 임계값 — _calculate_thresholds 전용.
+# risk_level 판정은 report_storage.calculate_risk_level(gap_ratio) 사용.
+# 아래 상수는 "선순위채권 미입력 시 역산 가이드" 생성에만 쓰인다.
 # ────────────────────────────────────────────────────────────────
 
-RISK_THRESHOLD_SAFE = 0.7  # 70% 이하 → SAFE
-RISK_THRESHOLD_CAUTION = 0.8  # 80% 이하 → CAUTION
-RISK_THRESHOLD_DANGER = 0.9  # 90% 이하 → DANGER
-# 90% 초과 → CRITICAL
+COMBINED_RATIO_SAFE: float = 0.7
+COMBINED_RATIO_CAUTION: float = 0.8
+COMBINED_RATIO_DANGER: float = 0.9
 
 
 # ────────────────────────────────────────────────────────────────
@@ -91,19 +102,8 @@ def _format_krw(amount: int) -> str:
 
 
 # ────────────────────────────────────────────────────────────────
-# 위험 등급 판정
+# 위험 등급 설명
 # ────────────────────────────────────────────────────────────────
-
-
-def _calculate_risk_level(risk_ratio: float) -> RiskLevelEnum:
-    """risk_ratio를 기반으로 위험 등급을 판정한다."""
-    if risk_ratio <= RISK_THRESHOLD_SAFE:
-        return RiskLevelEnum.SAFE
-    if risk_ratio <= RISK_THRESHOLD_CAUTION:
-        return RiskLevelEnum.CAUTION
-    if risk_ratio <= RISK_THRESHOLD_DANGER:
-        return RiskLevelEnum.DANGER
-    return RiskLevelEnum.CRITICAL
 
 
 def _generate_risk_description(
@@ -111,9 +111,12 @@ def _generate_risk_description(
     risk_ratio: float,
     deposit: int,
     estimated_price: int,
-    senior_claim_amount: int,
+    prior_lien_total: int,
 ) -> str:
-    """위험 등급에 따른 설명 문구를 생성한다."""
+    """위험 등급에 따른 설명 문구를 생성한다.
+
+    prior_lien_total: 등기부 OCR 근저당+임차권 + 다가구 선순위임차인(사용자 입력) 합계.
+    """
     ratio_percent = risk_ratio * 100
     deposit_ratio = (deposit / estimated_price) * 100 if estimated_price > 0 else 0
 
@@ -126,9 +129,9 @@ def _generate_risk_description(
 
     desc = level_desc.get(risk_level, "알수없음")
 
-    if senior_claim_amount > 0:
+    if prior_lien_total > 0:
         return (
-            f"선순위채권({_format_krw(senior_claim_amount)}) + 보증금({_format_krw(deposit)})이 "
+            f"선순위채권({_format_krw(prior_lien_total)}) + 보증금({_format_krw(deposit)})이 "
             f"시세({_format_krw(estimated_price)})의 {ratio_percent:.1f}%로 [{desc}] 수준입니다."
         )
     else:
@@ -142,14 +145,16 @@ def _calculate_thresholds(
     estimated_price: int,
     deposit: int,
 ) -> RiskThresholdData:
-    """선순위채권 미입력 시 역산 임계값을 계산한다.
+    """선순위채권 미입력 시 결합비율 역산 가이드를 계산한다.
 
-    각 등급의 최대 허용 선순위채권액:
-        선순위채권 = 시세 × 임계비율 - 보증금
+    각 결합비율((선순위+보증금)/시세) 경계에 도달하는 선순위채권 한도:
+        선순위채권 = 시세 × 경계비율 - 보증금
+
+    ※ risk_level(ERD: gap_ratio 기반)과는 별개의 보조 지표이다.
     """
-    safe_max = int(estimated_price * RISK_THRESHOLD_SAFE - deposit)
-    caution_max = int(estimated_price * RISK_THRESHOLD_CAUTION - deposit)
-    danger_max = int(estimated_price * RISK_THRESHOLD_DANGER - deposit)
+    safe_max = int(estimated_price * COMBINED_RATIO_SAFE - deposit)
+    caution_max = int(estimated_price * COMBINED_RATIO_CAUTION - deposit)
+    danger_max = int(estimated_price * COMBINED_RATIO_DANGER - deposit)
 
     # 음수면 0으로 처리
     safe_max = max(0, safe_max)
@@ -157,10 +162,13 @@ def _calculate_thresholds(
     danger_max = max(0, danger_max)
 
     if safe_max > 0:
-        message = f"선순위채권이 {_format_krw(safe_max)} 이하면 안전, {_format_krw(caution_max)} 초과 시 위험합니다."
+        message = (
+            f"선순위채권이 {_format_krw(safe_max)} 이하면 (선순위+보증금)/시세 70% 이내, "
+            f"{_format_krw(caution_max)} 초과 시 80%를 넘습니다."
+        )
     else:
         message = (
-            "보증금만으로도 시세의 70%를 초과합니다. 선순위채권이 있으면 위험합니다."
+            "보증금만으로도 시세의 70%를 초과합니다. 선순위채권이 있으면 결합비율이 더 커집니다."
         )
 
     return RiskThresholdData(
@@ -312,12 +320,35 @@ async def analyze_underwater_risk(
     price_source = price_result.source
     price_rank = price_result.rank
 
-    # 5. 위험도 계산
+    # 5. 등기부등본 OCR 데이터에서 선순위채권 추출 (근저당 + 임차권)
+    file_stmt = (
+        select(File)
+        .where(File.nest_id == nest_id)
+        .where(File.document_type == DocumentTypeEnum.REGISTRY)
+        .where(File.ocr_text.isnot(None))
+        .order_by(File.created_at.desc())
+        .limit(1)
+    )
+    file_result = await db.execute(file_stmt)
+    registry_file = file_result.scalar_one_or_none()
+    ocr_data = registry_file.ocr_text if registry_file else None
+    ocr_parsed = parse_ocr_for_insurance(ocr_data)
+    ocr_prior_lien = ocr_parsed["mortgage_total"] + ocr_parsed.get(
+        "tenant_deposit_total", 0
+    )
+
+    # 6. 위험도 계산
+    # 선순위채권 = 등기부 OCR(근저당+임차권) + 다가구 선순위임차인(사용자 입력)
     deposit = nest.deposit
-    senior = senior_claim_amount if senior_claim_amount is not None else 0
+    senior_tenant = senior_claim_amount if senior_claim_amount is not None else 0
+    prior_lien_total = ocr_prior_lien + senior_tenant
 
     # risk_ratio = (선순위채권 + 보증금) / 시세
-    risk_ratio = (senior + deposit) / estimated_price if estimated_price > 0 else 1.0
+    risk_ratio = (
+        (prior_lien_total + deposit) / estimated_price
+        if estimated_price > 0
+        else 1.0
+    )
 
     # gap_ratio = (시세 - 보증금) / 시세 × 100
     gap_ratio = (
@@ -326,18 +357,38 @@ async def analyze_underwater_risk(
         else 0.0
     )
 
-    # 6. 위험 등급 판정
-    risk_level = _calculate_risk_level(risk_ratio)
+    # 7. 위험 등급 판정 — ERD 정의에 따라 gap_ratio(%) 기반
+    risk_level = _calculate_risk_level(gap_ratio)
     risk_description = _generate_risk_description(
-        risk_level, risk_ratio, deposit, estimated_price, senior
+        risk_level, risk_ratio, deposit, estimated_price, prior_lien_total
     )
 
-    # 7. 선순위채권 미입력 시 역산 (다가구만)
+    # 8. 선순위채권 미입력 시 역산 (다가구만, 사용자 입력 기준)
     threshold = None
     if is_dagagu and senior_claim_amount is None:
         threshold = _calculate_thresholds(estimated_price, deposit)
 
-    # 8. 결과 생성
+    # 9. 최신 InsuranceReport 조회 → insurance_eligible/reasons 연동
+    warnings_list: list[str] = []
+    insurance_eligible: bool | None = None
+    insurance_ineligible_reasons: list[str] | None = None
+
+    latest_report = await get_latest_report(db, nest_id)
+    if latest_report is not None and latest_report.insurance_eligible is not None:
+        if is_stale(latest_report):
+            warnings_list.append(
+                f"보증보험 판정 결과가 {REPORT_STALE_DAYS}일 경과했습니다. 재확인이 필요합니다."
+            )
+        else:
+            insurance_eligible = latest_report.insurance_eligible
+            raw_reasons = latest_report.insurance_ineligible_reasons
+            if raw_reasons and isinstance(raw_reasons, dict):
+                reasons_list = raw_reasons.get("reasons", [])
+                insurance_ineligible_reasons = [
+                    r.get("message", "") for r in reasons_list if r.get("message")
+                ]
+
+    # 10. 결과 생성
     inputs = RiskInputsData(
         deposit=deposit,
         exclusive_area=exclusive_area if exclusive_area > 0 else None,
@@ -348,10 +399,34 @@ async def analyze_underwater_risk(
     )
 
     logger.info(
-        "[CAN] 위험도 분석 완료: nest=%s, risk_ratio=%.2f, level=%s",
+        "[CAN] 위험도 분석 완료: nest=%s, risk_ratio=%.2f, level=%s, prior_lien=%d",
         nest_id,
         risk_ratio,
         risk_level.value,
+        prior_lien_total,
+    )
+
+    # 11. UnderwaterRiskReport 저장 (append-only)
+    await save_report(
+        db,
+        nest_id=nest_id,
+        housing_type=property_type,
+        address_road=nest.address_road,
+        deposit=deposit,
+        rent=nest.rent,
+        estimated_price=estimated_price,
+        price_source=price_source,
+        price_rank_used=price_rank,
+        gap_amount=estimated_price - deposit,
+        gap_ratio=round(gap_ratio, 2),
+        risk_level=risk_level,
+        risk_description=risk_description,
+        insurance_eligible=insurance_eligible,
+        insurance_ineligible_reasons=(
+            latest_report.insurance_ineligible_reasons
+            if latest_report is not None and insurance_eligible is not None
+            else None
+        ),
     )
 
     return RiskAnalysisData(
@@ -360,8 +435,9 @@ async def analyze_underwater_risk(
         gap_ratio=round(gap_ratio, 2),
         risk_level=risk_level,
         risk_description=risk_description,
-        insurance_eligible=None,  # 보증보험은 별도 기능
-        insurance_ineligible_reasons=None,
+        insurance_eligible=insurance_eligible,
+        insurance_ineligible_reasons=insurance_ineligible_reasons,
+        warnings=warnings_list,
         threshold=threshold,
         formula="(선순위채권 + 보증금) / 시세",
     )

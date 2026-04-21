@@ -233,10 +233,16 @@ class RiskAnalysisData(BaseModel):
 
     # 보증보험 (미확인 시 NULL)
     insurance_eligible: bool | None = Field(
-        None, description="보증보험 가입 요건 충족 여부 (NULL=미확인)"
+        None, description="보증보험 가입 요건 충족 여부 (NULL=미확인 또는 7일 경과)"
     )
     insurance_ineligible_reasons: list[str] | None = Field(
         None, description="보증보험 미충족 사유"
+    )
+
+    # 경고 / 주의사항 (보증보험 stale 안내 등)
+    warnings: list[str] = Field(
+        default_factory=list,
+        description="주의사항 (예: '보증보험 판정 결과가 7일 경과. 재확인 필요')",
     )
 
     # 선순위채권 미입력 시 역산 결과 (다가구만)

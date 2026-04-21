@@ -333,7 +333,7 @@ async def test_insurance_with_real_ocr_donggwang_palace(
     - 상태: INELIGIBLE
     - 권리침해: True (경매, 압류, 가압류)
     - 선순위채권: 283,000,000원 (주택임차권)
-    - 결격 사유: RIGHTS_INFRINGEMENT, COLLATERAL_RATIO_EXCEEDED, PRIOR_LIEN_RATIO_EXCEEDED
+    - 결격 사유: RIGHTS_INFRINGEMENT, COLLATERAL_RATIO_EXCEEDED, MORTGAGE_EXCEEDED
     """
     # 1. 테스트 데이터 준비
     user = await _create_user(db_session)
@@ -449,7 +449,7 @@ async def test_insurance_with_real_ocr_donggwang_palace(
     assert "COLLATERAL_RATIO_EXCEEDED" in reason_codes, (
         "담보인정비율 초과 결격 사유 필요"
     )
-    assert "PRIOR_LIEN_RATIO_EXCEEDED" in reason_codes, (
+    assert "MORTGAGE_EXCEEDED" in reason_codes, (
         "선순위채권비율 초과 결격 사유 필요"
     )
 

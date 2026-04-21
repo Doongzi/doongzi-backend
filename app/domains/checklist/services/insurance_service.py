@@ -29,6 +29,10 @@ from app.domains.checklist.schemas import (
     InsuranceAnalysisDetail,
 )
 from app.domains.checklist.services.ocr_parser import parse_ocr_for_insurance
+from app.domains.checklist.services.report_storage import (
+    calculate_risk_level,
+    save_report,
+)
 from app.domains.checklist.exceptions import (
     InsuranceCooldownException,
     InsuranceUserRateLimitException,
@@ -40,7 +44,11 @@ from app.domains.price.exceptions import AddressResolutionError
 from app.domains.price.schemas import EnrichedPriceQuery
 from app.domains.price.service import get_price
 from app.models.analysis import File
-from app.models.enums import DocumentTypeEnum, InsuranceStatusEnum, PropertyTypeEnum
+from app.models.enums import (
+    DocumentTypeEnum,
+    InsuranceStatusEnum,
+    PropertyTypeEnum,
+)
 from app.models.nest import Nest
 
 logger = logging.getLogger("checklist.insurance_service")
@@ -65,10 +73,7 @@ DEPOSIT_LIMIT_OTHER = 500_000_000  # 기타 5억
 
 # 비율 한도 (% 단위 — 응답 필드 prior_lien_ratio, collateral_ratio와 단위 일치)
 COLLATERAL_RATIO_LIMIT_PCT = 90.0  # 담보인정비율 90%
-PRIOR_LIEN_RATIO_LIMIT_PCT = 60.0  # 선순위채권 60%
-
-# 보증보험 가입 불가 주택 유형
-INELIGIBLE_PROPERTY_TYPES: set[PropertyTypeEnum] = set()  # 현재 모두 가능
+PRIOR_LIEN_RATIO_LIMIT_PCT = 60.0  # 선순위채권비율 60%
 
 # PropertyTypeEnum → HousingType 매핑
 PROPERTY_TO_HOUSING: dict[PropertyTypeEnum, HousingType] = {
@@ -192,6 +197,7 @@ async def analyze_insurance_eligibility(
 
     # 3. 시세 조회 (http_client가 제공된 경우)
     estimated_price: int | None = None
+    price_result = None
     if http_client is not None:
         # 다가구/단독은 전용면적 0으로 처리
         area_for_query = exclusive_area or 0.0
@@ -288,6 +294,9 @@ async def analyze_insurance_eligibility(
     # 8. 미충족 사유 체크
     reasons: list[IneligibleReasonData] = []
     warnings: list[str] = []
+    # 판정 보류(PENDING) 트리거 사유 개수. 정보성 안내(다가구 선순위임차인 등)는
+    # warnings에는 담되 이 카운터에는 포함하지 않는다.
+    pending_reasons_count = 0
 
     # 8-1. 전세보증금 한도
     if deposit > deposit_limit:
@@ -309,10 +318,13 @@ async def analyze_insurance_eligibility(
         )
 
     # 8-3. 선순위채권 비율 (시세 있을 때만)
+    #   - 판정 범위: OCR(근저당+임차권) + 다가구 선순위임차인 합산 (HUG 60% 기준 준수)
+    #   - 사유 코드 MORTGAGE_EXCEEDED 는 ERD 규약. 다가구 선순위임차인 존재 자체는
+    #     사유가 아닌 warnings 로 별도 안내 (아래 8-6).
     if prior_lien_ratio is not None and prior_lien_ratio > PRIOR_LIEN_RATIO_LIMIT_PCT:
         reasons.append(
             IneligibleReasonData(
-                code="PRIOR_LIEN_RATIO_EXCEEDED",
+                code="MORTGAGE_EXCEEDED",
                 message=f"선순위채권비율({prior_lien_ratio:.1f}%)이 {PRIOR_LIEN_RATIO_LIMIT_PCT:g}%를 초과합니다.",
             )
         )
@@ -321,7 +333,7 @@ async def analyze_insurance_eligibility(
     if is_violation and property_type != PropertyTypeEnum.APARTMENT:
         reasons.append(
             IneligibleReasonData(
-                code="VIOLATION_BUILDING",
+                code="ILLEGAL_BUILDING",
                 message="건축물대장상 위반건축물로 등재되어 있습니다.",
             )
         )
@@ -336,40 +348,42 @@ async def analyze_insurance_eligibility(
             )
         )
 
-    # 8-6. 부적격 주택 유형
-    if property_type in INELIGIBLE_PROPERTY_TYPES:
-        reasons.append(
-            IneligibleReasonData(
-                code="INELIGIBLE_PROPERTY_TYPE",
-                message="해당 주택 유형은 보증보험 가입 대상이 아닙니다.",
-            )
+    # 8-6. 다가구 선순위임차인 존재 — HUG 요건은 아니지만 배당순위 리스크 안내
+    if property_type == PropertyTypeEnum.DAGAGU and senior_tenant > 0:
+        warnings.append(
+            f"선순위 임차인 보증금 {_format_krw(senior_tenant)}이 존재합니다. "
+            "경매 시 배당 순위가 후순위로 밀릴 수 있습니다."
         )
 
-    # 8-7. 경고 사항 수집 (판정 보류 조건)
+    # 8-7. 경고 사항 수집 (판정 보류 조건 — pending_reasons_count 증가)
     if not has_ocr_data:
         warnings.append(
             "등기부등본 OCR 데이터가 없어 권리관계(근저당, 압류 등) 검증이 완료되지 않았습니다."
         )
+        pending_reasons_count += 1
 
     if estimated_price is None:
         warnings.append(
             "시세 정보가 없어 담보인정비율 및 선순위채권비율 검증이 완료되지 않았습니다."
         )
+        pending_reasons_count += 1
 
     # 8-8. 위반건축물 정보 미확인 경고 (아파트 제외, 건축물대장 OCR 미구현)
     if is_violation is None and property_type != PropertyTypeEnum.APARTMENT:
         warnings.append(
             "건축물대장 정보가 없어 위반건축물 여부 검증이 완료되지 않았습니다."
         )
+        pending_reasons_count += 1
 
     # 9. 최종 판정
     # - 미충족 사유가 있으면 → INELIGIBLE
-    # - 경고가 있으면 (시세/OCR 부재) → PENDING
+    # - 판정 보류 사유가 있으면 (시세/OCR 부재 등) → PENDING
+    #   (8-6 정보성 안내는 PENDING 유발 대상이 아님)
     # - 모두 충족하면 → ELIGIBLE
     if len(reasons) > 0:
         status = InsuranceStatusEnum.INELIGIBLE
         eligible: bool | None = False
-    elif len(warnings) > 0:
+    elif pending_reasons_count > 0:
         status = InsuranceStatusEnum.PENDING
         eligible = None  # 판정 보류
     else:
@@ -383,8 +397,12 @@ async def analyze_insurance_eligibility(
         region="수도권" if is_metro else "기타",
         deposit_limit=deposit_limit,
         prior_lien_total=prior_lien_total,
-        prior_lien_ratio=round(prior_lien_ratio, 2) if prior_lien_ratio else None,
-        collateral_ratio=round(collateral_ratio, 2) if collateral_ratio else None,
+        prior_lien_ratio=(
+            round(prior_lien_ratio, 2) if prior_lien_ratio is not None else None
+        ),
+        collateral_ratio=(
+            round(collateral_ratio, 2) if collateral_ratio is not None else None
+        ),
         is_violation_building=is_violation,
         has_ocr_data=has_ocr_data,
         has_rights_infringement=has_rights_infringement,
@@ -398,6 +416,49 @@ async def analyze_insurance_eligibility(
         len(reasons),
         len(warnings),
     )
+
+    # 11. UnderwaterRiskReport 저장 (시세가 있을 때만 — 미검증 상태는 저장 불가)
+    if estimated_price is not None and price_result is not None:
+        gap_amount = estimated_price - deposit
+        gap_ratio_value = (
+            ((estimated_price - deposit) / estimated_price * 100)
+            if estimated_price > 0
+            else 0.0
+        )
+        # risk_level은 ERD 정의에 따라 gap_ratio(%) 기반으로 판정
+        risk_level = calculate_risk_level(gap_ratio_value)
+
+        ineligible_payload: dict | None = None
+        if reasons:
+            ineligible_payload = {
+                "reasons": [
+                    {"code": r.code, "message": r.message} for r in reasons
+                ]
+            }
+
+        await save_report(
+            db,
+            nest_id=nest_id,
+            housing_type=property_type,
+            address_road=address,
+            deposit=deposit,
+            rent=nest.rent,
+            estimated_price=estimated_price,
+            price_source=price_result.source,
+            price_rank_used=price_result.rank,
+            gap_amount=gap_amount,
+            gap_ratio=round(gap_ratio_value, 2),
+            risk_level=risk_level,
+            risk_description=None,
+            insurance_eligible=eligible,
+            insurance_ineligible_reasons=ineligible_payload,
+        )
+        logger.info(
+            "[INSURANCE] 리포트 저장: nest=%s, risk_level=%s, eligible=%s",
+            nest_id,
+            risk_level.value,
+            eligible,
+        )
 
     return InsuranceAnalysisData(
         status=status,
