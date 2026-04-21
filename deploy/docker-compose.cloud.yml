@@ -161,7 +161,7 @@ services:
     image: srogsrogi/doongzi-backend:${IMAGE_TAG}
     restart: unless-stopped
     user: appuser
-    command: celery -A app.core.celery_app beat --loglevel=info
+    command: celery -A app.core.celery_app beat --loglevel=info --schedule=/tmp/celerybeat-schedule
     <<: [*backend-secrets, *backend-environment]
     deploy:
       resources:
