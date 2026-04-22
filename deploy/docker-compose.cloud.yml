@@ -98,6 +98,13 @@ x-backend-secrets: &backend-secrets
       uid: '1000'
       mode: 0400
 
+x-logging: &default-logging
+  logging:
+    driver: "json-file"
+    options:
+      max-size: "10m"
+      max-file: "3"
+
 x-backend-environment: &backend-environment
   environment:
     # ENV_MODE는 .env.dev / .env.prod 에서 주입 (dev | prod)
@@ -130,8 +137,8 @@ services:
     # [Security] Dockerfile에서 생성한 'appuser'로 실행
     user: appuser
     ports:
-      - "8000:8000"
-    <<: [*backend-secrets, *backend-environment]
+      - "127.0.0.1:8000:8000"
+    <<: [*backend-secrets, *backend-environment, *default-logging]
     deploy:
       resources:
         reservations:
@@ -146,15 +153,15 @@ services:
     restart: always
     user: appuser
     command: celery -A app.core.celery_app worker -Q celery --loglevel=info
-    <<: [*backend-secrets, *backend-environment]
+    <<: [*backend-secrets, *backend-environment, *default-logging]
     deploy:
       resources:
         reservations:
-          cpus: '0.5'
-          memory: 1G
+          cpus: '0.25'
+          memory: 256M
         limits:
-          cpus: '2.0'
-          memory: 2G
+          cpus: '1.0'
+          memory: 1G
 
   # beat와 worker는 반드시 별도 컨테이너로 분리 (동일 프로세스 --beat 방식은 프로덕션 비권장)
   beat:
@@ -162,7 +169,7 @@ services:
     restart: unless-stopped
     user: appuser
     command: celery -A app.core.celery_app beat --loglevel=info --schedule=/tmp/celerybeat-schedule
-    <<: [*backend-secrets, *backend-environment]
+    <<: [*backend-secrets, *backend-environment, *default-logging]
     deploy:
       resources:
         reservations:
