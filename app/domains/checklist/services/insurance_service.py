@@ -176,16 +176,46 @@ async def analyze_insurance_eligibility(
     if not is_new:
         raise InsuranceCooldownException()
 
-    # 유저당 1시간 10회 rate limit (Redis)
+    # 유저당 1시간 10회 rate limit (Redis) — INCR 먼저 후 체크 (원자적, TOCTOU 방지)
     rate_key = f"insurance:rate:user:{user_id}"
-    current = await redis.get(rate_key)
-    if current is not None and int(current) >= 10:
-        raise InsuranceUserRateLimitException()
-
     count = await redis.incr(rate_key)
     if count == 1:
         await redis.expire(rate_key, 3600)
+    if count > 10:
+        # rate limit 초과: 본 nest 의 cooldown 은 해제하여 사용자가 1시간 뒤 재시도할 때
+        # cooldown 잔여로 추가 차단되지 않도록 한다.
+        await redis.delete(cooldown_key)
+        raise InsuranceUserRateLimitException()
 
+    # 분석 본체. 외부 API/DB 실패 시 cooldown 해제하여 즉시 재시도 가능하게 함.
+    try:
+        return await _do_insurance_analysis(
+            db=db,
+            http_client=http_client,
+            nest=nest,
+            nest_id=nest_id,
+            senior_claim_amount=senior_claim_amount,
+        )
+    except (InsuranceCooldownException, InsuranceUserRateLimitException):
+        # cooldown/rate-limit 자체 예외는 그대로 전파 (cooldown 유지)
+        raise
+    except Exception:
+        await redis.delete(cooldown_key)
+        raise
+
+
+async def _do_insurance_analysis(
+    *,
+    db: AsyncSession,
+    http_client: httpx.AsyncClient | None,
+    nest: Nest,
+    nest_id: uuid.UUID,
+    senior_claim_amount: int | None,
+) -> InsuranceAnalysisData:
+    """analyze_insurance_eligibility 의 본 분석 로직.
+
+    cooldown/rate-limit 이후 실행되며, 어떤 예외가 발생하든 호출자가 cooldown 을 해제한다.
+    """
     # 2. 기본 정보 추출
     deposit = nest.deposit
     address = nest.address_road
@@ -416,6 +446,21 @@ async def analyze_insurance_eligibility(
         len(reasons),
         len(warnings),
     )
+
+    # PENDING 감사 로그: 시세/OCR/위반건축물 등 입력 부재로 판정 보류된 경우 별도 추적.
+    # estimated_price 가 None이면 save_report 호출 자체가 불가하므로(ERD NOT NULL),
+    # PENDING 케이스는 로그 기반 감사 트레일이 유일한 운영 가시성이다.
+    if status == InsuranceStatusEnum.PENDING:
+        logger.warning(
+            "[INSURANCE_PENDING] nest=%s user_id=%s missing_price=%s missing_ocr=%s "
+            "missing_violation=%s pending_reasons=%d",
+            nest_id,
+            nest.user_id,
+            estimated_price is None,
+            not has_ocr_data,
+            (is_violation is None and property_type != PropertyTypeEnum.APARTMENT),
+            pending_reasons_count,
+        )
 
     # 11. UnderwaterRiskReport 저장 (시세가 있을 때만 — 미검증 상태는 저장 불가)
     if estimated_price is not None and price_result is not None:

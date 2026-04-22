@@ -76,6 +76,12 @@ def get_current_user_uuid(
         raise InvalidTokenException() from exc
 
 
+# httpx 기본값(timeout=5s)이지만 명시적 Timeout 으로 connect/read/write/pool 을 분리.
+# 외부 API(Juso, MOLIT, RTMS 등) 가 read 단계에서 멈춰 워커가 무기한 점유되는 사고 방지.
+_HTTP_TIMEOUT = httpx.Timeout(connect=5.0, read=10.0, write=5.0, pool=5.0)
+_HTTP_LIMITS = httpx.Limits(max_connections=100, max_keepalive_connections=20)
+
+
 async def get_http_client() -> AsyncIterator[httpx.AsyncClient]:
     """
     Input:
@@ -91,6 +97,7 @@ async def get_http_client() -> AsyncIterator[httpx.AsyncClient]:
         - 요청 단위로 httpx.AsyncClient를 생성하여 제공합니다.
         - 요청이 끝나면 클라이언트를 정리합니다.
         - 외부 API 호출이 필요한 서비스에 주입됩니다.
+        - timeout/limits 명시: read 무한대기/커넥션 누수로 인한 워커 점유 방지.
     """
-    async with httpx.AsyncClient() as client:
+    async with httpx.AsyncClient(timeout=_HTTP_TIMEOUT, limits=_HTTP_LIMITS) as client:
         yield client

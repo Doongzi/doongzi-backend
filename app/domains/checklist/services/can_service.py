@@ -239,28 +239,12 @@ async def analyze_underwater_risk(
     if nest.user_id != user_id:
         raise NestPermissionException()
 
-    # 같은 둥지 30분 쿨다운 (Redis) — SET NX EX로 원자적 처리 (TOCTOU 방지)
-    cooldown_key = f"risk:cooldown:nest:{nest_id}"
-    is_new = await redis.set(cooldown_key, 1, nx=True, ex=1800)
-    if not is_new:
-        raise RiskCooldownException()
-
-    # 유저당 1시간 10회 rate limit (Redis)
-    rate_key = f"risk:rate:user:{user_id}"
-    current = await redis.get(rate_key)
-    if current is not None and int(current) >= 10:
-        raise RiskUserRateLimitException()
-
-    count = await redis.incr(rate_key)
-    if count == 1:
-        await redis.expire(rate_key, 3600)
-
-    # 2. 주택 유형 확인
+    # 2. 주택 유형 확인 (cheap — DB read만)
     property_type = nest.property_type.code
     housing_type = _property_to_housing(property_type)
     is_dagagu = _is_dagagu(property_type)
 
-    # 3. 전용면적 확인 (다가구/단독 제외)
+    # 3. 전용면적 확인 (다가구/단독 제외) — 쿨다운/레이트리밋 set 전에 cheap validation
     exclusive_area = nest.exclusive_area
     if exclusive_area is None and property_type not in (
         PropertyTypeEnum.DAGAGU,
@@ -272,7 +256,62 @@ async def analyze_underwater_risk(
     if exclusive_area is None:
         exclusive_area = 0.0
 
-    # 4. 시세 조회 - Juso API로 주소 정규화 (PNU/법정동코드 등 채우기)
+    # 4. 같은 둥지 30분 쿨다운 (Redis) — SET NX EX로 원자적 처리 (TOCTOU 방지)
+    #    권한/전용면적 등 cheap 검증 통과 후 set: 입력 오류로 인한 사용자 락아웃 방지.
+    cooldown_key = f"risk:cooldown:nest:{nest_id}"
+    is_new = await redis.set(cooldown_key, 1, nx=True, ex=1800)
+    if not is_new:
+        raise RiskCooldownException()
+
+    # 5. 유저당 1시간 10회 rate limit (Redis) — INCR 먼저 후 체크 (원자적, TOCTOU 방지)
+    rate_key = f"risk:rate:user:{user_id}"
+    count = await redis.incr(rate_key)
+    if count == 1:
+        await redis.expire(rate_key, 3600)
+    if count > 10:
+        # rate limit 초과: 본 nest 의 cooldown 은 해제하여 사용자가 1시간 뒤 재시도할 때
+        # cooldown 잔여로 추가 차단되지 않도록 한다.
+        await redis.delete(cooldown_key)
+        raise RiskUserRateLimitException()
+
+    # 6 ~ 분석 본체. 외부 API/DB 실패 시 cooldown 을 해제하여 즉시 재시도 가능하게 함.
+    try:
+        return await _do_analysis(
+            db=db,
+            http_client=http_client,
+            nest=nest,
+            nest_id=nest_id,
+            property_type=property_type,
+            housing_type=housing_type,
+            is_dagagu=is_dagagu,
+            exclusive_area=exclusive_area,
+            senior_claim_amount=senior_claim_amount,
+        )
+    except Exception:
+        await redis.delete(cooldown_key)
+        raise
+
+
+async def _do_analysis(
+    *,
+    db: AsyncSession,
+    http_client: httpx.AsyncClient,
+    nest: Nest,
+    nest_id: uuid.UUID,
+    property_type: PropertyTypeEnum,
+    housing_type: HousingType,
+    is_dagagu: bool,
+    exclusive_area: float,
+    senior_claim_amount: int | None,
+) -> RiskAnalysisData:
+    """analyze_underwater_risk 의 본 분석 로직.
+
+    cooldown/rate-limit 이후 실행되며, 어떤 예외가 발생하든 호출자가 cooldown 을 해제한다.
+    """
+    # 순환 참조 회피
+    from app.domains.checklist.exceptions import PriceNotFoundException
+
+    # 6. 시세 조회 - Juso API로 주소 정규화 (PNU/법정동코드 등 채우기)
     settings = get_settings()
     juso_client = JusoClient(
         http_client,
