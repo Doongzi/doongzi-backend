@@ -22,11 +22,9 @@ dependencies = [
     "pyproj>=3.7.2",
     "python-dotenv>=1.2.1",
     "redis==7.1.0",
-    "selenium>=4.40.0",
     "soupsieve>=2.8.3",
     "sqlalchemy==2.0.46",
     "uvicorn==0.40.0",
-    "webdriver-manager>=4.0.2",
 ]
 
 [dependency-groups]
