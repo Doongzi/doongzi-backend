@@ -56,8 +56,46 @@ jobs:
 
       - name: Deploy to Prod EC2 via SSM
         run: |
-          aws ssm send-command \
+          COMMAND_ID=$(aws ssm send-command \
             --instance-ids "${{ secrets.PROD_EC2_INSTANCE_ID }}" \
             --document-name "AWS-RunShellScript" \
+            --timeout-seconds 600 \
             --parameters 'commands=["set -euo pipefail && cd /home/ubuntu/doongzi/deploy && aws s3 cp s3://${{ secrets.PROD_S3_BUCKET_NAME }}/_deploy/docker-compose.yml . && aws s3 cp s3://${{ secrets.PROD_S3_BUCKET_NAME }}/_deploy/docker-compose.cloud.yml . && IMAGE_TAG=${{ env.SHORT_SHA }} sudo docker compose --env-file ../.env.prod -f docker-compose.yml -f docker-compose.cloud.yml pull && IMAGE_TAG=${{ env.SHORT_SHA }} sudo docker compose --env-file ../.env.prod -f docker-compose.yml -f docker-compose.cloud.yml run --rm --no-deps app alembic upgrade head && IMAGE_TAG=${{ env.SHORT_SHA }} sudo docker compose --env-file ../.env.prod -f docker-compose.yml -f docker-compose.cloud.yml up -d --no-build"]' \
-            --comment "GitHub Actions CD Deployment"
+            --comment "GitHub Actions CD Deployment" \
+            --query "Command.CommandId" \
+            --output text)
+
+          echo "Deployment started with Command ID: $COMMAND_ID"
+
+          for i in {1..40}; do
+            STATUS=$(aws ssm get-command-invocation \
+              --command-id "$COMMAND_ID" \
+              --instance-id "${{ secrets.PROD_EC2_INSTANCE_ID }}" \
+              --query "Status" --output text 2>/dev/null || echo "Pending")
+
+            if [ "$STATUS" == "Success" ]; then
+              echo "Deployment succeeded on EC2!"
+              exit 0
+            elif [[ "$STATUS" =~ ^(Failed|Cancelled|TimedOut)$ ]]; then
+              echo "::error::Deployment failed on EC2 with status: $STATUS"
+
+              echo "--- Standard Output ---"
+              aws ssm get-command-invocation \
+                --command-id "$COMMAND_ID" \
+                --instance-id "${{ secrets.PROD_EC2_INSTANCE_ID }}" \
+                --query "StandardOutputContent" --output text
+
+              echo "--- Standard Error ---"
+              aws ssm get-command-invocation \
+                --command-id "$COMMAND_ID" \
+                --instance-id "${{ secrets.PROD_EC2_INSTANCE_ID }}" \
+                --query "StandardErrorContent" --output text
+
+              exit 1
+            fi
+
+            sleep 15
+          done
+
+          echo "::error::Deployment verification timed out after 10 minutes."
+          exit 1
