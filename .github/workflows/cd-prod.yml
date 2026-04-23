@@ -60,7 +60,7 @@ jobs:
             --instance-ids "${{ secrets.PROD_EC2_INSTANCE_ID }}" \
             --document-name "AWS-RunShellScript" \
             --timeout-seconds 600 \
-            --parameters 'commands=["set -euo pipefail && cd /home/ubuntu/doongzi/deploy && aws s3 cp s3://${{ secrets.PROD_S3_BUCKET_NAME }}/_deploy/docker-compose.yml . && aws s3 cp s3://${{ secrets.PROD_S3_BUCKET_NAME }}/_deploy/docker-compose.cloud.yml . && IMAGE_TAG=${{ env.SHORT_SHA }} sudo docker compose --env-file ../.env.prod -f docker-compose.yml -f docker-compose.cloud.yml pull && IMAGE_TAG=${{ env.SHORT_SHA }} sudo docker compose --env-file ../.env.prod -f docker-compose.yml -f docker-compose.cloud.yml run --rm --no-deps app alembic upgrade head && IMAGE_TAG=${{ env.SHORT_SHA }} sudo docker compose --env-file ../.env.prod -f docker-compose.yml -f docker-compose.cloud.yml up -d --no-build"]' \
+            --parameters 'commands=["set -eu && cd /home/ubuntu/doongzi/deploy && aws s3 cp s3://${{ secrets.PROD_S3_BUCKET_NAME }}/_deploy/docker-compose.yml . && aws s3 cp s3://${{ secrets.PROD_S3_BUCKET_NAME }}/_deploy/docker-compose.cloud.yml . && IMAGE_TAG=${{ env.SHORT_SHA }} sudo docker compose --env-file ../.env.prod -f docker-compose.yml -f docker-compose.cloud.yml pull && IMAGE_TAG=${{ env.SHORT_SHA }} sudo docker compose --env-file ../.env.prod -f docker-compose.yml -f docker-compose.cloud.yml run --rm --no-deps app alembic upgrade head && IMAGE_TAG=${{ env.SHORT_SHA }} sudo docker compose --env-file ../.env.prod -f docker-compose.yml -f docker-compose.cloud.yml up -d --no-build"]' \
             --comment "GitHub Actions CD Deployment" \
             --query "Command.CommandId" \
             --output text)
