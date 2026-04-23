@@ -29,46 +29,6 @@ COPY --from=ghcr.io/astral-sh/uv:0.9.9 /uv /bin/uv
 
 WORKDIR /app
 
-# 1.5. Selenium headless 실행용 시스템 패키지 설치
-RUN apt-get update && apt-get install -y --no-install-recommends \
-    chromium \
-    chromium-driver \
-    fonts-liberation \
-    libasound2 \
-    libatk-bridge2.0-0 \
-    libatk1.0-0 \
-    libc6 \
-    libcairo2 \
-    libcups2 \
-    libdbus-1-3 \
-    libexpat1 \
-    libfontconfig1 \
-    libgbm1 \
-    libgcc1 \
-    libglib2.0-0 \
-    libgtk-3-0 \
-    libnspr4 \
-    libnss3 \
-    libpango-1.0-0 \
-    libpangocairo-1.0-0 \
-    libstdc++6 \
-    libx11-6 \
-    libx11-xcb1 \
-    libxcb1 \
-    libxcomposite1 \
-    libxcursor1 \
-    libxdamage1 \
-    libxext6 \
-    libxfixes3 \
-    libxi6 \
-    libxrandr2 \
-    libxrender1 \
-    libxss1 \
-    libxtst6 \
-    ca-certificates \
-    unzip \
-    && rm -rf /var/lib/apt/lists/*
-
 # 2. 사용자 권한 분리 (보안)
 # -g -u: 그룹(GID), 사용자(UID) 생성
 # 보안상 컨테이너를 루트로 실행하지 않기 위함
@@ -82,8 +42,6 @@ COPY --from=builder --chown=appuser:appuser /app/.venv /app/.venv
 ENV PATH="/app/.venv/bin:$PATH"
 ENV HOME="/tmp"
 ENV XDG_CACHE_HOME="/tmp/.cache"
-ENV CHROME_BIN="/usr/bin/chromium"
-ENV CHROMEDRIVER_PATH="/usr/bin/chromedriver"
 
 # 5. 소스코드 복사
 COPY --chown=appuser:appuser . .

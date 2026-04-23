@@ -13,36 +13,8 @@ x-backend-secrets: &backend-secrets
       target: JUSO_DETAIL_API_KEY
       uid: '1000'
       mode: 0400
-    - source: IROS_PHONE_NUMBER
-      target: IROS_PHONE_NUMBER
-      uid: '1000'
-      mode: 0400
-    - source: IROS_TEMPORARY_PASSWORD
-      target: IROS_TEMPORARY_PASSWORD
-      uid: '1000'
-      mode: 0400
-    - source: PAYMENT_CODE_1
-      target: PAYMENT_CODE_1
-      uid: '1000'
-      mode: 0400
-    - source: PAYMENT_CODE_2
-      target: PAYMENT_CODE_2
-      uid: '1000'
-      mode: 0400
-    - source: PREPAYMENT_PASSWORD
-      target: PREPAYMENT_PASSWORD
-      uid: '1000'
-      mode: 0400
     - source: BUILDING_REGISTER_SERVICE_KEY
       target: BUILDING_REGISTER_SERVICE_KEY
-      uid: '1000'
-      mode: 0400
-    - source: EAIS_ID
-      target: EAIS_ID
-      uid: '1000'
-      mode: 0400
-    - source: EAIS_PASSWORD
-      target: EAIS_PASSWORD
       uid: '1000'
       mode: 0400
     - source: JWT_SECRET_KEY
@@ -98,6 +70,13 @@ x-backend-secrets: &backend-secrets
       uid: '1000'
       mode: 0400
 
+x-logging: &default-logging
+  logging:
+    driver: "json-file"
+    options:
+      max-size: "10m"
+      max-file: "3"
+
 x-backend-environment: &backend-environment
   environment:
     # ENV_MODE는 .env.dev / .env.prod 에서 주입 (dev | prod)
@@ -130,8 +109,8 @@ services:
     # [Security] Dockerfile에서 생성한 'appuser'로 실행
     user: appuser
     ports:
-      - "8000:8000"
-    <<: [*backend-secrets, *backend-environment]
+      - "127.0.0.1:8000:8000"
+    <<: [*backend-secrets, *backend-environment, *default-logging]
     deploy:
       resources:
         reservations:
@@ -146,15 +125,15 @@ services:
     restart: always
     user: appuser
     command: celery -A app.core.celery_app worker -Q celery --loglevel=info
-    <<: [*backend-secrets, *backend-environment]
+    <<: [*backend-secrets, *backend-environment, *default-logging]
     deploy:
       resources:
         reservations:
-          cpus: '0.5'
-          memory: 1G
+          cpus: '0.25'
+          memory: 256M
         limits:
-          cpus: '2.0'
-          memory: 2G
+          cpus: '1.0'
+          memory: 1G
 
   # beat와 worker는 반드시 별도 컨테이너로 분리 (동일 프로세스 --beat 방식은 프로덕션 비권장)
   beat:
@@ -162,7 +141,7 @@ services:
     restart: unless-stopped
     user: appuser
     command: celery -A app.core.celery_app beat --loglevel=info --schedule=/tmp/celerybeat-schedule
-    <<: [*backend-secrets, *backend-environment]
+    <<: [*backend-secrets, *backend-environment, *default-logging]
     deploy:
       resources:
         reservations:
@@ -181,22 +160,8 @@ secrets:
     file: ../secrets/JUSO_API_KEY.txt
   JUSO_DETAIL_API_KEY:
     file: ../secrets/JUSO_DETAIL_API_KEY.txt
-  IROS_PHONE_NUMBER:
-    file: ../secrets/IROS_PHONE_NUMBER.txt
-  IROS_TEMPORARY_PASSWORD:
-    file: ../secrets/IROS_TEMPORARY_PASSWORD.txt
-  PAYMENT_CODE_1:
-    file: ../secrets/PAYMENT_CODE_1.txt
-  PAYMENT_CODE_2:
-    file: ../secrets/PAYMENT_CODE_2.txt
-  PREPAYMENT_PASSWORD:
-    file: ../secrets/PREPAYMENT_PASSWORD.txt
   BUILDING_REGISTER_SERVICE_KEY:
     file: ../secrets/BUILDING_REGISTER_SERVICE_KEY.txt
-  EAIS_ID:
-    file: ../secrets/EAIS_ID.txt
-  EAIS_PASSWORD:
-    file: ../secrets/EAIS_PASSWORD.txt
   JWT_SECRET_KEY:
     file: ../secrets/JWT_SECRET_KEY.txt
   SMTP_PASSWORD:
