@@ -1,0 +1,23 @@
+[
+  {
+    "dealDate": "2025.01",
+    "price": 28000,
+    "PRIV_AREA": "77.79",
+    "floor": 3,
+    "tradeType": "J"
+  },
+  {
+    "dealDate": "2024.10",
+    "price": 27500,
+    "PRIV_AREA": "77.79",
+    "floor": 2,
+    "tradeType": "J"
+  },
+  {
+    "dealDate": "2024.07",
+    "price": 26000,
+    "PRIV_AREA": "77.79",
+    "floor": 4,
+    "tradeType": "J"
+  }
+]

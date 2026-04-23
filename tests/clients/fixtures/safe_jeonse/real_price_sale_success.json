@@ -1,0 +1,16 @@
+[
+  {
+    "dealDate": "2025.02",
+    "price": 35000,
+    "PRIV_AREA": "77.79",
+    "floor": 3,
+    "tradeType": "S"
+  },
+  {
+    "dealDate": "2024.11",
+    "price": 34500,
+    "PRIV_AREA": "77.79",
+    "floor": 5,
+    "tradeType": "S"
+  }
+]

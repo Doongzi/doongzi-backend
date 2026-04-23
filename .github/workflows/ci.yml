@@ -1,0 +1,80 @@
+name: CI
+
+on:
+  push:
+    branches: ["main", "dev"]
+  pull_request:
+    branches: ["main", "dev"]
+
+permissions:
+  contents: read
+
+jobs:
+  quality-check:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v7
+        with:
+          version: "0.9.9"
+          enable-cache: true
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: uv sync --frozen
+
+      - name: Lint and Format check with Ruff
+        run: |
+          uv run ruff check . --output-format=github
+          uv run ruff format . --check
+
+      - name: Prepare environment variables
+        run: cp .env.example .env.local
+
+      - name: Start services
+        env:
+          JUSO_API_KEY: ${{ secrets.JUSO_API_KEY }}
+          JUSO_DETAIL_API_KEY: ${{ secrets.JUSO_DETAIL_API_KEY }}
+          KHUG_PRESALE_API_KEY: ${{ secrets.KHUG_PRESALE_API_KEY }}
+          APART_MARKET_PRICE_API_KEY: ${{ secrets.APART_MARKET_PRICE_API_KEY }}
+          OFFICETEL_MARKET_PRICE_API_KEY: ${{ secrets.OFFICETEL_MARKET_PRICE_API_KEY }}
+          ROW_HOUSE_MARKET_PRICE_API_KEY: ${{ secrets.ROW_HOUSE_MARKET_PRICE_API_KEY }}
+          DETACHED_HOUSE_MARKET_PRICE_API_KEY: ${{ secrets.DETACHED_HOUSE_MARKET_PRICE_API_KEY }}
+          COORD_API_KEY: ${{ secrets.COORD_API_KEY }}
+          SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
+          GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
+          KAKAO_CLIENT_ID: ${{ secrets.KAKAO_CLIENT_ID }}
+          NAVER_CLIENT_ID: ${{ secrets.NAVER_CLIENT_ID }}
+          NAVER_CLIENT_SECRET: ${{ secrets.NAVER_CLIENT_SECRET }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+        run: |
+          docker compose --env-file .env.local -f deploy/docker-compose.yml -f deploy/docker-compose.local.yml up -d --wait app db redis
+
+      - name: Run DB migrations
+        run: |
+          docker compose --env-file .env.local -f deploy/docker-compose.yml -f deploy/docker-compose.local.yml exec -T app alembic upgrade head
+
+      - name: Run tests
+        run: |
+          docker compose --env-file .env.local -f deploy/docker-compose.yml -f deploy/docker-compose.local.yml exec -T app pytest -p no:cacheprovider
+
+  docker-build-test:
+    runs-on: ubuntu-22.04
+    needs: quality-check
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build Docker Image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: deploy/Dockerfile
+          push: false
+          tags: doongzi-backend:test
+          cache-from: type=gha
+          cache-to: type=gha,mode=max

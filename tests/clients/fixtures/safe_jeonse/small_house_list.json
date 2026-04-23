@@ -1,0 +1,32 @@
+[
+  {
+    "APT_NAME": "신촌헤리센트",
+    "CATEGORY_INFO": 1,
+    "X": 196199.939184859,
+    "Y": 450621.519313384,
+    "KTECH_TOT_DONG": 1,
+    "KTECH_H_NUM": 70,
+    "ADDRCD": "1141011000",
+    "SEQ": 20441542
+  },
+  {
+    "APT_NAME": "예미원",
+    "CATEGORY_INFO": 1,
+    "X": 196222.305549417,
+    "Y": 450278.002594314,
+    "KTECH_TOT_DONG": 1,
+    "KTECH_H_NUM": 66,
+    "ADDRCD": "1144010100",
+    "SEQ": 20178812
+  },
+  {
+    "APT_NAME": "천중팰리스",
+    "CATEGORY_INFO": 3,
+    "X": 196365.88899608,
+    "Y": 450191.27859296,
+    "KTECH_TOT_DONG": 1,
+    "KTECH_H_NUM": 24,
+    "ADDRCD": "1144010100",
+    "SEQ": 20313419
+  }
+]

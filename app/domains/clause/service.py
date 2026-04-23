@@ -1,0 +1,223 @@
+"""
+독소조항 분석 서비스.
+
+흐름:
+  [analyze_clauses]
+  1. nest 존재/권한 검증
+  2. 특약 문장별 ClauseTask(PENDING) 생성
+  3. 단일 Celery chain 발행 (전체 문장을 하나의 배치로):
+     clause.search (clause-worker) → backend.clause.batch_process_llm (backend worker)
+     - clause-worker: 전체 task PROCESSING 전환 + worker_id 기록, 배치 RAG 결과 반환
+     - backend worker: 각 task에 대해 LLM 호출, ClauseAnalysis 저장, SUCCESS/FAILED 기록
+
+  [_call_llm_and_save]  ← backend.clause.batch_process_llm task 내부에서 호출
+  4. clause-worker 결과(top-N chunks) 수신
+  5. LLM 호출 (독소조항 판정)
+  6. ClauseAnalysis INSERT
+
+  [get_clause_task]
+  7. 상태 조회 (단순 DB 조회)
+"""
+
+import json
+import logging
+import uuid
+
+import openai
+from celery import chain as celery_chain
+from redis.asyncio import Redis
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
+
+from app.core.celery_app import celery_app
+from app.core.config import get_settings
+from app.core.exceptions import InternalServerErrorException
+from app.domains.clause.exceptions import (
+    ClauseTaskNotFoundException,
+    ClauseUserRateLimitException,
+)
+from app.domains.clause.prompts import build_messages
+from app.domains.nest.exceptions import NestNotFoundException, NestPermissionException
+from app.models.clause import ClauseAnalysis, ClauseTask
+from app.models.enums import ClauseErrorCodeEnum, ClauseStatusEnum, TaskStatusEnum
+from app.models.nest import Nest
+from app.domains.checklist.llm.client import get_llm_client
+
+logger = logging.getLogger("clause.service")
+
+CLAUSE_SEARCH_TASK = "clause.search"
+CLAUSE_BATCH_PROCESS_LLM_TASK = "backend.clause.batch_process_llm"
+
+
+async def analyze_clauses(
+    db: AsyncSession,
+    redis: Redis,
+    nest_id: uuid.UUID,
+    user_id: uuid.UUID,
+    clauses: list[str],
+) -> list[ClauseTask]:
+    """
+    Input:
+        - db: 비동기 세션
+        - redis: 비동기 Redis 클라이언트 (rate limit 관리)
+        - nest_id: 분석 대상 둥지 ID
+        - user_id: 요청 사용자 ID
+        - clauses: 분석할 특약 문장 목록
+
+    Output:
+        - list[ClauseTask]: 생성된 task 목록 (PENDING 상태)
+
+    Exception:
+        - NestNotFoundException(404)
+        - NestPermissionException(403)
+        - ClauseUserRateLimitException(429): 유저의 1시간 요청 횟수(10회) 초과
+    """
+    nest = await db.get(Nest, nest_id)
+    if not nest:
+        raise NestNotFoundException()
+    if nest.user_id != user_id:
+        raise NestPermissionException()
+
+    # 유저당 1시간 10회 rate limit (Redis)
+    rate_key = f"clause:rate:user:{user_id}"
+    count = await redis.incr(rate_key)
+    if count == 1:
+        await redis.expire(rate_key, 3600)
+    if count > 10:
+        raise ClauseUserRateLimitException()
+
+    tasks = []
+    for idx, clause_text in enumerate(clauses):
+        task = ClauseTask(
+            nest_id=nest_id,
+            input_clause=clause_text,
+            status=TaskStatusEnum.PENDING,
+            clause_index=idx,
+        )
+        db.add(task)
+        tasks.append(task)
+
+    await db.commit()
+    for task in tasks:
+        await db.refresh(task)
+
+    task_ids = [str(task.id) for task in tasks]
+    clause_texts = [task.input_clause for task in tasks]
+
+    # 단일 Celery chain 발행: clause.search(배치) → backend.clause.batch_process_llm
+    try:
+        job = celery_chain(
+            celery_app.signature(
+                CLAUSE_SEARCH_TASK,
+                args=[task_ids, clause_texts],
+                queue="clause",
+            ),
+            celery_app.signature(
+                CLAUSE_BATCH_PROCESS_LLM_TASK,
+                args=[task_ids],
+            ),
+        )
+        job.apply_async()
+    except Exception:
+        for task in tasks:
+            task.status = TaskStatusEnum.FAILED
+            task.error_code = ClauseErrorCodeEnum.DISPATCH_FAILED
+        logger.exception("clause dispatch failed: nest_id=%s", nest_id)
+
+    await db.commit()
+    return tasks
+
+
+async def call_llm_and_save(
+    db: AsyncSession,
+    task: ClauseTask,
+    chunks: list[dict],
+) -> ClauseAnalysis:
+    """LLM 호출 후 ClauseAnalysis INSERT. 커밋은 호출자 책임."""
+    settings = get_settings()
+    client = get_llm_client()
+
+    messages = build_messages(task.input_clause, chunks)
+
+    try:
+        response = await client.chat.completions.create(
+            model=settings.LLM_MODEL,
+            messages=messages,
+            temperature=0,
+            response_format={"type": "json_object"},
+        )
+    except openai.RateLimitError as exc:
+        raise InternalServerErrorException("LLM API 한도 초과") from exc
+    except openai.APIError as exc:
+        raise InternalServerErrorException("LLM API 오류") from exc
+
+    try:
+        output = json.loads(response.choices[0].message.content or "{}")
+    except json.JSONDecodeError as exc:
+        raise InternalServerErrorException("LLM 응답 파싱 실패") from exc
+
+    _STATUS_MAP = {
+        "독소(강행규정 위반)": ClauseStatusEnum.TOXIC_MANDATORY,
+        "독소(상황에 따라 유효)": ClauseStatusEnum.TOXIC_CONDITIONAL,
+        "주의": ClauseStatusEnum.CAUTION,
+        "정상": ClauseStatusEnum.NORMAL,
+    }
+    raw_status = output.get("status", "").strip()
+    status = _STATUS_MAP.get(raw_status)
+    if status is None:
+        logger.warning(
+            "clause LLM returned unknown status=%r, task_id=%s",
+            raw_status,
+            task.id,
+        )
+        status = ClauseStatusEnum.CAUTION
+
+    analysis = ClauseAnalysis(
+        task_id=task.id,
+        status=status,
+        category=output.get("category"),
+        legal_basis=output.get("legal_basis"),
+        explanation=output.get("explanation", ""),
+        tenant_advice=output.get("tenant_advice"),
+        rag_sources=[{"content": c["content"], "title": c["title"]} for c in chunks],
+        model_used=response.model,
+    )
+    db.add(analysis)
+    return analysis
+
+
+async def get_clause_task(
+    db: AsyncSession,
+    nest_id: uuid.UUID,
+    user_id: uuid.UUID,
+    clause_task_id: uuid.UUID,
+) -> ClauseTask:
+    """
+    Input:
+        - db, nest_id, user_id, clause_task_id
+
+    Output:
+        - ClauseTask (analysis 포함)
+
+    Exception:
+        - NestNotFoundException(404)
+        - NestPermissionException(403)
+        - ClauseTaskNotFoundException(404)
+    """
+    nest = await db.get(Nest, nest_id)
+    if not nest:
+        raise NestNotFoundException()
+    if nest.user_id != user_id:
+        raise NestPermissionException()
+
+    result = await db.execute(
+        select(ClauseTask)
+        .options(selectinload(ClauseTask.analysis))
+        .where(ClauseTask.id == clause_task_id, ClauseTask.nest_id == nest_id)
+    )
+    task = result.scalar_one_or_none()
+    if not task:
+        raise ClauseTaskNotFoundException()
+
+    return task

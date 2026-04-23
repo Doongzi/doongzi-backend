@@ -1,0 +1,517 @@
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+from typing import Any, Literal
+
+import httpx
+
+from app.core.exceptions import InternalServerErrorException
+from app.domains.nest.exceptions import (
+    NestAddressDetailValidationException,
+    NestAddressValidationException,
+)
+from app.domains.nest.schemas import DaumPostcodeAddressPayload
+
+JUSO_SEARCH_URL = "https://business.juso.go.kr/addrlink/addrLinkApi.do"
+JUSO_DETAIL_URL = "https://business.juso.go.kr/addrlink/addrDetailApi.do"
+JUSO_TIMEOUT = 10.0
+
+_SPACE_RE = re.compile(r"\s+")
+_FLOOR_RE = re.compile(
+    r"(?P<floor>B\s*\d+|지하\s*\d+|\d+)\s*층",
+    re.IGNORECASE,
+)
+_HO_RE = re.compile(r"(?P<ho>[0-9A-Za-z-]+)\s*호")
+# dong 은 "<dong> <floor>층" 또는 "<dong> <ho>호" 앞부분으로 식별한다.
+# lookahead는 _FLOOR_RE / _HO_RE 와 같은 패턴을 받아야 지하/B 층 주소에서도
+# dong 이 유실되지 않는다 (예: "A동 지하1층 101호", "A동 B1층 101호").
+_DONG_RE = re.compile(
+    r"(?P<dong>[^\s층호]+)"
+    r"(?=\s+(?:(?:B\s*\d+|지하\s*\d+|\d+)\s*층|[0-9A-Za-z-]+\s*호))",
+    re.IGNORECASE,
+)
+
+
+@dataclass(frozen=True)
+class ResolvedRoadAddress:
+    """행정안전부 도로명주소 검색 API 응답에서 추출한 도로명 주소 정보."""
+
+    road_address: str
+    jibun_address: str | None
+    zonecode: str | None
+    adm_cd: str
+    rn_mgt_sn: str
+    udrt_yn: str
+    buld_mnnm: str
+    buld_slno: str
+    lnbr_mnnm: str
+    lnbr_slno: str
+    mt_yn: str
+    bd_mgt_sn: str | None
+    building_name: str | None
+
+
+@dataclass(frozen=True)
+class DetailAddressCandidate:
+    """행정안전부 상세주소 API 응답에서 추출한 동/층/호 후보."""
+
+    dong_name: str | None
+    floor_name: str | None
+    ho_name: str | None
+
+
+@dataclass(frozen=True)
+class ParsedDetailAddress:
+    """사용자 입력 상세 주소를 정규표현식으로 파싱한 결과."""
+
+    original: str
+    normalized: str
+    dong: str | None
+    floor: str | None
+    ho: str | None
+
+    @property
+    def has_any_component(self) -> bool:
+        """동/층/호 중 하나라도 파싱된 값이 있는지 반환합니다."""
+        return any([self.dong, self.floor, self.ho])
+
+
+@dataclass(frozen=True)
+class ValidatedNestAddress:
+    """검증 완료된 둥지 주소 데이터."""
+
+    road_address: str
+    jibun_address: str | None
+    zonecode: str | None
+    building_name: str | None
+    address_detail: str | None
+    full_address: str
+    detail_validated: bool
+    dong: str | None
+    floor: str | None
+    ho: str | None
+    adm_cd: str
+    rn_mgt_sn: str
+    udrt_yn: str
+    buld_mnnm: str
+    buld_slno: str
+    lnbr_mnnm: str
+    lnbr_slno: str
+    mt_yn: str
+    bd_mgt_sn: str | None
+
+
+class NestJusoAddressValidator:
+    """행정안전부 도로명주소 API를 활용한 둥지 주소 검증기."""
+
+    def __init__(
+        self,
+        http_client: httpx.AsyncClient,
+        search_api_key: str,
+        detail_api_key: str,
+    ) -> None:
+        self.http_client = http_client
+        self.search_api_key = search_api_key
+        self.detail_api_key = detail_api_key
+
+    async def validate(
+        self,
+        selected_address: DaumPostcodeAddressPayload,
+        address_detail: str | None,
+    ) -> ValidatedNestAddress:
+        """
+        다음 우편번호 팝업 선택 주소를 행정안전부 API로 검증합니다.
+
+        Input:
+            selected_address (DaumPostcodeAddressPayload): 다음 우편번호 팝업에서 선택한 주소
+            address_detail (str | None): 사용자 입력 상세 주소 (동/층/호 등)
+
+        Output:
+            ValidatedNestAddress: 검증 및 정규화가 완료된 주소 데이터
+
+        Exception:
+            NestAddressValidationException(400): 선택 주소가 행정안전부 검색 결과와 불일치할 경우
+            NestAddressDetailValidationException(400): 상세 주소가 행정안전부 결과에 없을 경우
+            InternalServerErrorException(500): 행정안전부 API 호출 실패 시
+
+        Description:
+            1) 선택 주소를 도로명주소 검색 API로 검증 (도로명, 우편번호 일치 확인)
+            2) 건물의 동 데이터 존재 여부 확인 (빈 detail 차단 판단에만 사용)
+            3) 동 데이터가 있는 건물 → 상세주소 필수, dong 매칭은 하지 않음
+            4) 동 데이터가 없는 건물 (단독주택 등) → 상세주소 없이 통과
+            5) 사용자 입력 dong 은 JUSO 교차검증 없이 그대로 파싱 결과로 전달 —
+               오기 dong 의 책임은 후속 건축물대장 매칭 단계(dong_candidates)로 이관
+        """
+        popup_road_address = _clean_text(selected_address.road_address)
+        search_keyword = popup_road_address or _clean_text(selected_address.address)
+        if not search_keyword:
+            raise NestAddressValidationException("팝업에서 선택된 주소가 필요합니다.")
+
+        resolved = await self.search_road_address(search_keyword)
+
+        if popup_road_address and not _same_text(
+            popup_road_address, resolved.road_address
+        ):
+            raise NestAddressValidationException(
+                "선택한 도로명 주소가 행정안전부 검색 결과와 일치하지 않습니다."
+            )
+
+        popup_zonecode = _clean_text(selected_address.zonecode)
+        if popup_zonecode and resolved.zonecode and popup_zonecode != resolved.zonecode:
+            raise NestAddressValidationException(
+                "선택한 우편번호가 행정안전부 검색 결과와 일치하지 않습니다."
+            )
+
+        # --- 건물 상세주소 데이터 존재 여부 확인 ---
+        detail_text = _clean_text(address_detail)
+
+        dong_candidates = await self.search_detail_addresses(
+            resolved=resolved,
+            search_type="dong",
+        )
+        available_dongs = [
+            candidate.dong_name for candidate in dong_candidates if candidate.dong_name
+        ]
+
+        # --- 상세주소 파싱 ---
+        if not detail_text:
+            if available_dongs:
+                raise NestAddressDetailValidationException(
+                    "이 건물에는 상세 주소(동/층/호) 입력이 필요합니다."
+                )
+            return self._build_validated_address(
+                resolved=resolved,
+                address_detail=None,
+                detail_validated=True,
+                dong=None,
+                floor=None,
+                ho=None,
+            )
+
+        parsed_detail = parse_detail_address(detail_text)
+        if not parsed_detail.has_any_component:
+            raise NestAddressDetailValidationException(
+                "상세 주소에서 동, 층, 호를 인식할 수 없습니다. 예: A동 2층 201호"
+            )
+
+        # dong 매칭 게이트 제거: 사용자 입력 dong 은 JUSO 교차검증하지 않고
+        # `_clean_text` 처리된 원본 detail 을 그대로 address_detail 에 저장한다.
+        return self._build_validated_address(
+            resolved=resolved,
+            address_detail=detail_text,
+            detail_validated=True,
+            dong=parsed_detail.dong,
+            floor=parsed_detail.floor,
+            ho=parsed_detail.ho,
+        )
+
+    async def search_road_address(self, keyword: str) -> ResolvedRoadAddress:
+        """
+        행정안전부 도로명주소 검색 API를 호출하여 주소를 조회합니다.
+
+        Input:
+            keyword (str): 검색할 도로명 주소 키워드
+
+        Output:
+            ResolvedRoadAddress: 검색된 도로명 주소 정보
+
+        Exception:
+            NestAddressValidationException(400): 검색 결과가 없거나 도로명 주소가 비어 있을 경우
+            InternalServerErrorException(500): API 호출 실패 또는 응답 오류 시
+        """
+        data = await self._request(
+            JUSO_SEARCH_URL,
+            {
+                "confmKey": self.search_api_key,
+                "keyword": keyword,
+                "resultType": "json",
+                "countPerPage": "1",
+                "currentPage": "1",
+            },
+        )
+
+        results = _as_dict(data.get("results"))
+        common = _as_dict(results.get("common"))
+        self._raise_on_error(common, keyword)
+
+        juso_items = _as_list(results.get("juso"))
+        if not juso_items:
+            raise NestAddressValidationException(
+                "선택한 주소를 행정안전부에서 확인할 수 없습니다."
+            )
+
+        first = _as_dict(juso_items[0])
+        road_address = first.get("roadAddrPart1") or first.get("roadAddr") or ""
+        if not road_address:
+            raise NestAddressValidationException(
+                "행정안전부 응답에 도로명 주소가 포함되어 있지 않습니다."
+            )
+
+        return ResolvedRoadAddress(
+            road_address=road_address,
+            jibun_address=_clean_text(first.get("jibunAddr")),
+            zonecode=_clean_text(first.get("zipNo")),
+            adm_cd=_required_field(first, "admCd"),
+            rn_mgt_sn=_required_field(first, "rnMgtSn"),
+            udrt_yn=_clean_text(first.get("udrtYn")) or "0",
+            buld_mnnm=_clean_text(first.get("buldMnnm")) or "0",
+            buld_slno=_clean_text(first.get("buldSlno")) or "0",
+            lnbr_mnnm=_clean_text(first.get("lnbrMnnm")) or "0",
+            lnbr_slno=_clean_text(first.get("lnbrSlno")) or "0",
+            mt_yn=_clean_text(first.get("mtYn")) or "0",
+            bd_mgt_sn=_clean_text(first.get("bdMgtSn")),
+            building_name=_clean_text(first.get("bdNm")),
+        )
+
+    async def search_detail_addresses(
+        self,
+        resolved: ResolvedRoadAddress,
+        search_type: Literal["dong", "floorho"],
+        dong: str | None = None,
+    ) -> list[DetailAddressCandidate]:
+        """
+        행정안전부 상세주소 API를 호출하여 동/층/호 후보 목록을 조회합니다.
+
+        Input:
+            resolved (ResolvedRoadAddress): 도로명주소 검색으로 확인된 주소 정보
+            search_type (Literal["dong", "floorho"]): 검색 유형 (동 조회 또는 층/호 조회)
+            dong (str | None): 층/호 조회 시 필터링할 동 이름
+
+        Output:
+            list[DetailAddressCandidate]: 상세 주소 후보 목록
+
+        Exception:
+            InternalServerErrorException(500): API 호출 실패 또는 응답 오류 시
+        """
+        params = {
+            "confmKey": self.detail_api_key,
+            "admCd": resolved.adm_cd,
+            "rnMgtSn": resolved.rn_mgt_sn,
+            "udrtYn": resolved.udrt_yn,
+            "buldMnnm": resolved.buld_mnnm,
+            "buldSlno": resolved.buld_slno,
+            "searchType": search_type,
+            "resultType": "json",
+            "countPerPage": "100",
+            "currentPage": "1",
+        }
+        if dong:
+            params["dong"] = dong
+
+        data = await self._request(JUSO_DETAIL_URL, params)
+        results = _as_dict(data.get("results"))
+        common = _as_dict(results.get("common"))
+        self._raise_on_error(common, search_type)
+
+        detail_items = _as_list(results.get("juso"))
+        return [
+            DetailAddressCandidate(
+                dong_name=_clean_text(item.get("dongNm")),
+                floor_name=_clean_text(item.get("floorNm")),
+                ho_name=_clean_text(item.get("hoNm")),
+            )
+            for item in map(_as_dict, detail_items)
+        ]
+
+    async def _request(self, url: str, params: dict[str, str]) -> dict[str, Any]:
+        """
+        행정안전부 API에 GET 요청을 보내고 JSON 응답을 반환합니다.
+
+        Input:
+            url (str): 요청 URL
+            params (dict[str, str]): 쿼리 파라미터
+
+        Output:
+            dict[str, Any]: JSON 응답 데이터
+
+        Exception:
+            InternalServerErrorException(500): HTTP 오류 또는 응답 파싱 실패 시
+        """
+        try:
+            response = await self.http_client.get(
+                url,
+                params=params,
+                timeout=JUSO_TIMEOUT,
+            )
+            response.raise_for_status()
+            return response.json()
+        except (httpx.HTTPError, ValueError) as exc:
+            raise InternalServerErrorException(
+                "주소 제공 서비스 요청에 실패했습니다."
+            ) from exc
+
+    @staticmethod
+    def _raise_on_error(common: dict[str, Any], context: str) -> None:
+        """
+        행정안전부 API 공통 응답의 에러 코드를 확인하고 예외를 발생시킵니다.
+
+        Input:
+            common (dict[str, Any]): API 응답의 common 블록
+            context (str): 에러 로그에 포함할 요청 컨텍스트 정보
+
+        Exception:
+            InternalServerErrorException(500): errorCode가 "0"이 아닌 경우
+        """
+        error_code = str(common.get("errorCode", "0"))
+        if error_code == "0":
+            return
+
+        error_message = common.get("errorMessage") or "알 수 없는 오류"
+        raise InternalServerErrorException(
+            detail=f"행정안전부 API 요청 실패: [{error_code}] {error_message} ({context})"
+        )
+
+    @staticmethod
+    def _build_validated_address(
+        resolved: ResolvedRoadAddress,
+        address_detail: str | None,
+        detail_validated: bool,
+        dong: str | None,
+        floor: str | None,
+        ho: str | None,
+    ) -> ValidatedNestAddress:
+        """
+        검증 결과를 ValidatedNestAddress 데이터클래스로 조합합니다.
+
+        Input:
+            resolved (ResolvedRoadAddress): 도로명주소 검색 결과
+            address_detail (str | None): 정규화된 상세 주소
+            detail_validated (bool): 상세 주소 검증 성공 여부
+            dong (str | None): 검증된 동
+            floor (str | None): 검증된 층
+            ho (str | None): 검증된 호
+
+        Output:
+            ValidatedNestAddress: 검증 완료된 주소 데이터
+        """
+        full_address = resolved.road_address
+        if address_detail:
+            full_address = f"{full_address} {address_detail}"
+
+        return ValidatedNestAddress(
+            road_address=resolved.road_address,
+            jibun_address=resolved.jibun_address,
+            zonecode=resolved.zonecode,
+            building_name=resolved.building_name,
+            address_detail=address_detail,
+            full_address=full_address,
+            detail_validated=detail_validated,
+            dong=dong,
+            floor=floor,
+            ho=ho,
+            adm_cd=resolved.adm_cd,
+            rn_mgt_sn=resolved.rn_mgt_sn,
+            udrt_yn=resolved.udrt_yn,
+            buld_mnnm=resolved.buld_mnnm,
+            buld_slno=resolved.buld_slno,
+            lnbr_mnnm=resolved.lnbr_mnnm,
+            lnbr_slno=resolved.lnbr_slno,
+            mt_yn=resolved.mt_yn,
+            bd_mgt_sn=resolved.bd_mgt_sn,
+        )
+
+
+def parse_detail_address(detail_text: str) -> ParsedDetailAddress:
+    """
+    상세 주소 문자열에서 동/층/호를 정규표현식으로 파싱합니다.
+
+    Input:
+        detail_text (str): 사용자 입력 상세 주소
+
+    Output:
+        ParsedDetailAddress: 파싱된 동/층/호 정보
+    """
+    normalized = _clean_text(detail_text) or ""
+
+    dong = None
+    floor = None
+    ho = None
+
+    dong_match = _DONG_RE.search(normalized)
+    if dong_match:
+        dong = dong_match.group("dong")
+
+    floor_match = _FLOOR_RE.search(normalized)
+    if floor_match:
+        floor = floor_match.group("floor")
+
+    ho_match = _HO_RE.search(normalized)
+    if ho_match:
+        ho = ho_match.group("ho")
+
+    return ParsedDetailAddress(
+        original=detail_text,
+        normalized=normalized,
+        dong=dong,
+        floor=floor,
+        ho=ho,
+    )
+
+
+def _clean_text(value: str | None) -> str | None:
+    """
+    문자열의 연속 공백을 하나로 치환하고 앞뒤 공백을 제거합니다.
+
+    Input:
+        value (str | None): 정리할 문자열
+
+    Output:
+        str | None: 정리된 문자열 (빈 문자열이면 None)
+    """
+    if value is None:
+        return None
+    cleaned = _SPACE_RE.sub(" ", value).strip()
+    return cleaned or None
+
+
+def _same_text(left: str, right: str) -> bool:
+    """
+    두 문자열이 공백 정규화 후 동일한지 비교합니다.
+
+    Input:
+        left (str): 비교할 문자열 1
+        right (str): 비교할 문자열 2
+
+    Output:
+        bool: 정규화 후 동일하면 True
+    """
+    return _clean_text(left) == _clean_text(right)
+
+
+def _as_dict(value: Any) -> dict[str, Any]:
+    """값이 dict이면 그대로, 아니면 빈 dict를 반환합니다."""
+    return value if isinstance(value, dict) else {}
+
+
+def _as_list(value: Any) -> list[Any]:
+    """값을 list로 변환합니다. None이면 빈 리스트, dict이면 단일 항목 리스트를 반환합니다."""
+    if value is None:
+        return []
+    if isinstance(value, list):
+        return value
+    if isinstance(value, dict):
+        return [value]
+    return []
+
+
+def _required_field(item: dict[str, Any], key: str) -> str:
+    """
+    API 응답에서 필수 필드를 추출합니다.
+
+    Input:
+        item (dict[str, Any]): API 응답 항목
+        key (str): 필수 필드 키
+
+    Output:
+        str: 필드 값
+
+    Exception:
+        InternalServerErrorException(500): 필드가 비어 있거나 없을 경우
+    """
+    value = _clean_text(str(item.get(key) or ""))
+    if value:
+        return value
+    raise InternalServerErrorException(
+        detail=f"행정안전부 응답에 필수 필드가 누락되었습니다: {key}"
+    )

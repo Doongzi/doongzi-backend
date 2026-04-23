@@ -1,0 +1,11 @@
+{
+  "APT_SEQ": "12296838",
+  "APT_NAME": "정현빌라",
+  "ADDR": "서울특별시 은평구 불광동 123-45",
+  "BUILD_YEAR": "1995",
+  "HOUSEHOLD_CNT": 12,
+  "FLOOR_CNT": 5,
+  "PARK_CNT": 6,
+  "HEAT_TYPE": "개별난방",
+  "FUEL_TYPE": "도시가스"
+}

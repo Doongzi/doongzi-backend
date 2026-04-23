@@ -1,0 +1,38 @@
+{
+  "response": {
+    "header": {"resultCode": "000", "resultMsg": "OK"},
+    "body": {
+      "totalCount": 2,
+      "items": {
+        "item": [
+          {
+            "jibun": 718,
+            "aptNm": "멀티캠퍼스아파트",
+            "excluUseAr": 84.82,
+            "dealAmount": "135,000",
+            "dealYear": 2026,
+            "dealMonth": 1,
+            "dealDay": 15,
+            "floor": 10,
+            "buildYear": 2015,
+            "sggCd": 11680,
+            "umdNm": "역삼동"
+          },
+          {
+            "jibun": 718,
+            "aptNm": "멀티캠퍼스아파트",
+            "excluUseAr": 84.82,
+            "dealAmount": "130,000",
+            "dealYear": 2025,
+            "dealMonth": 12,
+            "dealDay": 20,
+            "floor": 8,
+            "buildYear": 2015,
+            "sggCd": 11680,
+            "umdNm": "역삼동"
+          }
+        ]
+      }
+    }
+  }
+}

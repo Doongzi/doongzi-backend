@@ -1,0 +1,44 @@
+{
+  "response": {
+    "header": {"resultCode": "000", "resultMsg": "OK"},
+    "body": {
+      "totalCount": 2,
+      "items": {
+        "item": [
+          {
+            "jibun": "178-84",
+            "mhouseNm": "현진빌라B동",
+            "excluUseAr": 57.21,
+            "landAr": 29.17,
+            "dealAmount": "36,900",
+            "dealYear": 2024,
+            "dealMonth": 7,
+            "dealDay": 23,
+            "floor": 2,
+            "buildYear": 2003,
+            "sggCd": 11110,
+            "umdNm": "숭인동",
+            "houseType": "다세대",
+            "dealingGbn": "중개거래"
+          },
+          {
+            "jibun": "178-84",
+            "mhouseNm": "현진빌라B동",
+            "excluUseAr": 57.21,
+            "landAr": 29.17,
+            "dealAmount": "35,000",
+            "dealYear": 2024,
+            "dealMonth": 6,
+            "dealDay": 15,
+            "floor": 1,
+            "buildYear": 2003,
+            "sggCd": 11110,
+            "umdNm": "숭인동",
+            "houseType": "다세대",
+            "dealingGbn": "중개거래"
+          }
+        ]
+      }
+    }
+  }
+}

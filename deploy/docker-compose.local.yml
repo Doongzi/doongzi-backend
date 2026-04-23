@@ -1,0 +1,125 @@
+x-local-environment: &local-environment
+  environment:
+    - ENV_MODE=local
+    # [uv] appuser는 홈 디렉토리가 없으므로 /tmp 사용
+    - UV_CACHE_DIR=/tmp/uv-cache
+    # [DB] 컨테이너 이름으로 고정
+    - POSTGRES_HOST=db
+    - POSTGRES_PORT=5432
+    - POSTGRES_USER=${POSTGRES_USER}
+    - POSTGRES_PASSWORD=${POSTGRES_PASSWORD}
+    - POSTGRES_DB=${POSTGRES_DB}
+    # [Redis] 컨테이너 이름으로 고정
+    - REDIS_HOST=redis
+    # [S3] AWS 자격증명은 로컬 환경변수에서 가져옴
+    - AWS_REGION=ap-northeast-2
+    - AWS_ACCESS_KEY_ID=${AWS_ACCESS_KEY_ID}
+    - AWS_SECRET_ACCESS_KEY=${AWS_SECRET_ACCESS_KEY}
+    - S3_BUCKET_NAME=${S3_BUCKET_NAME}
+    # [외부 API / 스크래핑]
+    - JUSO_API_KEY=${JUSO_API_KEY}
+    - JUSO_DETAIL_API_KEY=${JUSO_DETAIL_API_KEY}
+    - BUILDING_REGISTER_SERVICE_KEY=${BUILDING_REGISTER_SERVICE_KEY}
+    - KHUG_PRESALE_API_KEY=${KHUG_PRESALE_API_KEY}
+    - APART_MARKET_PRICE_API_KEY=${APART_MARKET_PRICE_API_KEY}
+    - OFFICETEL_MARKET_PRICE_API_KEY=${OFFICETEL_MARKET_PRICE_API_KEY}
+    - ROW_HOUSE_MARKET_PRICE_API_KEY=${ROW_HOUSE_MARKET_PRICE_API_KEY}
+    - DETACHED_HOUSE_MARKET_PRICE_API_KEY=${DETACHED_HOUSE_MARKET_PRICE_API_KEY}
+    - COORD_API_KEY=${COORD_API_KEY}
+    # [SMTP]
+    - SMTP_HOST=${SMTP_HOST}
+    - SMTP_PORT=${SMTP_PORT}
+    - SMTP_USER=${SMTP_USER}
+    - SMTP_PASSWORD=${SMTP_PASSWORD}
+    - JWT_SECRET_KEY=${JWT_SECRET_KEY}
+    # [소셜 로그인]
+    - GOOGLE_CLIENT_ID=${GOOGLE_CLIENT_ID}
+    - KAKAO_CLIENT_ID=${KAKAO_CLIENT_ID}
+    - NAVER_CLIENT_ID=${NAVER_CLIENT_ID}
+    - NAVER_CLIENT_SECRET=${NAVER_CLIENT_SECRET}
+    # [LLM - OpenAI API]
+    - OPENAI_API_KEY=${OPENAI_API_KEY}
+    - LLM_MODEL=${LLM_MODEL}
+
+services:
+  # 로컬 PostgreSQL 컨테이너
+  db:
+    image: pgvector/pgvector:pg15
+    container_name: doongzi-db
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    networks:
+      - appnet
+    ports:
+      - "5432:5432"
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres}"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  # 로컬 Redis 컨테이너
+  redis:
+    image: redis:7-alpine
+    container_name: doongzi-redis
+    networks:
+      - appnet
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+  app:
+    volumes:
+      - ../:/app          # 로컬 코드를 컨테이너에 연결 (hot reload)
+      - venv_data:/app/.venv  # named volume: 패키지 캐시 유지 (재시작해도 재설치 안 함)
+    command: uv run uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
+    networks:
+      - appnet
+    ports:
+      - "8000:8000"
+    <<: *local-environment
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  worker:
+    volumes:
+      - ../:/app
+      - venv_data:/app/.venv
+    command: uv run --no-dev celery -A app.core.celery_app worker -Q celery --loglevel=info
+    networks:
+      - appnet
+    <<: *local-environment
+    depends_on:
+      redis:
+        condition: service_healthy
+
+  beat:
+    volumes:
+      - ../:/app
+      - venv_data:/app/.venv
+    command: uv run --no-dev celery -A app.core.celery_app beat --loglevel=info --schedule=/tmp/celerybeat-schedule
+    networks:
+      - appnet
+    <<: *local-environment
+    depends_on:
+      redis:
+        condition: service_healthy
+
+volumes:
+  postgres_data:
+  venv_data:    # app/worker/beat 간 .venv 공유 + 재시작해도 패키지 유지
+
+networks:
+  appnet:
+    external: false  # base의 external: true 오버라이드 → compose가 자체 생성
