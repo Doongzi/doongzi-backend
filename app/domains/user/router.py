@@ -18,6 +18,7 @@ from app.domains.user.schemas import (
     WithdrawalRequest,
 )
 from app.domains.user.service import (
+    delete_profile_image,
     generate_profile_image_presigned_url,
     get_user_profile,
     process_withdrawal,
@@ -198,6 +199,34 @@ async def update_my_profile_image(
     await update_profile_image(
         db=db, user_id=user_id, profile_url=payload.profile_url, s3_key=payload.s3_key
     )
+    return BaseResponse()
+
+
+@router.delete(
+    "/me/profile-image",
+    response_model=BaseResponse[None],
+    status_code=status.HTTP_200_OK,
+)
+async def delete_my_profile_image(
+    user_id: uuid.UUID = Depends(get_current_user_uuid),
+    db: AsyncSession = Depends(get_db),
+) -> BaseResponse[None]:
+    """
+    Input:
+        user_id (uuid.UUID): Authorization 헤더 액세스 토큰에서 추출한 유저 UUID
+        db (AsyncSession): 데이터베이스 세션
+    Output:
+        BaseResponse[None]: 프로필 사진 삭제 성공 응답 (data 없음)
+    Exception:
+        MissingTokenException(401): Authorization 헤더가 없는 경우
+        InvalidTokenException(401): 토큰이 유효하지 않은 경우
+        UserNotFoundException(404): DB에서 유저를 찾을 수 없는 경우
+        AlreadyWithdrawnException(400): 탈퇴 처리된 계정인 경우
+    Description:
+        DB의 profile_url을 NULL로 초기화하고 S3 오브젝트를 best-effort로 삭제합니다.
+        이미 기본 이미지 상태(profile_url이 NULL)인 경우 성공으로 반환합니다.
+    """
+    await delete_profile_image(db=db, user_id=user_id)
     return BaseResponse()
 
 
