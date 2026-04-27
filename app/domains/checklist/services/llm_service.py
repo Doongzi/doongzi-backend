@@ -614,7 +614,6 @@ async def analyze_registry_with_llm(
         response = await client.chat.completions.create(
             model=settings.LLM_MODEL,
             messages=messages,
-            temperature=0,
             response_format={"type": "json_object"},
         )
     except openai.RateLimitError as e:
