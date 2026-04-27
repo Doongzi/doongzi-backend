@@ -67,6 +67,7 @@ VALID_PAYLOAD = {
     "password": "password123!",
     "nickname": "테스트유저",
     "birth": _adult_birth(),
+    "terms_agreed": True,
 }
 
 
