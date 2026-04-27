@@ -274,6 +274,8 @@ async def update_marketing_consent(
         마케팅 정보 수신 동의 여부를 변경합니다.
     """
     user = await get_user_profile(db=db, user_id=user_id)
+    if user.marketing_agreed == marketing_agreed:
+        return
     user.marketing_agreed = marketing_agreed
     await db.commit()
 
