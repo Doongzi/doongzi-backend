@@ -444,6 +444,7 @@ async def _register_or_login_social_user(
     nickname: str | None,
     profile_url: str | None,
     provider: ProviderEnum,
+    marketing_agreed: bool = False,
 ) -> tuple[str, str, bool]:
     """
     Input:
@@ -495,6 +496,7 @@ async def _register_or_login_social_user(
             provider=provider,
             social_id=social_id,
             profile_url=profile_url,
+            marketing_agreed=marketing_agreed,
         )
         db.add(user)
 
@@ -571,6 +573,7 @@ async def process_google_login(
         nickname=idinfo.get("name"),
         profile_url=idinfo.get("picture"),
         provider=ProviderEnum.GOOGLE,
+        marketing_agreed=payload.marketing_agreed,
     )
 
 
@@ -614,6 +617,7 @@ async def process_kakao_login(
         nickname=idinfo.get("nickname"),
         profile_url=idinfo.get("picture"),
         provider=ProviderEnum.KAKAO,
+        marketing_agreed=payload.marketing_agreed,
     )
 
 
@@ -657,6 +661,7 @@ async def process_naver_login(
         nickname=user_info.get("nickname"),
         profile_url=user_info.get("profile_image"),
         provider=ProviderEnum.NAVER,
+        marketing_agreed=payload.marketing_agreed,
     )
 
 

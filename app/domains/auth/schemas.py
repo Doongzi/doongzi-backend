@@ -45,8 +45,9 @@ class SignUpRequest(BaseModel):
     )
     nickname: str = Field(..., description="사용자 닉네임 (2~20자)")
     birth: date = Field(..., description="YYYY-MM-DD 형식의 생년월일")
-    terms_agreed: bool = Field(
-        ..., description="서비스 이용약관 및 개인정보 처리방침 동의 여부 (필수)"
+    terms_agreed: bool = Field(..., description="서비스 이용약관 동의 여부 (필수)")
+    privacy_agreed: bool = Field(
+        ..., description="개인정보 수집 및 이용 동의 여부 (필수)"
     )
     marketing_agreed: bool = Field(
         default=False, description="마케팅 정보 수신 동의 여부 (선택)"
@@ -56,7 +57,14 @@ class SignUpRequest(BaseModel):
     @classmethod
     def _validate_terms_agreed(cls, v: bool) -> bool:
         if not v:
-            raise ValueError("서비스 이용약관 및 개인정보 처리방침에 동의해야 합니다.")
+            raise ValueError("서비스 이용약관에 동의해야 합니다.")
+        return v
+
+    @field_validator("privacy_agreed")
+    @classmethod
+    def _validate_privacy_agreed(cls, v: bool) -> bool:
+        if not v:
+            raise ValueError("개인정보 수집 및 이용에 동의해야 합니다.")
         return v
 
     @field_validator("password")
@@ -78,6 +86,27 @@ class SocialLoginRequest(BaseModel):
     access_token: Optional[str] = Field(
         default=None, description="OAuth2.0 액세스 토큰 (Naver)"
     )
+    terms_agreed: bool = Field(..., description="서비스 이용약관 동의 여부 (필수)")
+    privacy_agreed: bool = Field(
+        ..., description="개인정보 수집 및 이용 동의 여부 (필수)"
+    )
+    marketing_agreed: bool = Field(
+        default=False, description="마케팅 정보 수신 동의 여부 (선택)"
+    )
+
+    @field_validator("terms_agreed")
+    @classmethod
+    def _validate_terms_agreed(cls, v: bool) -> bool:
+        if not v:
+            raise ValueError("서비스 이용약관에 동의해야 합니다.")
+        return v
+
+    @field_validator("privacy_agreed")
+    @classmethod
+    def _validate_privacy_agreed(cls, v: bool) -> bool:
+        if not v:
+            raise ValueError("개인정보 수집 및 이용에 동의해야 합니다.")
+        return v
 
 
 # 로그인
