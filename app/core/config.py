@@ -95,7 +95,7 @@ class Settings(BaseSettings):
 
     # [LLM - OpenAI API]
     OPENAI_API_KEY: str
-    LLM_MODEL: str = "gpt-5.2-mini"
+    LLM_MODEL: str = "gpt-5-mini"
 
     # [CORS]
     ALL_CORS_ORIGINS: str | list[str] = []
