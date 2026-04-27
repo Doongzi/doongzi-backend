@@ -479,11 +479,6 @@ async def _register_or_login_social_user(
 
         if user.provider == ProviderEnum.LOCAL:
             raise LocalAccountAlreadyExistsException()
-
-        # 소셜 정보가 변경되었을 경우 업데이트 처리
-        if profile_url and user.profile_url != profile_url:
-            user.profile_url = profile_url
-            await db.commit()
     else:
         # 닉네임이 없을 경우 랜덤 닉네임 생성기로 폴백
         if not nickname:
