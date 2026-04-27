@@ -179,7 +179,11 @@ async def _create_nest(db_session: AsyncSession, user_id) -> Nest:
 
 
 NAVER_LOGIN_URL = "/api/v1/auth/login/NAVER"
-VALID_PAYLOAD = {"access_token": "mocked-naver-access-token"}
+VALID_PAYLOAD = {
+    "access_token": "mocked-naver-access-token",
+    "terms_agreed": True,
+    "privacy_agreed": True,
+}
 
 
 # ---------------------------------------------------------------------------

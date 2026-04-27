@@ -189,7 +189,11 @@ def _patch_kakao_jwt(idinfo: dict):
     return jwks_patch, decode_patch
 
 
-VALID_PAYLOAD = {"id_token": "valid-kakao-id-token"}
+VALID_PAYLOAD = {
+    "id_token": "valid-kakao-id-token",
+    "terms_agreed": True,
+    "privacy_agreed": True,
+}
 KAKAO_LOGIN_URL = "/api/v1/auth/login/KAKAO"
 
 

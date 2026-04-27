@@ -188,7 +188,11 @@ def _redis_override():
     return _override, mock_redis
 
 
-VALID_PAYLOAD = {"access_token": "valid-naver-access-token"}
+VALID_PAYLOAD = {
+    "access_token": "valid-naver-access-token",
+    "terms_agreed": True,
+    "privacy_agreed": True,
+}
 NAVER_LOGIN_URL = "/api/v1/auth/login/NAVER"
 
 

@@ -623,7 +623,11 @@ async def test_login_blocked_for_withdrawn_kakao_user(client: AsyncClient) -> No
         with patch("app.domains.auth.service.jwt.decode", return_value=fake_idinfo):
             response = await client.post(
                 "/api/v1/auth/login/KAKAO",
-                json={"id_token": "fake.kakao.id_token"},
+                json={
+                    "id_token": "fake.kakao.id_token",
+                    "terms_agreed": True,
+                    "privacy_agreed": True,
+                },
             )
 
     assert response.status_code == status.HTTP_400_BAD_REQUEST
@@ -679,7 +683,11 @@ async def test_login_blocked_for_withdrawn_naver_user(client: AsyncClient) -> No
     ):
         response = await client.post(
             "/api/v1/auth/login/NAVER",
-            json={"access_token": "naver-access-token"},
+            json={
+                "access_token": "naver-access-token",
+                "terms_agreed": True,
+                "privacy_agreed": True,
+            },
         )
 
     assert response.status_code == status.HTTP_400_BAD_REQUEST

@@ -179,7 +179,11 @@ async def _create_nest(db_session: AsyncSession, user_id) -> Nest:
 
 
 KAKAO_LOGIN_URL = "/api/v1/auth/login/KAKAO"
-VALID_PAYLOAD = {"id_token": "mocked-kakao-id-token"}
+VALID_PAYLOAD = {
+    "id_token": "mocked-kakao-id-token",
+    "terms_agreed": True,
+    "privacy_agreed": True,
+}
 
 
 # ---------------------------------------------------------------------------
