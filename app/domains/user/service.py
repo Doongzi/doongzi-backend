@@ -254,6 +254,32 @@ async def delete_profile_image(db: AsyncSession, user_id: uuid.UUID) -> None:
             )
 
 
+async def update_marketing_consent(
+    db: AsyncSession, user_id: uuid.UUID, marketing_agreed: bool
+) -> None:
+    """
+    Input:
+        db (AsyncSession): 데이터베이스 비동기 세션
+        user_id (uuid.UUID): 변경 요청 유저의 UUID
+        marketing_agreed (bool): 변경할 마케팅 정보 수신 동의 여부
+
+    Output:
+        None
+
+    Exception:
+        UserNotFoundException(404): DB에 해당 user_id를 가진 유저가 존재하지 않을 경우 발생
+        AlreadyWithdrawnException(400): 탈퇴 처리된 계정인 경우 발생
+
+    Description:
+        마케팅 정보 수신 동의 여부를 변경합니다.
+    """
+    user = await get_user_profile(db=db, user_id=user_id)
+    if user.marketing_agreed == marketing_agreed:
+        return
+    user.marketing_agreed = marketing_agreed
+    await db.commit()
+
+
 async def _revoke_kakao(access_token: str) -> None:
     """
     카카오 소셜 연동을 해제합니다.

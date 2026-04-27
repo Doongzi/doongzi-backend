@@ -343,6 +343,7 @@ async def process_signup(
         password=hashed_password,
         nickname=payload.nickname,
         provider=ProviderEnum.LOCAL,
+        marketing_agreed=payload.marketing_agreed,
     )
 
     db.add(new_user)

@@ -60,6 +60,7 @@ class _FakeUser:
         self.provider = "LOCAL"
         self.deleted_at = deleted_at
         self.created_at = datetime(2026, 1, 29, 0, 0, 0, tzinfo=timezone.utc)
+        self.marketing_agreed = False
 
 
 def _db_override(user):
@@ -337,6 +338,7 @@ async def test_get_my_profile_response_schema(client: AsyncClient) -> None:
         "profile_url",
         "provider",
         "created_at",
+        "marketing_agreed",
     }
 
 
