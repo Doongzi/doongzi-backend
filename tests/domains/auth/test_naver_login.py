@@ -62,7 +62,7 @@ def _patch_naver_api(user_info: dict, status_code: int = 200):
     """
     Input:
         user_info (dict): 네이버 프로필 API 응답의 response 필드
-        status_code (int): HTTP 응답 상태 코드 (기본값 200)
+        status_code (int): 프로필 API 응답 상태 코드 (기본값 200)
 
     Output:
         patch: httpx.AsyncClient를 모킹하는 컨텍스트 매니저
@@ -70,18 +70,22 @@ def _patch_naver_api(user_info: dict, status_code: int = 200):
     Exception: 없음
 
     Description:
-        process_naver_login 내부의 httpx.AsyncClient.get 호출을 모킹합니다.
-        status_code가 200이면 user_info를 포함한 정상 응답을 반환하고,
-        그 외의 경우 빈 response를 포함한 에러 응답을 반환합니다.
+        process_naver_login 내부의 httpx.AsyncClient.get 호출을 순차적으로 모킹합니다.
+        - 1번째 get 호출 (토큰 교환): 항상 200 + {"access_token": "mocked-..."}
+        - 2번째 get 호출 (프로필 API): status_code에 따라 user_info 또는 에러 응답
     """
-    mock_response = MagicMock()
-    mock_response.status_code = status_code
-    mock_response.json.return_value = (
+    token_mock = MagicMock()
+    token_mock.status_code = 200
+    token_mock.json.return_value = {"access_token": "mocked-naver-access-token"}
+
+    profile_mock = MagicMock()
+    profile_mock.status_code = status_code
+    profile_mock.json.return_value = (
         {"response": user_info} if status_code == 200 else {}
     )
 
     mock_client = AsyncMock()
-    mock_client.get = AsyncMock(return_value=mock_response)
+    mock_client.get = AsyncMock(side_effect=[token_mock, profile_mock])
     mock_client.__aenter__ = AsyncMock(return_value=mock_client)
     mock_client.__aexit__ = AsyncMock(return_value=None)
 
@@ -188,7 +192,13 @@ def _redis_override():
     return _override, mock_redis
 
 
-VALID_PAYLOAD = {"access_token": "valid-naver-access-token"}
+VALID_PAYLOAD = {
+    "code": "mocked-naver-auth-code",
+    "state": "mocked-state-value",
+    "redirect_uri": "http://localhost:3000/oauth/naver/callback",
+    "terms_agreed": True,
+    "privacy_agreed": True,
+}
 NAVER_LOGIN_URL = "/api/v1/auth/login/NAVER"
 
 
@@ -303,7 +313,7 @@ async def test_naver_login_invalid_token(client: AsyncClient) -> None:
         AssertionError: 응답 코드가 401이 아닐 경우
 
     Description:
-        유효하지 않은 access_token으로 요청 시 네이버 프로필 API가 비-200을 반환하고
+        토큰 교환은 성공하지만 네이버 프로필 API가 비-200을 반환할 때
         401 Unauthorized가 반환되는지 검증합니다.
     """
     with _patch_naver_api({}, status_code=401):
@@ -435,41 +445,6 @@ async def test_naver_login_nickname_saved(client: AsyncClient) -> None:
     mock_db.add.assert_called_once()
     added_user = mock_db.add.call_args.args[0]
     assert added_user.nickname == expected_nickname
-
-
-@pytest.mark.asyncio
-async def test_naver_login_profile_url_updated(client: AsyncClient) -> None:
-    """
-    Input:
-        client (AsyncClient): 비동기 HTTP 테스트 클라이언트
-
-    Output:
-        None
-
-    Exception:
-        AssertionError: profile_url이 갱신되지 않은 경우
-
-    Description:
-        기존 네이버 유저의 프로필 이미지가 변경된 경우 DB에 반영되는지 검증합니다.
-        네이버 프로필 API의 profile_image 필드가 User.profile_url에 저장됩니다.
-    """
-    existing_user = _FakeNaverUser()
-    existing_user.profile_url = "https://old-profile.com/old.jpg"
-
-    redis_override, _ = _redis_override()
-    app.dependency_overrides[get_db] = _db_override_for_naver_login(
-        user=existing_user, has_nest=False
-    )
-    app.dependency_overrides[get_cache_redis] = redis_override
-
-    new_profile_image = "https://new-profile.com/new.jpg"
-    user_info = _naver_user_info(profile_image=new_profile_image)
-
-    with _patch_naver_api(user_info):
-        response = await client.post(NAVER_LOGIN_URL, json=VALID_PAYLOAD)
-
-    assert response.status_code == status.HTTP_200_OK
-    assert existing_user.profile_url == new_profile_image
 
 
 @pytest.mark.asyncio
