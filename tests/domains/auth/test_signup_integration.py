@@ -85,6 +85,7 @@ async def test_signup_integration_success(
         "nickname": nickname,
         "birth": _adult_birth(),
         "terms_agreed": True,
+        "privacy_agreed": True,
     }
 
     # 2. 회원가입 API 호출
@@ -139,6 +140,7 @@ async def test_signup_integration_fail_under_age(client_with_db: AsyncClient) ->
         "nickname": "어린참새123",
         "birth": _minor_birth(),
         "terms_agreed": True,
+        "privacy_agreed": True,
     }
     response = await client_with_db.post("/api/v1/auth/signup", json=payload)
     assert response.status_code == 400
@@ -161,6 +163,7 @@ async def test_signup_integration_fail_unverified_email(
         "nickname": "미인증오목눈이123",
         "birth": _adult_birth(),
         "terms_agreed": True,
+        "privacy_agreed": True,
     }
     # Redis 세팅 없이 바로 찌름
     response = await client_with_db.post("/api/v1/auth/signup", json=payload)
@@ -203,6 +206,7 @@ async def test_signup_integration_fail_duplicate_email(
         "nickname": "새로운닉네임",
         "birth": _adult_birth(),
         "terms_agreed": True,
+        "privacy_agreed": True,
     }
     response = await client_with_db.post("/api/v1/auth/signup", json=payload)
 
