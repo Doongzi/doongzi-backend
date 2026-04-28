@@ -72,14 +72,8 @@ UNPAID_TAX = "UNPAID_TAX"
 RESIDENT_CHECK = "RESIDENT_CHECK"
 """선순위 세입자 확인 (단독·다가구 전용)"""
 
-CONTRACT_CHECK = "CONTRACT_CHECK"
-"""계약서 검토·분석 (그룹)"""
-
-CONTRACT_UPLOAD = "CONTRACT_UPLOAD"
-"""계약서 업로드 (CONTRACT_CHECK 하위)"""
-
 CONTRACT_ANALYZE = "CONTRACT_ANALYZE"
-"""계약서 분석 (CONTRACT_CHECK 하위)"""
+"""계약서 특약 독소조항 분석"""
 
 MANAGEMENT_FEE_CHECK = "MANAGEMENT_FEE_CHECK"
 """관리비 내역 확인"""
@@ -121,7 +115,6 @@ GROUP_KEYS: frozenset[str] = frozenset(
         ILLEGAL_BUILDING,
         REGISTRY_RECHECK,
         LANDLORD_VERIFY,
-        CONTRACT_CHECK,
         BALANCE_CHECK,
     }
 )
@@ -151,8 +144,6 @@ ITEM_KEY_STAGE_MAP: dict[str, StageEnum] = {
     PROXY_SEAL_VERIFY: StageEnum.CONTRACT,
     UNPAID_TAX: StageEnum.CONTRACT,
     RESIDENT_CHECK: StageEnum.CONTRACT,
-    CONTRACT_CHECK: StageEnum.CONTRACT,
-    CONTRACT_UPLOAD: StageEnum.CONTRACT,
     CONTRACT_ANALYZE: StageEnum.CONTRACT,
     MANAGEMENT_FEE_CHECK: StageEnum.CONTRACT,
     # POST
