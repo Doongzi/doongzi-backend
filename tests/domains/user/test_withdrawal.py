@@ -662,9 +662,13 @@ async def test_login_blocked_for_withdrawn_naver_user(client: AsyncClient) -> No
     redis_override, _ = _redis_override()
     app.dependency_overrides[get_cache_redis] = redis_override
 
-    mock_response = MagicMock()
-    mock_response.status_code = 200
-    mock_response.json.return_value = {
+    token_mock = MagicMock()
+    token_mock.status_code = 200
+    token_mock.json.return_value = {"access_token": "mocked-naver-access-token"}
+
+    profile_mock = MagicMock()
+    profile_mock.status_code = 200
+    profile_mock.json.return_value = {
         "response": {
             "email": withdrawn_user.email,
             "id": withdrawn_user.social_id,
@@ -674,7 +678,7 @@ async def test_login_blocked_for_withdrawn_naver_user(client: AsyncClient) -> No
     }
 
     mock_naver_client = AsyncMock()
-    mock_naver_client.get = AsyncMock(return_value=mock_response)
+    mock_naver_client.get = AsyncMock(side_effect=[token_mock, profile_mock])
     mock_naver_client.__aenter__ = AsyncMock(return_value=mock_naver_client)
     mock_naver_client.__aexit__ = AsyncMock(return_value=None)
 
@@ -684,7 +688,9 @@ async def test_login_blocked_for_withdrawn_naver_user(client: AsyncClient) -> No
         response = await client.post(
             "/api/v1/auth/login/NAVER",
             json={
-                "access_token": "naver-access-token",
+                "code": "mocked-code",
+                "state": "mocked-state",
+                "redirect_uri": "http://test/callback",
                 "terms_agreed": True,
                 "privacy_agreed": True,
             },
