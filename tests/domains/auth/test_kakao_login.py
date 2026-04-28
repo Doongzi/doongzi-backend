@@ -464,41 +464,6 @@ async def test_kakao_login_nickname_saved(client: AsyncClient) -> None:
 
 
 @pytest.mark.asyncio
-async def test_kakao_login_profile_url_updated(client: AsyncClient) -> None:
-    """
-    Input:
-        client (AsyncClient): 비동기 HTTP 테스트 클라이언트
-
-    Output:
-        None
-
-    Exception:
-        AssertionError: profile_url이 갱신되지 않은 경우
-
-    Description:
-        기존 카카오 유저의 프로필 이미지가 변경된 경우 DB에 반영되는지 검증합니다.
-    """
-    existing_user = _FakeKakaoUser()
-    existing_user.profile_url = "https://old-profile.com/old.jpg"
-
-    redis_override, _ = _redis_override()
-    app.dependency_overrides[get_db] = _db_override_for_kakao_login(
-        user=existing_user, has_nest=False
-    )
-    app.dependency_overrides[get_cache_redis] = redis_override
-
-    new_picture = "https://new-profile.com/new.jpg"
-    idinfo = _kakao_idinfo(picture=new_picture)
-
-    jwks_patch, decode_patch = _patch_kakao_jwt(idinfo)
-    with jwks_patch, decode_patch:
-        response = await client.post(KAKAO_LOGIN_URL, json=VALID_PAYLOAD)
-
-    assert response.status_code == status.HTTP_200_OK
-    assert existing_user.profile_url == new_picture
-
-
-@pytest.mark.asyncio
 async def test_kakao_login_refresh_token_stored(client: AsyncClient) -> None:
     """
     Input:

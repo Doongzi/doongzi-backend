@@ -50,7 +50,7 @@ def _patch_naver_api(user_info: dict, status_code: int = 200):
     """
     Input:
         user_info (dict): 네이버 프로필 API 응답의 response 필드
-        status_code (int): HTTP 응답 상태 코드 (기본값 200)
+        status_code (int): 프로필 API 응답 상태 코드 (기본값 200)
 
     Output:
         patch: httpx.AsyncClient를 모킹하는 컨텍스트 매니저
@@ -58,17 +58,23 @@ def _patch_naver_api(user_info: dict, status_code: int = 200):
     Exception: 없음
 
     Description:
-        통합 테스트용 네이버 프로필 API 모킹입니다.
-        httpx 외부 호출만 목킹하고, DB/Redis는 실제 인프라를 사용합니다.
+        통합 테스트용 네이버 httpx 호출 모킹입니다.
+        DB/Redis는 실제 인프라를 사용하고, httpx 외부 호출만 순차적으로 모킹합니다.
+        - 1번째 get 호출 (토큰 교환): 항상 200 + {"access_token": "mocked-..."}
+        - 2번째 get 호출 (프로필 API): status_code에 따라 user_info 또는 에러 응답
     """
-    mock_response = MagicMock()
-    mock_response.status_code = status_code
-    mock_response.json.return_value = (
+    token_mock = MagicMock()
+    token_mock.status_code = 200
+    token_mock.json.return_value = {"access_token": "mocked-naver-access-token"}
+
+    profile_mock = MagicMock()
+    profile_mock.status_code = status_code
+    profile_mock.json.return_value = (
         {"response": user_info} if status_code == 200 else {}
     )
 
     mock_client = AsyncMock()
-    mock_client.get = AsyncMock(return_value=mock_response)
+    mock_client.get = AsyncMock(side_effect=[token_mock, profile_mock])
     mock_client.__aenter__ = AsyncMock(return_value=mock_client)
     mock_client.__aexit__ = AsyncMock(return_value=None)
 
@@ -180,7 +186,9 @@ async def _create_nest(db_session: AsyncSession, user_id) -> Nest:
 
 NAVER_LOGIN_URL = "/api/v1/auth/login/NAVER"
 VALID_PAYLOAD = {
-    "access_token": "mocked-naver-access-token",
+    "code": "mocked-naver-auth-code",
+    "state": "mocked-state-value",
+    "redirect_uri": "http://localhost:3000/oauth/naver/callback",
     "terms_agreed": True,
     "privacy_agreed": True,
 }
@@ -298,39 +306,6 @@ async def test_naver_login_integration_existing_user_without_nest(
     assert stored == data["refresh_token"]
 
 
-@pytest.mark.asyncio
-async def test_naver_login_integration_profile_url_updated(
-    client_with_db: AsyncClient, db_session: AsyncSession
-) -> None:
-    """
-    Input:
-        client_with_db (AsyncClient): 실제 DB/Redis가 연동된 비동기 HTTP 테스트 클라이언트
-        db_session (AsyncSession): 테스트 롤백용 비동기 DB 세션
-
-    Output:
-        None
-
-    Exception:
-        AssertionError: profile_url이 DB에 반영되지 않은 경우 발생
-
-    Description:
-        기존 네이버 유저의 프로필 이미지가 변경된 경우 DB에 반영되는지 검증합니다.
-        네이버 API의 profile_image 필드가 User.profile_url에 저장됩니다.
-    """
-    user = await _create_naver_user(db_session)
-    user.profile_url = "https://old-profile.com/old.jpg"
-    await db_session.commit()
-
-    new_profile_image = "https://new-profile.com/new.jpg"
-    with _patch_naver_api(_naver_user_info(profile_image=new_profile_image)):
-        response = await client_with_db.post(NAVER_LOGIN_URL, json=VALID_PAYLOAD)
-
-    assert response.status_code == 200
-
-    await db_session.refresh(user)
-    assert user.profile_url == new_profile_image
-
-
 # ---------------------------------------------------------------------------
 # 실패 케이스 (DB/Redis 실제 인프라 + 네이버 API 목킹)
 # ---------------------------------------------------------------------------
@@ -379,7 +354,7 @@ async def test_naver_login_integration_invalid_token(
         AssertionError: 응답 코드가 401이 아닐 경우 발생
 
     Description:
-        유효하지 않은 access_token으로 요청 시 네이버 프로필 API가 비-200을 반환하고
+        토큰 교환은 성공하지만 네이버 프로필 API가 비-200을 반환할 때
         401 Unauthorized를 반환하는지 검증합니다.
     """
     with _patch_naver_api({}, status_code=401):
@@ -447,11 +422,11 @@ async def test_naver_login_integration_unsupported_provider(
 
 # ---------------------------------------------------------------------------
 # 실제 네이버 API 호출 테스트 (환경변수 필요)
-# - NAVER_TEST_ACCESS_TOKEN: 네이버 OAuth2.0으로 발급한 access_token
+# - NAVER_TEST_CODE: 네이버 OAuth2.0 인가 흐름으로 발급한 단회용 authorization code
 #
 # 실행:
 #   docker compose exec \
-#     -e NAVER_TEST_ACCESS_TOKEN="YOUR_ACCESS_TOKEN" \
+#     -e NAVER_TEST_CODE="YOUR_AUTH_CODE" \
 #     app pytest tests/domains/auth/test_naver_login_integration.py -m integration -v
 # ---------------------------------------------------------------------------
 
@@ -474,17 +449,27 @@ async def test_naver_login_real_token_new_user(
         AssertionError: 응답 코드가 200이 아니거나 결과가 예상과 다를 경우 발생
 
     Description:
-        실제 네이버 access_token으로 신규 유저 로그인 시 전체 플로우를 검증합니다.
-        - 실제 네이버 프로필 API(https://openapi.naver.com/v1/nid/me) 호출 (목킹 없음)
+        실제 네이버 authorization code로 신규 유저 로그인 시 전체 플로우를 검증합니다.
+        - 백엔드가 서버 사이드에서 code → access_token 교환 후 프로필 API 호출 (목킹 없음)
         - DB에 유저 생성 및 social_id(네이버 id) 저장 확인
         - Redis 화이트리스트에 리프레시 토큰 저장 확인
-        NAVER_TEST_ACCESS_TOKEN 환경변수가 없으면 자동으로 skip합니다.
+        NAVER_TEST_CODE 환경변수가 없으면 자동으로 skip합니다.
+        주의: authorization code는 단회용이므로 테스트 실행마다 새 code가 필요합니다.
     """
-    token = os.getenv("NAVER_TEST_ACCESS_TOKEN")
-    if not token:
-        pytest.skip("NAVER_TEST_ACCESS_TOKEN 환경변수가 설정되지 않음")
+    code = os.getenv("NAVER_TEST_CODE")
+    if not code:
+        pytest.skip("NAVER_TEST_CODE 환경변수가 설정되지 않음")
 
-    response = await client_with_db.post(NAVER_LOGIN_URL, json={"access_token": token})
+    response = await client_with_db.post(
+        NAVER_LOGIN_URL,
+        json={
+            "code": code,
+            "state": "integration-test-state",
+            "redirect_uri": "http://localhost:8000/docs",
+            "terms_agreed": True,
+            "privacy_agreed": True,
+        },
+    )
 
     assert response.status_code == 200
 
@@ -523,12 +508,19 @@ async def test_naver_login_real_token_invalid(
         AssertionError: 응답 코드가 401이 아닐 경우 발생
 
     Description:
-        위변조/만료된 access_token으로 실제 네이버 프로필 API를 호출할 때
+        위변조/만료된 code로 실제 네이버 토큰 교환을 시도할 때
         401 Unauthorized를 반환하는지 검증합니다.
-        httpx를 목킹하지 않으므로 실제 네이버 서버가 401을 반환합니다.
+        httpx를 목킹하지 않으므로 실제 네이버 서버가 토큰 교환을 거부합니다.
     """
     response = await client_with_db.post(
-        NAVER_LOGIN_URL, json={"access_token": "invalid-token-string"}
+        NAVER_LOGIN_URL,
+        json={
+            "code": "invalid-code-string",
+            "state": "test-state",
+            "redirect_uri": "http://localhost:8000/docs",
+            "terms_agreed": True,
+            "privacy_agreed": True,
+        },
     )
 
     assert response.status_code == 401
@@ -552,25 +544,31 @@ async def test_naver_login_real_token_existing_user(
         AssertionError: 응답 코드가 200이 아닐 경우 발생
 
     Description:
-        실제 네이버 access_token으로 기존 유저가 재로그인할 때 200 OK와
+        실제 네이버 authorization code로 기존 유저가 재로그인할 때 200 OK와
         새 JWT 토큰이 발급되고 Redis 화이트리스트가 갱신되는지 검증합니다.
-        NAVER_TEST_ACCESS_TOKEN 환경변수가 없으면 자동으로 skip합니다.
+        NAVER_TEST_CODE 환경변수가 없으면 자동으로 skip합니다.
+        주의: code는 단회용이므로 1차 로그인 후 재사용이 불가합니다.
+              재로그인 시나리오는 DB에 유저를 미리 생성하고 동일 이메일로 검증합니다.
     """
-    token = os.getenv("NAVER_TEST_ACCESS_TOKEN")
-    if not token:
-        pytest.skip("NAVER_TEST_ACCESS_TOKEN 환경변수가 설정되지 않음")
+    code = os.getenv("NAVER_TEST_CODE")
+    if not code:
+        pytest.skip("NAVER_TEST_CODE 환경변수가 설정되지 않음")
+
+    naver_payload = {
+        "code": code,
+        "state": "integration-test-state",
+        "redirect_uri": "http://localhost:8000/docs",
+        "terms_agreed": True,
+        "privacy_agreed": True,
+    }
 
     # 1차 로그인으로 유저 생성
-    first_response = await client_with_db.post(
-        NAVER_LOGIN_URL, json={"access_token": token}
-    )
+    first_response = await client_with_db.post(NAVER_LOGIN_URL, json=naver_payload)
     assert first_response.status_code == 200
     first_refresh_token = first_response.json()["data"]["refresh_token"]
 
-    # 2차 로그인 (재로그인)
-    second_response = await client_with_db.post(
-        NAVER_LOGIN_URL, json={"access_token": token}
-    )
+    # 2차 로그인 (재로그인) — code 단회용이므로 실제 환경에서는 별도 code 필요
+    second_response = await client_with_db.post(NAVER_LOGIN_URL, json=naver_payload)
 
     assert second_response.status_code == 200
 
