@@ -26,7 +26,7 @@ import uuid
 import openai
 from celery import chain as celery_chain
 from redis.asyncio import Redis
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -37,10 +37,18 @@ from app.domains.clause.exceptions import (
     ClauseTaskNotFoundException,
     ClauseUserRateLimitException,
 )
+from app.domains.clause.policy import normalize_clause_texts
 from app.domains.clause.prompts import build_messages
+from app.domains.checklist.factory.item_keys import CONTRACT_ANALYZE
+from app.models.checklist import ChecklistStatus
 from app.domains.nest.exceptions import NestNotFoundException, NestPermissionException
 from app.models.clause import ClauseAnalysis, ClauseTask
-from app.models.enums import ClauseErrorCodeEnum, ClauseStatusEnum, TaskStatusEnum
+from app.models.enums import (
+    ChecklistStatusEnum,
+    ClauseErrorCodeEnum,
+    ClauseStatusEnum,
+    TaskStatusEnum,
+)
 from app.models.nest import Nest
 from app.domains.checklist.llm.client import get_llm_client
 
@@ -48,6 +56,110 @@ logger = logging.getLogger("clause.service")
 
 CLAUSE_SEARCH_TASK = "clause.search"
 CLAUSE_BATCH_PROCESS_LLM_TASK = "backend.clause.batch_process_llm"
+
+
+async def get_latest_clause_tasks_by_input(
+    db: AsyncSession,
+    nest_id: uuid.UUID,
+    clauses: list[str] | None,
+) -> dict[str, ClauseTask]:
+    """저장된 특약 텍스트별 최신 ClauseTask를 조회한다.
+
+    Input:
+        db (AsyncSession): 비동기 DB 세션
+        nest_id (uuid.UUID): 둥지 ID
+        clauses (list[str] | None): 매칭할 정규화된 특약 텍스트 목록
+
+    Output:
+        dict[str, ClauseTask]: input_clause를 key로 하는 최신 task 맵
+
+    Description:
+        Nest.clauses 순서로 응답을 재구성할 수 있도록 DB 조회 결과를 맵으로 반환한다.
+        최신 판정은 created_at DESC, id DESC 순으로 결정한다.
+    """
+    if not clauses:
+        return {}
+
+    ranked = (
+        select(
+            ClauseTask.id.label("task_id"),
+            ClauseTask.input_clause.label("input_clause"),
+            func.row_number()
+            .over(
+                partition_by=[ClauseTask.nest_id, ClauseTask.input_clause],
+                order_by=[ClauseTask.created_at.desc(), ClauseTask.id.desc()],
+            )
+            .label("rn"),
+        )
+        .where(
+            ClauseTask.nest_id == nest_id,
+            ClauseTask.input_clause.in_(clauses),
+        )
+        .subquery()
+    )
+
+    result = await db.execute(
+        select(ClauseTask)
+        .options(selectinload(ClauseTask.analysis))
+        .join(ranked, ClauseTask.id == ranked.c.task_id)
+        .where(ranked.c.rn == 1)
+    )
+    return {task.input_clause: task for task in result.scalars().all()}
+
+
+async def sync_contract_analyze_status(
+    db: AsyncSession,
+    nest_id: uuid.UUID,
+) -> None:
+    """저장된 특약과 최신 분석 task 기준으로 CONTRACT_ANALYZE 상태를 동기화한다.
+
+    Input:
+        db (AsyncSession): 비동기 DB 세션
+        nest_id (uuid.UUID): 동기화할 둥지 ID
+
+    Output:
+        None
+
+    Exception:
+        없음
+
+    Description:
+        - 저장된 특약이 없으면 TODO
+        - 모든 저장 특약의 최신 task가 SUCCESS이면 SUCCESS
+        - 하나라도 task가 없거나 PENDING/PROCESSING/FAILED이면 TODO
+        호출자가 commit을 책임진다.
+    """
+    nest = await db.get(Nest, nest_id)
+    if not nest:
+        return
+
+    checklist_status = await db.scalar(
+        select(ChecklistStatus).where(
+            ChecklistStatus.nest_id == nest_id,
+            ChecklistStatus.item_key == CONTRACT_ANALYZE,
+        )
+    )
+    if checklist_status is None:
+        logger.warning(
+            "CONTRACT_ANALYZE checklist row not found: nest_id=%s",
+            nest_id,
+        )
+        return
+
+    clauses = nest.clauses or []
+    latest_by_clause = await get_latest_clause_tasks_by_input(db, nest_id, clauses)
+    desired_status = ChecklistStatusEnum.TODO
+
+    if clauses and all(
+        (task := latest_by_clause.get(clause)) is not None
+        and task.status == TaskStatusEnum.SUCCESS
+        for clause in clauses
+    ):
+        desired_status = ChecklistStatusEnum.SUCCESS
+
+    if checklist_status.status != desired_status:
+        checklist_status.status = desired_status
+        await db.flush()
 
 
 async def analyze_clauses(
@@ -79,6 +191,8 @@ async def analyze_clauses(
     if nest.user_id != user_id:
         raise NestPermissionException()
 
+    normalized_clauses = normalize_clause_texts(clauses)
+
     # 유저당 1시간 10회 rate limit (Redis)
     rate_key = f"clause:rate:user:{user_id}"
     count = await redis.incr(rate_key)
@@ -88,7 +202,7 @@ async def analyze_clauses(
         raise ClauseUserRateLimitException()
 
     tasks = []
-    for idx, clause_text in enumerate(clauses):
+    for idx, clause_text in enumerate(normalized_clauses):
         task = ClauseTask(
             nest_id=nest_id,
             input_clause=clause_text,
@@ -98,6 +212,8 @@ async def analyze_clauses(
         db.add(task)
         tasks.append(task)
 
+    await db.flush()
+    await sync_contract_analyze_status(db, nest_id)
     await db.commit()
     for task in tasks:
         await db.refresh(task)
@@ -123,6 +239,8 @@ async def analyze_clauses(
         for task in tasks:
             task.status = TaskStatusEnum.FAILED
             task.error_code = ClauseErrorCodeEnum.DISPATCH_FAILED
+        await db.flush()
+        await sync_contract_analyze_status(db, nest_id)
         logger.exception("clause dispatch failed: nest_id=%s", nest_id)
 
     await db.commit()
