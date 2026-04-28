@@ -91,27 +91,15 @@ class SocialLoginRequest(BaseModel):
         default=None,
         description="OAuth2.0 redirect_uri (Naver 토큰 교환 시 인가 요청과 동일해야 함)",
     )
-    terms_agreed: bool = Field(..., description="서비스 이용약관 동의 여부 (필수)")
+    terms_agreed: bool = Field(
+        default=False, description="서비스 이용약관 동의 여부 (신규 가입 시 필수)"
+    )
     privacy_agreed: bool = Field(
-        ..., description="개인정보 수집 및 이용 동의 여부 (필수)"
+        default=False, description="개인정보 수집 및 이용 동의 여부 (신규 가입 시 필수)"
     )
     marketing_agreed: bool = Field(
         default=False, description="마케팅 정보 수신 동의 여부 (선택)"
     )
-
-    @field_validator("terms_agreed")
-    @classmethod
-    def _validate_terms_agreed(cls, v: bool) -> bool:
-        if not v:
-            raise ValueError("서비스 이용약관에 동의해야 합니다.")
-        return v
-
-    @field_validator("privacy_agreed")
-    @classmethod
-    def _validate_privacy_agreed(cls, v: bool) -> bool:
-        if not v:
-            raise ValueError("개인정보 수집 및 이용에 동의해야 합니다.")
-        return v
 
 
 # 로그인
@@ -129,6 +117,7 @@ class LoginData(BaseModel):
         description="액세스 토큰 만료 시간 (초 단위)",
     )
     has_nest: bool = Field(..., description="Nest(집 주소) 등록 여부")
+    is_new_user: bool = Field(default=False, description="신규 가입 여부")
 
 
 # JWT 재발급

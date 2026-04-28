@@ -343,6 +343,8 @@ async def process_signup(
         password=hashed_password,
         nickname=payload.nickname,
         provider=ProviderEnum.LOCAL,
+        terms_agreed=payload.terms_agreed,
+        privacy_agreed=payload.privacy_agreed,
         marketing_agreed=payload.marketing_agreed,
     )
 
@@ -444,8 +446,10 @@ async def _register_or_login_social_user(
     nickname: str | None,
     profile_url: str | None,
     provider: ProviderEnum,
+    terms_agreed: bool = False,
+    privacy_agreed: bool = False,
     marketing_agreed: bool = False,
-) -> tuple[str, str, bool]:
+) -> tuple[str, str, bool, bool]:
     """
     Input:
         db (AsyncSession): 데이터베이스 비동기 세션
@@ -455,15 +459,18 @@ async def _register_or_login_social_user(
         nickname (str | None): 추출한 닉네임 (없을 시 None)
         profile_url (str | None): 추출한 프로필 이미지 URL (없을 시 None)
         provider (ProviderEnum): 소셜 로그인 제공자
+        terms_agreed (bool): 서비스 이용약관 동의 여부 (신규 가입 시 저장, 기본 False)
+        privacy_agreed (bool): 개인정보 수집 및 이용 동의 여부 (신규 가입 시 저장, 기본 False)
+        marketing_agreed (bool): 마케팅 정보 수신 동의 여부 (신규 가입 시 저장, 기본 False)
     Output:
-        tuple[str, str, bool]: 액세스 토큰, 리프레시 토큰, has_nest
+        tuple[str, str, bool, bool]: 액세스 토큰, 리프레시 토큰, has_nest, is_new_user
     Exception:
         OAuthPermissionDeniedException(400): 필수 식별자(이메일, social_id) 누락 시
         LocalAccountAlreadyExistsException(400): 일반 계정과 이메일 충돌 시
     Description:
         - 구글/카카오 검증 함수로부터 전달받은 정보를 바탕으로 DB를 갱신하거나 신규 가입을 처리합니다.
         - 공통된 JWT 발급 및 Redis 세션 관리를 수행합니다.
-        - Nest 존재 여부를 반환하며, 라우팅은 프론트엔드가 결정합니다.
+        - Nest 존재 여부와 신규 가입 여부를 반환하며, 라우팅은 프론트엔드가 결정합니다.
     """
     if not email or not social_id:
         raise OAuthPermissionDeniedException()
@@ -479,7 +486,13 @@ async def _register_or_login_social_user(
 
         if user.provider == ProviderEnum.LOCAL:
             raise LocalAccountAlreadyExistsException()
+
+        is_new_user = False
     else:
+        # 신규 가입은 약관 동의 필수
+        if not terms_agreed or not privacy_agreed:
+            raise OAuthPermissionDeniedException()
+
         # 닉네임이 없을 경우 랜덤 닉네임 생성기로 폴백
         if not nickname:
             nickname = await generate_random_nickname(db=db)
@@ -491,6 +504,8 @@ async def _register_or_login_social_user(
             provider=provider,
             social_id=social_id,
             profile_url=profile_url,
+            terms_agreed=terms_agreed,
+            privacy_agreed=privacy_agreed,
             marketing_agreed=marketing_agreed,
         )
         db.add(user)
@@ -498,12 +513,14 @@ async def _register_or_login_social_user(
         try:
             await db.commit()
             await db.refresh(user)
+            is_new_user = True
         except IntegrityError:
             await db.rollback()
             # 동시 요청에 의한 가입 레이스 컨디션 방어
             stmt = select(User).where(User.email == email)
             result = await db.execute(stmt)
             user = result.scalar_one()
+            is_new_user = False
 
     # Nest(집 주소) 등록 여부 확인
     nest_stmt = select(Nest.id).where(Nest.user_id == user.id).limit(1)
@@ -520,12 +537,12 @@ async def _register_or_login_social_user(
         f"auth:refresh_token:{user_id}", refresh_token, ex=REFRESH_TOKEN_TTL
     )
 
-    return access_token, refresh_token, has_nest
+    return access_token, refresh_token, has_nest, is_new_user
 
 
 async def process_google_login(
     db: AsyncSession, redis: Redis, payload: SocialLoginRequest
-) -> tuple[str, str, str]:
+) -> tuple[str, str, bool, bool]:
     """
     Google 로그인 전용
 
@@ -535,7 +552,7 @@ async def process_google_login(
         - payload (SocialLoginRequest): 프론트엔드에서 전달받은 소셜 ID 토큰
 
     Output:
-        - tuple[str, str, bool]: (access_token, refresh_token, has_nest)
+        - tuple[str, str, bool, bool]: (access_token, refresh_token, has_nest, is_new_user)
 
     Exception:
         - OAuthSessionExpiredException(401): 토큰이 만료되었거나 유효하지 않은 경우
@@ -568,20 +585,22 @@ async def process_google_login(
         nickname=idinfo.get("name"),
         profile_url=idinfo.get("picture"),
         provider=ProviderEnum.GOOGLE,
+        terms_agreed=payload.terms_agreed,
+        privacy_agreed=payload.privacy_agreed,
         marketing_agreed=payload.marketing_agreed,
     )
 
 
 async def process_kakao_login(
     db: AsyncSession, redis: Redis, payload: SocialLoginRequest
-) -> tuple[str, str, bool]:
+) -> tuple[str, str, bool, bool]:
     """
     Input:
         db (AsyncSession): 데이터베이스 비동기 세션
         redis (Redis): 레디스 클라이언트
         payload (SocialLoginRequest): 프론트엔드에서 전달받은 카카오 ID 토큰(OIDC)
     Output:
-        tuple[str, str, bool]: (access_token, refresh_token, has_nest)
+        tuple[str, str, bool, bool]: (access_token, refresh_token, has_nest, is_new_user)
     Exception:
         OAuthSessionExpiredException: 카카오 JWKS를 통한 서명 검증 실패 시
     Description:
@@ -612,20 +631,22 @@ async def process_kakao_login(
         nickname=idinfo.get("nickname"),
         profile_url=idinfo.get("picture"),
         provider=ProviderEnum.KAKAO,
+        terms_agreed=payload.terms_agreed,
+        privacy_agreed=payload.privacy_agreed,
         marketing_agreed=payload.marketing_agreed,
     )
 
 
 async def process_naver_login(
     db: AsyncSession, redis: Redis, payload: SocialLoginRequest
-) -> tuple[str, str, bool]:
+) -> tuple[str, str, bool, bool]:
     """
     Input:
         db (AsyncSession): 데이터베이스 비동기 세션
         redis (Redis): 레디스 클라이언트
         payload (SocialLoginRequest): 프론트엔드에서 전달받은 네이버 인가 코드
     Output:
-        tuple[str, str, bool]: (access_token, refresh_token, has_nest)
+        tuple[str, str, bool, bool]: (access_token, refresh_token, has_nest, is_new_user)
     Exception:
         OAuthPermissionDeniedException: payload에 code가 누락된 경우
         OAuthSessionExpiredException: 네이버 토큰 교환 또는 프로필 API 호출 실패 시
@@ -680,6 +701,8 @@ async def process_naver_login(
         nickname=user_info.get("nickname"),
         profile_url=user_info.get("profile_image"),
         provider=ProviderEnum.NAVER,
+        terms_agreed=payload.terms_agreed,
+        privacy_agreed=payload.privacy_agreed,
         marketing_agreed=payload.marketing_agreed,
     )
 

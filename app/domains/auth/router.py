@@ -163,6 +163,7 @@ async def signup(
             access_token=access_token,
             refresh_token=refresh_token,
             has_nest=has_nest,
+            is_new_user=True,
         ),
     )
 
@@ -237,15 +238,15 @@ async def social_login(
         - 응답 규격은 로컬 로그인(/login)과 동일합니다.
     """
     if provider == ProviderEnum.GOOGLE:
-        access_token, refresh_token, has_nest = await process_google_login(
+        access_token, refresh_token, has_nest, is_new_user = await process_google_login(
             db=db, redis=redis, payload=request
         )
     elif provider == ProviderEnum.KAKAO:
-        access_token, refresh_token, has_nest = await process_kakao_login(
+        access_token, refresh_token, has_nest, is_new_user = await process_kakao_login(
             db=db, redis=redis, payload=request
         )
     elif provider == ProviderEnum.NAVER:
-        access_token, refresh_token, has_nest = await process_naver_login(
+        access_token, refresh_token, has_nest, is_new_user = await process_naver_login(
             db=db, redis=redis, payload=request
         )
     else:
@@ -256,6 +257,7 @@ async def social_login(
             access_token=access_token,
             refresh_token=refresh_token,
             has_nest=has_nest,
+            is_new_user=is_new_user,
         )
     )
 
