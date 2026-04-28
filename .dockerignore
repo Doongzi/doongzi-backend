@@ -48,5 +48,6 @@ deploy/
 docker-compose*.yml
 Makefile
 README.md
+references/
 
 *.log
