@@ -18,7 +18,7 @@ from sqlalchemy.pool import NullPool
 
 from app.core.celery_app import celery_app
 from app.core.config import get_settings
-from app.domains.clause.service import call_llm_and_save
+from app.domains.clause.service import call_llm_and_save, sync_contract_analyze_status
 from app.models.clause import ClauseTask
 from app.models.enums import ClauseErrorCodeEnum, TaskStatusEnum
 
@@ -55,6 +55,8 @@ async def _batch_process_llm_async(
     all_chunks: list[list[dict]],
     clause_task_ids: list[str],
 ) -> None:
+    touched_nest_ids: set[uuid.UUID] = set()
+
     for clause_task_id, chunks in zip(clause_task_ids, all_chunks):
         task_uuid = uuid.UUID(clause_task_id)
         llm_failed = False
@@ -64,6 +66,7 @@ async def _batch_process_llm_async(
             if not task:
                 logger.error("ClauseTask not found: task_id=%s", clause_task_id)
                 continue
+            touched_nest_ids.add(task.nest_id)
             if task.status in (TaskStatusEnum.SUCCESS, TaskStatusEnum.FAILED):
                 logger.info(
                     "ClauseTask already finalized, skip: task_id=%s status=%s",
@@ -84,6 +87,19 @@ async def _batch_process_llm_async(
             async with session_factory() as session:
                 task = await session.get(ClauseTask, task_uuid)
                 if task:
+                    touched_nest_ids.add(task.nest_id)
                     task.status = TaskStatusEnum.FAILED
                     task.error_code = ClauseErrorCodeEnum.LLM_FAILED
                     await session.commit()
+
+    for nest_id in touched_nest_ids:
+        async with session_factory() as session:
+            try:
+                await sync_contract_analyze_status(session, nest_id)
+                await session.commit()
+            except Exception:
+                await session.rollback()
+                logger.exception(
+                    "sync_contract_analyze_status failed: nest_id=%s",
+                    nest_id,
+                )
