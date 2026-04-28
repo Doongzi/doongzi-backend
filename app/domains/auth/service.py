@@ -623,30 +623,54 @@ async def process_naver_login(
     Input:
         db (AsyncSession): 데이터베이스 비동기 세션
         redis (Redis): 레디스 클라이언트
-        payload (SocialLoginRequest): 프론트엔드에서 전달받은 네이버 access_token
+        payload (SocialLoginRequest): 프론트엔드에서 전달받은 네이버 인가 코드
     Output:
         tuple[str, str, bool]: (access_token, refresh_token, has_nest)
     Exception:
-        OAuthSessionExpiredException: 네이버 API 호출 실패 또는 토큰 무효 시 발생
-        ValueError: payload에 access_token이 누락된 경우 발생
+        OAuthPermissionDeniedException: payload에 code가 누락된 경우
+        OAuthSessionExpiredException: 네이버 토큰 교환 또는 프로필 API 호출 실패 시
     Description:
-        전달받은 access_token을 사용해 네이버 프로필 API를 호출하여 유저 정보를 추출한 후 로그인 처리합니다.
+        서버 사이드에서 code → access_token 교환 후 네이버 프로필 API를 호출하여 로그인 처리합니다.
+        네이버 토큰 엔드포인트는 CORS를 허용하지 않으므로 토큰 교환은 반드시 백엔드에서 처리합니다.
     """
-    if not payload.access_token:
-        raise ValueError("네이버 로그인을 위한 access_token이 누락되었습니다.")
+    if not payload.code:
+        raise OAuthPermissionDeniedException()
 
-    headers = {"Authorization": f"Bearer {payload.access_token}"}
+    settings = get_settings()
 
-    # httpx를 이용한 외부 API 비동기 호출
-    async with httpx.AsyncClient() as client:
-        response = await client.get(
-            "https://openapi.naver.com/v1/nid/me", headers=headers
+    # 1단계: 인가 코드 → access_token 교환
+    async with httpx.AsyncClient(follow_redirects=True) as client:
+        token_response = await client.get(
+            "https://nid.naver.com/oauth2.0/token",
+            params={
+                "grant_type": "authorization_code",
+                "client_id": settings.NAVER_CLIENT_ID,
+                "client_secret": settings.NAVER_CLIENT_SECRET,
+                "code": payload.code,
+                "state": payload.state,
+                "redirect_uri": payload.redirect_uri,
+            },
         )
 
-    if response.status_code != 200:
+    if token_response.status_code != 200:
         raise OAuthSessionExpiredException()
 
-    user_info = response.json().get("response", {})
+    token_data = token_response.json()
+    naver_access_token = token_data.get("access_token")
+    if not naver_access_token:
+        raise OAuthSessionExpiredException()
+
+    # 2단계: access_token → 유저 정보 조회
+    async with httpx.AsyncClient() as client:
+        profile_response = await client.get(
+            "https://openapi.naver.com/v1/nid/me",
+            headers={"Authorization": f"Bearer {naver_access_token}"},
+        )
+
+    if profile_response.status_code != 200:
+        raise OAuthSessionExpiredException()
+
+    user_info = profile_response.json().get("response", {})
 
     return await _register_or_login_social_user(
         db=db,

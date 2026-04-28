@@ -83,8 +83,13 @@ class SocialLoginRequest(BaseModel):
     id_token: Optional[str] = Field(
         default=None, description="OIDC ID 토큰 (Google, Kakao)"
     )
-    access_token: Optional[str] = Field(
-        default=None, description="OAuth2.0 액세스 토큰 (Naver)"
+    code: Optional[str] = Field(default=None, description="OAuth2.0 인가 코드 (Naver)")
+    state: Optional[str] = Field(
+        default=None, description="OAuth2.0 state 파라미터 (Naver 토큰 교환 시 필요)"
+    )
+    redirect_uri: Optional[str] = Field(
+        default=None,
+        description="OAuth2.0 redirect_uri (Naver 토큰 교환 시 인가 요청과 동일해야 함)",
     )
     terms_agreed: bool = Field(..., description="서비스 이용약관 동의 여부 (필수)")
     privacy_agreed: bool = Field(
