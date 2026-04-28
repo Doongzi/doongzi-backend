@@ -10,6 +10,12 @@ from sqlalchemy.orm import selectinload
 from app.core.config import get_settings
 from app.core.exceptions import InternalServerErrorException
 from app.core.s3 import generate_presigned_url
+from app.domains.clause.policy import normalize_clause_texts
+from app.domains.clause.schemas import ClauseAnalysisData
+from app.domains.clause.service import (
+    get_latest_clause_tasks_by_input,
+    sync_contract_analyze_status,
+)
 from app.domains.nest.exceptions import (
     NestAddressValidationException,
     NestChecklistAlreadyInitializedException,
@@ -25,6 +31,7 @@ from app.domains.nest.schemas import (
     NestData,
     NestResolveAreaResponse,
     NestUpdateRequest,
+    ClauseLatestResultData,
 )
 from app.domains.nest.utils import (
     NestJusoAddressValidator,
@@ -401,6 +408,7 @@ def _to_nest_data(
     nest: Nest,
     issuance_map: dict[str, dict[str, Any]] | None = None,
     include_file_url: bool = False,
+    latest_clause_results: list[ClauseLatestResultData] | None = None,
 ) -> NestData:
     """
     Input:
@@ -437,7 +445,54 @@ def _to_nest_data(
         has_ledger_file=ledger.get("has_file", False),
         latest_registry_file_url=registry.get("file_url") if include_file_url else None,
         latest_ledger_file_url=ledger.get("file_url") if include_file_url else None,
+        clauses=nest.clauses,
+        latest_clause_results=latest_clause_results or [],
     )
+
+
+async def _build_clause_latest_results(
+    db: AsyncSession,
+    nest: Nest,
+) -> list[ClauseLatestResultData]:
+    """Nest.clauses 순서에 맞춰 최신 특약 분석 task 상태를 구성한다.
+
+    Input:
+        db (AsyncSession): 비동기 DB 세션
+        nest (Nest): 대상 둥지 ORM 객체
+
+    Output:
+        list[ClauseLatestResultData]: 저장된 특약별 최신 task 상태
+
+    Description:
+        `get_latest_clause_tasks_by_input`이 반환한 맵을 `nest.clauses` 순서로 재배열한다.
+        task가 없는 특약도 null 상태 row로 내려 FE가 입력 행을 그대로 복원할 수 있게 한다.
+    """
+    clauses = nest.clauses or []
+    latest_by_clause = await get_latest_clause_tasks_by_input(db, nest.id, clauses)
+    results: list[ClauseLatestResultData] = []
+
+    for clause in clauses:
+        task = latest_by_clause.get(clause)
+        if task is None:
+            results.append(ClauseLatestResultData(input_clause=clause))
+            continue
+
+        analysis_data = (
+            ClauseAnalysisData.model_validate(task.analysis)
+            if task.status == TaskStatusEnum.SUCCESS and task.analysis is not None
+            else None
+        )
+        results.append(
+            ClauseLatestResultData(
+                input_clause=clause,
+                task_id=task.id,
+                status=task.status,
+                error_code=task.error_code,
+                analysis=analysis_data,
+            )
+        )
+
+    return results
 
 
 async def _build_issuance_map_for_nests(
@@ -660,8 +715,14 @@ async def get_nest(
         [nest.id],
         include_file_url=True,
     )
+    latest_clause_results = await _build_clause_latest_results(db, nest)
 
-    return _to_nest_data(nest, issuance_map.get(nest.id), include_file_url=True)
+    return _to_nest_data(
+        nest,
+        issuance_map.get(nest.id),
+        include_file_url=True,
+        latest_clause_results=latest_clause_results,
+    )
 
 
 async def create_nest(
@@ -777,9 +838,20 @@ async def update_nest(
         raise NestPermissionException()
 
     update_data = payload.model_dump(exclude_unset=True)
+    clauses_changed = "clauses" in update_data
+    raw_clauses = update_data.pop("clauses", None)
 
     for field, value in update_data.items():
         setattr(nest, field, value)
+
+    if clauses_changed:
+        nest.clauses = (
+            None
+            if raw_clauses is None
+            else normalize_clause_texts(raw_clauses, allow_empty=True)
+        )
+        await db.flush()
+        await sync_contract_analyze_status(db, nest.id)
 
     await db.commit()
     await db.refresh(nest, attribute_names=["property_type"])
@@ -789,7 +861,13 @@ async def update_nest(
         [nest.id],
         include_file_url=True,
     )
-    return _to_nest_data(nest, issuance_map.get(nest.id), include_file_url=True)
+    latest_clause_results = await _build_clause_latest_results(db, nest)
+    return _to_nest_data(
+        nest,
+        issuance_map.get(nest.id),
+        include_file_url=True,
+        latest_clause_results=latest_clause_results,
+    )
 
 
 async def delete_nest(db: AsyncSession, nest_id: uuid.UUID, user_id: uuid.UUID) -> None:
