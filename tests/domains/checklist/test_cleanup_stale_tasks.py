@@ -6,7 +6,6 @@ from datetime import datetime, timedelta, timezone
 from unittest.mock import MagicMock
 
 from app.domains.checklist.tasks import (
-    CLAUSE_PENDING_TIMEOUT,
     CLAUSE_PROCESSING_TIMEOUT,
     ISSUANCE_PROCESSING_TIMEOUT,
     OCR_PENDING_TIMEOUT,
@@ -14,6 +13,9 @@ from app.domains.checklist.tasks import (
     _classify_stale_clause_task,
     _classify_stale_issuance_task,
     _classify_stale_ocr_task,
+)
+from app.domains.clause.policy import (
+    PENDING_CLAUSE_TASK_TIMEOUT as CLAUSE_PENDING_TIMEOUT,
 )
 from app.models.clause import ClauseTask
 from app.models.enums import (

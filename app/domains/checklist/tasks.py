@@ -11,6 +11,9 @@ from app.core.celery_app import celery_app
 from app.core.config import get_settings
 from app.core.redis import get_cache_sync_client
 from app.domains.checklist.services.issuance_service import _is_stale_pending_task
+from app.domains.clause.policy import (
+    is_stale_pending_clause_task,
+)
 from app.models.clause import ClauseTask
 from app.models.enums import (
     ClauseErrorCodeEnum,
@@ -26,7 +29,6 @@ logger = logging.getLogger("checklist.tasks")
 ISSUANCE_PROCESSING_TIMEOUT = timedelta(minutes=20)
 OCR_PENDING_TIMEOUT = timedelta(minutes=5)
 OCR_PROCESSING_TIMEOUT = timedelta(minutes=30)
-CLAUSE_PENDING_TIMEOUT = timedelta(minutes=5)
 CLAUSE_PROCESSING_TIMEOUT = timedelta(minutes=10)
 
 
@@ -150,10 +152,7 @@ def _classify_stale_clause_task(
         - PROCESSING 태스크는 worker_id가 있으면 heartbeat 생존 여부를 먼저 확인합니다.
     """
     if task.status == TaskStatusEnum.PENDING:
-        created_at = task.created_at
-        if created_at.tzinfo is None:
-            created_at = created_at.replace(tzinfo=timezone.utc)
-        if now - created_at >= CLAUSE_PENDING_TIMEOUT:
+        if is_stale_pending_clause_task(task.status, task.created_at, now):
             return ClauseErrorCodeEnum.STALE_PENDING
         return None
 

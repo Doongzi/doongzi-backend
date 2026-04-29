@@ -2,7 +2,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 import uuid
 from sqlalchemy import BigInteger, Boolean, String, Text, ForeignKey, Enum, Float, text
-from sqlalchemy.dialects.postgresql import UUID
+from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from .enums import ContractTypeEnum, PropertyTypeEnum
@@ -58,6 +58,7 @@ class Nest(Base, TimestampMixin):
     exclusive_area: Mapped[float | None] = mapped_column(Float)
     is_violation_building: Mapped[bool | None] = mapped_column(Boolean, default=None)
     memo: Mapped[str | None] = mapped_column(Text)
+    clauses: Mapped[list[str] | None] = mapped_column(JSONB, nullable=True)
 
     # 특정 둥지에 속한 사용자 정보, 체크리스트 진행 상황 정보, 파일 정보, AI 보고서 정보 (양방향)
     user: Mapped["User"] = relationship(back_populates="nests")

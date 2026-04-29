@@ -1,10 +1,14 @@
+from __future__ import annotations
+
 import uuid
 from datetime import datetime
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from app.domains.clause.schemas import ClauseAnalysisData
 from app.models.enums import (
+    ClauseErrorCodeEnum,
     ContractTypeEnum,
     PropertyTypeEnum,
     TaskStatusEnum,
@@ -142,7 +146,7 @@ class NestCreateRequest(BaseModel):
 
 
 class NestUpdateRequest(BaseModel):
-    """둥지 수정 요청. name·memo·exclusive_area만 변경 가능. None 필드는 변경 없음."""
+    """둥지 수정 요청. name·memo·exclusive_area·clauses를 변경할 수 있다."""
 
     model_config = ConfigDict(str_strip_whitespace=True, extra="ignore")
 
@@ -157,6 +161,13 @@ class NestUpdateRequest(BaseModel):
             "전용면적 (㎡). 상세 페이지 수동 입력 PATCH 경로용. "
             "None 필드는 변경 없음 — model_dump(exclude_unset=True) 로 분기되므로 "
             "값을 보내지 않으면 기존 값이 유지된다."
+        ),
+    )
+    clauses: list[str] | None = Field(
+        default=None,
+        description=(
+            "저장할 특약 텍스트 배열. 키를 보내지 않으면 변경 없음, null이면 NULL 저장, "
+            "[]이면 빈 배열 저장."
         ),
     )
 
@@ -205,6 +216,16 @@ class NestResolveAreaResponse(BaseModel):
     )
 
 
+class ClauseLatestResultData(BaseModel):
+    """Nest 상세 응답에서 저장된 특약별 최신 분석 task 상태를 표현한다."""
+
+    input_clause: str
+    task_id: uuid.UUID | None = None
+    status: TaskStatusEnum | None = None
+    error_code: ClauseErrorCodeEnum | None = None
+    analysis: ClauseAnalysisData | None = None
+
+
 class NestData(BaseModel):
     """둥지 CRUD 응답 스키마."""
 
@@ -236,3 +257,7 @@ class NestData(BaseModel):
     # 파일 URL (상세 전용 — 목록에서는 None) — 가장 최근 SUCCESS 파일의 presigned URL.
     latest_registry_file_url: str | None = None
     latest_ledger_file_url: str | None = None
+
+    # 특약 저장/복원 데이터. latest_clause_results는 상세/수정 응답에서만 채운다.
+    clauses: list[str] | None = None
+    latest_clause_results: list[ClauseLatestResultData] = Field(default_factory=list)
