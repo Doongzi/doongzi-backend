@@ -66,6 +66,45 @@ def normalize_clause_texts(
     return normalized
 
 
+def normalize_clause_analysis_targets(
+    clauses: list[str],
+    saved_clauses: list[str] | None,
+) -> tuple[list[str], list[str]]:
+    """?ë¶¿ê»Œ ?ë±€ë¹Ÿ??Nest.clauses ?ì €ìž¥ê°’ê³¼ ê°™ì€ ?ë‚…ì ° gateë¡œ ?ë§žì¶˜ë‹¤.
+
+    Input:
+        clauses (list[str]): ?ë¶„ì„ ?ë¶¿ê»Œ ?ë±€ë¹Ÿ ?ë¿ë’ª??ï§â‘¸ì¤‰
+        saved_clauses (list[str] | None): Nest.clauses?ì— ?ì €ìž¥ëœ ?ë±€ë¹Ÿ ?ë¿ë’ª??ï§â‘¸ì¤‰
+
+    Output:
+        tuple[list[str], list[str]]: ?ë¶„ì„?ìš© ?ì •ê·œí™” ?ë±€ë¹Ÿ, ?ì €ìž¥ê°’ ?ì •ê·œí™” ?ë±€ë¹Ÿ
+
+    Exception:
+        ClauseInvalidInputException: ?ë¶„ì„ ?ë¶¿ê»Œ??빈 값이거나, 저장된 Nest.clauses에 없는 특약을 요청한 경우
+
+    Description:
+        - `normalize_clause_texts`를 저장(`Nest.clauses`)과 분석(`ClauseTask.input_clause`)의 단일 정규화 gate로 사용한다.
+        - 분석 API는 FE가 전체 목록을 PATCH한 뒤 새로 실행할 일부 clause만 보낼 수 있으므로, 저장 목록을 덮어쓰지 않고 부분집합 여부만 검증한다.
+        - 이 검증으로 `Nest.clauses`와 `ClauseTask.input_clause` 키가 갈라져 latest lookup이 비는 흐름을 차단한다.
+    """
+    normalized_clauses = normalize_clause_texts(clauses)
+    normalized_saved_clauses = normalize_clause_texts(
+        saved_clauses or [],
+        allow_empty=True,
+    )
+    saved_clause_set = set(normalized_saved_clauses)
+    missing_clauses = [
+        clause for clause in normalized_clauses if clause not in saved_clause_set
+    ]
+
+    if missing_clauses:
+        raise ClauseInvalidInputException(
+            "Special clauses must be saved on the nest before analysis."
+        )
+
+    return normalized_clauses, normalized_saved_clauses
+
+
 def is_stale_pending_clause_task(
     status: TaskStatusEnum,
     created_at: datetime,

@@ -37,7 +37,9 @@ from app.domains.clause.exceptions import (
     ClauseTaskNotFoundException,
     ClauseUserRateLimitException,
 )
-from app.domains.clause.policy import normalize_clause_texts
+from app.domains.clause.policy import (
+    normalize_clause_analysis_targets,
+)
 from app.domains.clause.prompts import build_messages
 from app.domains.checklist.factory.item_keys import CONTRACT_ANALYZE
 from app.models.checklist import ChecklistStatus
@@ -183,7 +185,12 @@ async def analyze_clauses(
     Exception:
         - NestNotFoundException(404)
         - NestPermissionException(403)
+        - ClauseInvalidInputException(400): 특약이 비어 있거나 저장된 Nest.clauses에 없는 경우
         - ClauseUserRateLimitException(429): 유저의 1시간 요청 횟수(10회) 초과
+
+    Description:
+        - 요청 특약은 `normalize_clause_analysis_targets`에서 정규화하고, 저장된 Nest.clauses의 부분집합인지 검증한다.
+        - FE는 전체 특약 목록을 Nest에 저장한 뒤 새로 분석할 행만 보낼 수 있으므로 analyze 단계에서 Nest.clauses를 덮어쓰지 않는다.
     """
     nest = await db.get(Nest, nest_id)
     if not nest:
@@ -191,7 +198,13 @@ async def analyze_clauses(
     if nest.user_id != user_id:
         raise NestPermissionException()
 
-    normalized_clauses = normalize_clause_texts(clauses)
+    normalized_clauses, normalized_saved_clauses = normalize_clause_analysis_targets(
+        clauses,
+        nest.clauses,
+    )
+    if nest.clauses != normalized_saved_clauses:
+        nest.clauses = normalized_saved_clauses
+        await db.flush()
 
     # 유저당 1시간 10회 rate limit (Redis)
     rate_key = f"clause:rate:user:{user_id}"
