@@ -225,7 +225,9 @@ async def get_registry_llm_readiness(
             can_analyze=True,
             reason="READY",
             latest_report_id=latest_report.id if latest_report else None,
-            latest_report_created_at=latest_report.created_at if latest_report else None,
+            latest_report_created_at=latest_report.created_at
+            if latest_report
+            else None,
         )
 
     ocr_result = await db.execute(
@@ -242,7 +244,9 @@ async def get_registry_llm_readiness(
             can_analyze=False,
             reason="NO_OCR_TASK",
             latest_report_id=latest_report.id if latest_report else None,
-            latest_report_created_at=latest_report.created_at if latest_report else None,
+            latest_report_created_at=latest_report.created_at
+            if latest_report
+            else None,
         )
 
     if ocr_task.status == TaskStatusEnum.FAILED:

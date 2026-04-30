@@ -119,15 +119,19 @@ class RegistryLlmReadinessData(BaseModel):
         - 최신 REGISTRY 파일, OCR 상태, 최신 LLM 리포트 존재 여부를 함께 제공합니다.
     """
 
-    has_file: bool = Field(..., description="해당 둥지에 REGISTRY 파일이 존재하는지 여부")
+    has_file: bool = Field(
+        ..., description="해당 둥지에 REGISTRY 파일이 존재하는지 여부"
+    )
     file_id: uuid.UUID | None = Field(
         default=None, description="최신 REGISTRY 파일 ID (없으면 null)"
     )
     ocr_task_id: uuid.UUID | None = Field(
-        default=None, description="최신 REGISTRY 파일에 연결된 OCR 태스크 ID (없으면 null)"
+        default=None,
+        description="최신 REGISTRY 파일에 연결된 OCR 태스크 ID (없으면 null)",
     )
     ocr_status: TaskStatusEnum | None = Field(
-        default=None, description="OCR 태스크 상태 (PENDING/PROCESSING/SUCCESS/FAILED, 없으면 null)"
+        default=None,
+        description="OCR 태스크 상태 (PENDING/PROCESSING/SUCCESS/FAILED, 없으면 null)",
     )
     ocr_error_code: str | None = Field(
         default=None, description="OCR 실패 시 에러 코드 (FAILED 상태일 때만 채워짐)"
