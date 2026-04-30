@@ -40,6 +40,42 @@ from app.models.nest import Nest
 logger = logging.getLogger("checklist.llm.service")
 
 
+async def _rollback_llm_limit(
+    redis: Redis,
+    *,
+    rate_key: str,
+    cooldown_key: str,
+) -> None:
+    """
+    Input:
+        redis (Redis): 비동기 Redis 클라이언트
+        rate_key (str): 유저 rate limit 카운터 키
+        cooldown_key (str): 둥지 cooldown 키
+
+    Output:
+        None
+
+    Description:
+        - LLM 호출 단계에서 실패한 경우 사용자 quota·cooldown 소모를 best-effort로 되돌립니다.
+        - rate_key, cooldown_key 모두 1 감소시키고 결과가 0 이하이면 키를 삭제합니다.
+        - Redis 예외는 삼키고 경고 로그만 남깁니다 (rollback 실패가 호출자 흐름을 막지 않도록).
+    """
+    try:
+        next_rate = await redis.decr(rate_key)
+        if next_rate <= 0:
+            await redis.delete(rate_key)
+        next_cooldown = await redis.decr(cooldown_key)
+        if next_cooldown <= 0:
+            await redis.delete(cooldown_key)
+    except Exception:
+        logger.warning(
+            "Failed to rollback LLM limit keys: rate_key=%s, cooldown_key=%s",
+            rate_key,
+            cooldown_key,
+            exc_info=True,
+        )
+
+
 # ────────────────────────────────────────────────────────────────
 # OCR JSON 전처리
 # ────────────────────────────────────────────────────────────────
@@ -550,7 +586,7 @@ async def analyze_registry_with_llm(
         NestPermissionException(403): 요청 사용자가 둥지 소유자가 아닌 경우
         FileNotFoundException(404): 해당 둥지의 등기부등본 파일이 없는 경우
         OcrNotReadyException(400): OCR 결과(ocr_text)가 아직 없는 경우
-        LLMCooldownException(429): 같은 둥지의 동일 문서 유형에 대해 5분 이내 재요청한 경우
+        LLMCooldownException(429): 같은 둥지의 동일 문서 유형에 대해 5분 안에 3회를 초과해 재요청한 경우
         LLMUserRateLimitException(429): 유저의 1시간 요청 횟수(10회)를 초과한 경우
         LLMRateLimitException(429): OpenAI API rate limit 초과 시
         LLMAPIException(500): OpenAI API 호출 실패 시
@@ -558,37 +594,21 @@ async def analyze_registry_with_llm(
 
     Description:
         - 둥지 소유 권한을 검증합니다.
-        - 같은 둥지의 동일 문서 유형에 대해 5분 쿨다운을 적용합니다. (Redis)
-        - 유저당 1시간 10회 rate limit을 적용합니다. (Redis)
         - 해당 둥지의 REGISTRY 타입 파일을 조회하고 ocr_text 유무를 확인합니다.
+        - OCR 준비가 확인된 뒤 유저당 1시간 10회 rate limit을 먼저 검사합니다. (Redis)
+        - rate limit 통과 후 같은 둥지 5분 윈도우 3회 쿨다운을 적용합니다. (Redis)
         - OCR JSON을 압축하여 LLM 호출 토큰을 절감합니다.
         - 등기부 유형을 판별하여 유형별 프롬프트를 구성합니다.
         - OpenAI API로 분석을 요청합니다.
         - LLMReport 레코드를 생성하고 저장합니다.
+        - LLM 호출 단계 실패(RateLimitError/APIError)는 best-effort로 cooldown·rate를 되돌립니다.
+        - 응답 parse(LLMResponseParseException) 및 DB 저장 단계 실패는 quota를 보존합니다 (LLM 호출 비용이 이미 발생).
     """
     nest = await db.get(Nest, nest_id)
     if not nest:
         raise NestNotFoundException()
     if nest.user_id != user_id:
         raise NestPermissionException()
-
-    # 같은 둥지 5분 쿨다운 (Redis) — 분석 유형별로 독립 관리
-    # SET NX EX로 존재 확인과 키 생성을 원자적으로 처리 (TOCTOU 방지)
-    cooldown_key = f"llm:cooldown:nest:{nest_id}:registry"
-    is_new = await redis.set(cooldown_key, 1, nx=True, ex=300)
-    if not is_new:
-        raise LLMCooldownException()
-
-    # 유저당 1시간 10회 rate limit (Redis)
-    # INCR 전에 현재 카운트 확인하여 초과 시 카운트 누수 방지
-    rate_key = f"llm:rate:user:{user_id}"
-    current = await redis.get(rate_key)
-    if current is not None and int(current) >= 10:
-        raise LLMUserRateLimitException()
-
-    count = await redis.incr(rate_key)
-    if count == 1:
-        await redis.expire(rate_key, 3600)
 
     file_result = await db.execute(
         select(File)
@@ -605,6 +625,37 @@ async def analyze_registry_with_llm(
     if not file.ocr_text:
         raise OcrNotReadyException()
 
+    # OCR 준비 여부가 확인된 뒤에만 제한을 소모한다.
+    # 준비 전 방어 요청이 실제 LLM 호출 없이 cooldown/quota를 태우지 않도록 한다.
+    # 또한 rate 검사를 cooldown SET보다 먼저 수행해, quota 초과 사용자가
+    # 호출도 못 한 채 nest의 cooldown을 5분간 잠그는 비대칭을 막는다.
+    rate_key = f"llm:rate:user:{user_id}"
+    current = await redis.get(rate_key)
+    if current is not None and int(current) >= 10:
+        raise LLMUserRateLimitException()
+
+    # 둥지 단위로 5분에 3회까지 허용한다. 첫 INCR에만 EXPIRE를 걸어 슬라이딩이 아닌
+    # 5분 단위 윈도우로 동작시키고, 4회째부터 LLMCooldownException으로 막는다.
+    #
+    # 3회로 정한 이유 — 두 가지 위험 사이의 중간값:
+    #   1) 너무 빡빡하면(예: 1회): JSON 파싱·DB 저장 등 LLM 호출 이후 단계에서
+    #      예기치 않은 오류가 나면 사용자는 결과를 못 받는데도 쿨다운에 5분간 묶여
+    #      재시도조차 못 하는 비대칭이 발생한다.
+    #   2) 너무 느슨하면: 같은 둥지에 대한 악의적·실수성 연속 호출로 OpenAI 비용이
+    #      그대로 누적된다.
+    # 사용자 입장에서 "한두 번 실패해도 곧바로 다시 시도"는 가능하면서, 의도적인
+    # 연속 호출 abuse는 5분 단위로 차단되도록 3회를 선택했다.
+    cooldown_key = f"llm:cooldown:nest:{nest_id}:registry"
+    cooldown_count = await redis.incr(cooldown_key)
+    if cooldown_count == 1:
+        await redis.expire(cooldown_key, 300)
+    if cooldown_count > 3:
+        raise LLMCooldownException()
+
+    count = await redis.incr(rate_key)
+    if count == 1:
+        await redis.expire(rate_key, 3600)
+
     settings = get_settings()
     client = get_llm_client()
     compressed = _compress_ocr_json(file.ocr_text)
@@ -618,9 +669,19 @@ async def analyze_registry_with_llm(
         )
     except openai.RateLimitError as e:
         logger.warning("LLM rate limit exceeded: %s", e)
+        await _rollback_llm_limit(
+            redis,
+            rate_key=rate_key,
+            cooldown_key=cooldown_key,
+        )
         raise LLMRateLimitException()
     except openai.APIError as e:
         logger.error("LLM API error: %s", e)
+        await _rollback_llm_limit(
+            redis,
+            rate_key=rate_key,
+            cooldown_key=cooldown_key,
+        )
         raise LLMAPIException()
 
     try:

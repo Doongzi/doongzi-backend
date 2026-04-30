@@ -73,11 +73,16 @@ class LLMResponseParseException(InternalServerErrorException):
 
 
 class LLMCooldownException(TooManyRequestsException):
-    """같은 둥지에 대해 LLM 분석을 너무 짧은 간격으로 요청한 경우 발생합니다."""
+    """같은 둥지에 대해 LLM 분석을 너무 짧은 간격으로 요청한 경우 발생합니다.
+
+    정상 사용에서는 5분당 3회 한도를 넘길 일이 거의 없고, 메시지로 정확한 임계값을
+    노출하면 공격자에게 rate limit 정책을 그대로 알려주는 꼴이라 detail은 일부러 범용
+    문구로 둔다. 서버 측 정책(5분 윈도우 3회)은 services/llm_service.py 주석을 참고할 것.
+    """
 
     def __init__(
         self,
-        detail: str = "LLM 분석은 5분에 1회만 요청할 수 있습니다. 잠시 후 다시 시도해주세요.",
+        detail: str = "지금은 분석을 시작할 수 없습니다. 잠시 후 다시 시도해 주세요.",
     ):
         super().__init__(detail=detail)
 

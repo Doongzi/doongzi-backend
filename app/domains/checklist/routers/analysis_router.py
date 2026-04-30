@@ -285,7 +285,7 @@ async def analyze_registry_llm(
         NestPermissionException(403): 요청 사용자가 둥지 소유자가 아닌 경우
         FileNotFoundException(404): 해당 둥지의 등기부등본 파일이 없는 경우
         OcrNotReadyException(400): OCR 결과가 아직 준비되지 않은 경우
-        LLMCooldownException(429): 같은 둥지의 동일 문서 유형에 대해 5분 이내 재요청한 경우
+        LLMCooldownException(429): 같은 둥지의 동일 문서 유형에 대해 5분 안에 3회를 초과해 재요청한 경우
         LLMUserRateLimitException(429): 유저의 1시간 요청 횟수(10회) 초과 시
 
     Description:
