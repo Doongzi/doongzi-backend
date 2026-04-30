@@ -19,6 +19,7 @@ from app.domains.checklist.schemas import (
     ManualUploadCompleteRequest,
     ManualUploadPresignData,
     OcrStatusData,
+    RegistryLlmReadinessData,
 )
 from app.domains.checklist.services.issuance_service import (
     get_issuance_status,
@@ -30,6 +31,7 @@ from app.domains.checklist.services.manual_upload_service import (
     complete_manual_upload,
     create_manual_upload_url,
 )
+from app.domains.checklist.services.report_service import get_registry_llm_readiness
 from app.models.analysis import File as FileModel
 from app.models.enums import DocumentTypeEnum, IssuanceTriggeredByEnum, TaskStatusEnum
 from app.models.ocr import OcrTask
@@ -283,7 +285,7 @@ async def analyze_registry_llm(
         NestPermissionException(403): 요청 사용자가 둥지 소유자가 아닌 경우
         FileNotFoundException(404): 해당 둥지의 등기부등본 파일이 없는 경우
         OcrNotReadyException(400): OCR 결과가 아직 준비되지 않은 경우
-        LLMCooldownException(429): 같은 둥지의 동일 문서 유형에 대해 5분 이내 재요청한 경우
+        LLMCooldownException(429): 같은 둥지의 동일 문서 유형에 대해 5분 안에 3회를 초과해 재요청한 경우
         LLMUserRateLimitException(429): 유저의 1시간 요청 횟수(10회) 초과 시
 
     Description:
@@ -298,6 +300,44 @@ async def analyze_registry_llm(
         message="Created",
         data=report,
     )
+
+
+@router.get(
+    "/registry/llm/readiness",
+    response_model=BaseResponse[RegistryLlmReadinessData],
+    status_code=status.HTTP_200_OK,
+)
+async def get_registry_llm_readiness_endpoint(
+    nestId: uuid.UUID,
+    db: AsyncSession = Depends(get_db),
+    user_id: uuid.UUID = Depends(get_current_user_uuid),
+) -> BaseResponse[RegistryLlmReadinessData]:
+    """
+    Input:
+        nestId (uuid.UUID): 분석 준비 상태를 확인할 둥지 ID
+        db (AsyncSession): 비동기 데이터베이스 세션
+        user_id (uuid.UUID): JWT access token에서 추출한 현재 사용자 ID
+
+    Output:
+        BaseResponse[RegistryLlmReadinessData]: 최신 REGISTRY 파일과 OCR/리포트 상태
+
+    Exception:
+        MissingTokenException(401): Authorization 헤더가 없는 경우
+        WrongTokenTypeException(401): refresh token을 전달한 경우
+        InvalidTokenException(401): 토큰이 유효하지 않거나 UUID 형식이 아닌 경우
+        NestNotFoundException(404): 대상 둥지를 찾을 수 없는 경우
+        NestPermissionException(403): 요청 사용자가 둥지 소유자가 아닌 경우
+
+    Description:
+        - LLM 분석 가능 여부를 조회합니다.
+        - 새 OCR 또는 LLM 분석 작업을 생성하지 않습니다.
+    """
+    readiness = await get_registry_llm_readiness(
+        db=db,
+        nest_id=nestId,
+        user_id=user_id,
+    )
+    return BaseResponse(data=readiness)
 
 
 @router.get(
