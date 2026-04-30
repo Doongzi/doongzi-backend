@@ -1,8 +1,6 @@
 import uuid
 from datetime import datetime
-from typing import Any
-
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -110,6 +108,56 @@ class LLMReportData(BaseModel):
     summary: dict[str, Any] | None
     ai_model: str
     created_at: datetime
+
+
+class RegistryLlmReadinessData(BaseModel):
+    """
+    등기부등본 LLM 분석 가능 상태 응답 스키마입니다.
+
+    Description:
+        - GET /nests/{nestId}/analysis/registry/llm/readiness 응답에 사용합니다.
+        - 최신 REGISTRY 파일, OCR 상태, 최신 LLM 리포트 존재 여부를 함께 제공합니다.
+    """
+
+    has_file: bool = Field(..., description="해당 둥지에 REGISTRY 파일이 존재하는지 여부")
+    file_id: uuid.UUID | None = Field(
+        default=None, description="최신 REGISTRY 파일 ID (없으면 null)"
+    )
+    ocr_task_id: uuid.UUID | None = Field(
+        default=None, description="최신 REGISTRY 파일에 연결된 OCR 태스크 ID (없으면 null)"
+    )
+    ocr_status: TaskStatusEnum | None = Field(
+        default=None, description="OCR 태스크 상태 (PENDING/PROCESSING/SUCCESS/FAILED, 없으면 null)"
+    )
+    ocr_error_code: str | None = Field(
+        default=None, description="OCR 실패 시 에러 코드 (FAILED 상태일 때만 채워짐)"
+    )
+    can_analyze: bool = Field(
+        ...,
+        description="LLM 분석을 새로 트리거할 수 있는지 여부 (ocr_text가 준비된 경우 true)",
+    )
+    reason: Literal[
+        "READY",
+        "NO_FILE",
+        "OCR_PENDING",
+        "OCR_FAILED",
+        "NO_OCR_TEXT",
+        "NO_OCR_TASK",
+    ] = Field(
+        ...,
+        description=(
+            "현재 분석 가능 상태의 사유 코드. "
+            "READY=분석 가능, NO_FILE=파일 없음, OCR_PENDING=OCR 진행 중, "
+            "OCR_FAILED=OCR 실패, NO_OCR_TEXT=OCR 완료지만 텍스트 없음, "
+            "NO_OCR_TASK=파일은 있는데 OCR 태스크 미생성"
+        ),
+    )
+    latest_report_id: uuid.UUID | None = Field(
+        default=None, description="최신 LLM 리포트 ID (없으면 null)"
+    )
+    latest_report_created_at: datetime | None = Field(
+        default=None, description="최신 LLM 리포트 생성 시각 (없으면 null)"
+    )
 
 
 class ChecklistStatusData(BaseModel):

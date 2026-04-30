@@ -34,6 +34,13 @@ class FileNotFoundException(NotFoundException):
         super().__init__(detail=detail)
 
 
+class LLMReportNotFoundException(NotFoundException):
+    """대상 LLM 분석 리포트를 찾을 수 없는 경우 발생합니다."""
+
+    def __init__(self, detail: str = "LLM 분석 리포트를 찾을 수 없습니다."):
+        super().__init__(detail=detail)
+
+
 class OcrNotReadyException(BadRequestException):
     """OCR 텍스트가 아직 준비되지 않은 경우 발생합니다."""
 
