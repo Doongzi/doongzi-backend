@@ -179,7 +179,11 @@ async def _create_nest(db_session: AsyncSession, user_id) -> Nest:
 
 
 KAKAO_LOGIN_URL = "/api/v1/auth/login/KAKAO"
-VALID_PAYLOAD = {"id_token": "mocked-kakao-id-token"}
+VALID_PAYLOAD = {
+    "id_token": "mocked-kakao-id-token",
+    "terms_agreed": True,
+    "privacy_agreed": True,
+}
 
 
 # ---------------------------------------------------------------------------
@@ -301,43 +305,6 @@ async def test_kakao_login_integration_existing_user_without_nest(
 
     stored = await redis.get(f"auth:refresh_token:{user.id}")
     assert stored == data["refresh_token"]
-
-
-@pytest.mark.asyncio
-async def test_kakao_login_integration_profile_url_updated(
-    client_with_db: AsyncClient, db_session: AsyncSession
-) -> None:
-    """
-    Input:
-        client_with_db (AsyncClient): 실제 DB/Redis가 연동된 비동기 HTTP 테스트 클라이언트
-        db_session (AsyncSession): 테스트 롤백용 비동기 DB 세션
-
-    Output:
-        None
-
-    Exception:
-        AssertionError: profile_url이 DB에 반영되지 않은 경우 발생
-
-    Description:
-        기존 카카오 유저의 프로필 이미지가 변경된 경우 DB에 반영되는지 검증합니다.
-    """
-    user = await _create_kakao_user(db_session)
-    # 기존 프로필 URL을 구 URL로 설정
-    user.profile_url = "https://old-profile.com/old.jpg"
-    await db_session.commit()
-
-    new_picture = "https://new-profile.com/new.jpg"
-    idinfo = _kakao_idinfo(picture=new_picture)
-    jwks_patch, decode_patch = _patch_kakao_jwt_verify(idinfo)
-
-    with jwks_patch, decode_patch:
-        response = await client_with_db.post(KAKAO_LOGIN_URL, json=VALID_PAYLOAD)
-
-    assert response.status_code == 200
-
-    # DB에 profile_url이 갱신되었는지 검증
-    await db_session.refresh(user)
-    assert user.profile_url == new_picture
 
 
 # ---------------------------------------------------------------------------

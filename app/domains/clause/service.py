@@ -5,46 +5,163 @@
   [analyze_clauses]
   1. nest 존재/권한 검증
   2. 특약 문장별 ClauseTask(PENDING) 생성
-  3. clause.search Celery task 발행 → task_id 반환
+  3. 단일 Celery chain 발행 (전체 문장을 하나의 배치로):
+     clause.search (clause-worker) → backend.clause.batch_process_llm (backend worker)
+     - clause-worker: 전체 task PROCESSING 전환 + worker_id 기록, 배치 RAG 결과 반환
+     - backend worker: 각 task에 대해 LLM 호출, ClauseAnalysis 저장, SUCCESS/FAILED 기록
 
-  [process_clause_task]  ← Celery task 완료 후 backend에서 호출
+  [_call_llm_and_save]  ← backend.clause.batch_process_llm task 내부에서 호출
   4. clause-worker 결과(top-N chunks) 수신
   5. LLM 호출 (독소조항 판정)
-  6. ClauseTask SUCCESS + ClauseAnalysis INSERT
+  6. ClauseAnalysis INSERT
 
   [get_clause_task]
-  7. 상태 조회
+  7. 상태 조회 (단순 DB 조회)
 """
 
 import json
 import logging
 import uuid
-from datetime import UTC, datetime, timedelta
 
 import openai
-from celery.result import AsyncResult
-from app.domains.checklist.llm.client import get_llm_client
+from celery import chain as celery_chain
 from redis.asyncio import Redis
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.core.celery_app import celery_app
-from app.core.config import get_settings  # LLM_MODEL 참조용
+from app.core.config import get_settings
 from app.core.exceptions import InternalServerErrorException
 from app.domains.clause.exceptions import (
     ClauseTaskNotFoundException,
     ClauseUserRateLimitException,
 )
+from app.domains.clause.policy import (
+    normalize_clause_analysis_targets,
+)
 from app.domains.clause.prompts import build_messages
+from app.domains.checklist.factory.item_keys import CONTRACT_ANALYZE
+from app.models.checklist import ChecklistStatus
 from app.domains.nest.exceptions import NestNotFoundException, NestPermissionException
 from app.models.clause import ClauseAnalysis, ClauseTask
-from app.models.enums import ClauseErrorCodeEnum, ClauseStatusEnum, TaskStatusEnum
+from app.models.enums import (
+    ChecklistStatusEnum,
+    ClauseErrorCodeEnum,
+    ClauseStatusEnum,
+    TaskStatusEnum,
+)
 from app.models.nest import Nest
+from app.domains.checklist.llm.client import get_llm_client
 
 logger = logging.getLogger("clause.service")
 
 CLAUSE_SEARCH_TASK = "clause.search"
+CLAUSE_BATCH_PROCESS_LLM_TASK = "backend.clause.batch_process_llm"
+
+
+async def get_latest_clause_tasks_by_input(
+    db: AsyncSession,
+    nest_id: uuid.UUID,
+    clauses: list[str] | None,
+) -> dict[str, ClauseTask]:
+    """저장된 특약 텍스트별 최신 ClauseTask를 조회한다.
+
+    Input:
+        db (AsyncSession): 비동기 DB 세션
+        nest_id (uuid.UUID): 둥지 ID
+        clauses (list[str] | None): 매칭할 정규화된 특약 텍스트 목록
+
+    Output:
+        dict[str, ClauseTask]: input_clause를 key로 하는 최신 task 맵
+
+    Description:
+        Nest.clauses 순서로 응답을 재구성할 수 있도록 DB 조회 결과를 맵으로 반환한다.
+        최신 판정은 created_at DESC, id DESC 순으로 결정한다.
+    """
+    if not clauses:
+        return {}
+
+    ranked = (
+        select(
+            ClauseTask.id.label("task_id"),
+            ClauseTask.input_clause.label("input_clause"),
+            func.row_number()
+            .over(
+                partition_by=[ClauseTask.nest_id, ClauseTask.input_clause],
+                order_by=[ClauseTask.created_at.desc(), ClauseTask.id.desc()],
+            )
+            .label("rn"),
+        )
+        .where(
+            ClauseTask.nest_id == nest_id,
+            ClauseTask.input_clause.in_(clauses),
+        )
+        .subquery()
+    )
+
+    result = await db.execute(
+        select(ClauseTask)
+        .options(selectinload(ClauseTask.analysis))
+        .join(ranked, ClauseTask.id == ranked.c.task_id)
+        .where(ranked.c.rn == 1)
+    )
+    return {task.input_clause: task for task in result.scalars().all()}
+
+
+async def sync_contract_analyze_status(
+    db: AsyncSession,
+    nest_id: uuid.UUID,
+) -> None:
+    """저장된 특약과 최신 분석 task 기준으로 CONTRACT_ANALYZE 상태를 동기화한다.
+
+    Input:
+        db (AsyncSession): 비동기 DB 세션
+        nest_id (uuid.UUID): 동기화할 둥지 ID
+
+    Output:
+        None
+
+    Exception:
+        없음
+
+    Description:
+        - 저장된 특약이 없으면 TODO
+        - 모든 저장 특약의 최신 task가 SUCCESS이면 SUCCESS
+        - 하나라도 task가 없거나 PENDING/PROCESSING/FAILED이면 TODO
+        호출자가 commit을 책임진다.
+    """
+    nest = await db.get(Nest, nest_id)
+    if not nest:
+        return
+
+    checklist_status = await db.scalar(
+        select(ChecklistStatus).where(
+            ChecklistStatus.nest_id == nest_id,
+            ChecklistStatus.item_key == CONTRACT_ANALYZE,
+        )
+    )
+    if checklist_status is None:
+        logger.warning(
+            "CONTRACT_ANALYZE checklist row not found: nest_id=%s",
+            nest_id,
+        )
+        return
+
+    clauses = nest.clauses or []
+    latest_by_clause = await get_latest_clause_tasks_by_input(db, nest_id, clauses)
+    desired_status = ChecklistStatusEnum.TODO
+
+    if clauses and all(
+        (task := latest_by_clause.get(clause)) is not None
+        and task.status == TaskStatusEnum.SUCCESS
+        for clause in clauses
+    ):
+        desired_status = ChecklistStatusEnum.SUCCESS
+
+    if checklist_status.status != desired_status:
+        checklist_status.status = desired_status
+        await db.flush()
 
 
 async def analyze_clauses(
@@ -68,13 +185,26 @@ async def analyze_clauses(
     Exception:
         - NestNotFoundException(404)
         - NestPermissionException(403)
+        - ClauseInvalidInputException(400): 특약이 비어 있거나 저장된 Nest.clauses에 없는 경우
         - ClauseUserRateLimitException(429): 유저의 1시간 요청 횟수(10회) 초과
+
+    Description:
+        - 요청 특약은 `normalize_clause_analysis_targets`에서 정규화하고, 저장된 Nest.clauses의 부분집합인지 검증한다.
+        - FE는 전체 특약 목록을 Nest에 저장한 뒤 새로 분석할 행만 보낼 수 있으므로 analyze 단계에서 Nest.clauses를 덮어쓰지 않는다.
     """
     nest = await db.get(Nest, nest_id)
     if not nest:
         raise NestNotFoundException()
     if nest.user_id != user_id:
         raise NestPermissionException()
+
+    normalized_clauses, normalized_saved_clauses = normalize_clause_analysis_targets(
+        clauses,
+        nest.clauses,
+    )
+    if nest.clauses != normalized_saved_clauses:
+        nest.clauses = normalized_saved_clauses
+        await db.flush()
 
     # 유저당 1시간 10회 rate limit (Redis)
     rate_key = f"clause:rate:user:{user_id}"
@@ -85,118 +215,57 @@ async def analyze_clauses(
         raise ClauseUserRateLimitException()
 
     tasks = []
-    for clause_text in clauses:
+    for idx, clause_text in enumerate(normalized_clauses):
         task = ClauseTask(
             nest_id=nest_id,
             input_clause=clause_text,
             status=TaskStatusEnum.PENDING,
+            clause_index=idx,
         )
         db.add(task)
         tasks.append(task)
 
+    await db.flush()
+    await sync_contract_analyze_status(db, nest_id)
     await db.commit()
     for task in tasks:
         await db.refresh(task)
 
-    # Celery task 발행 (실패한 task는 FAILED로 마킹 후 계속 진행)
-    for task in tasks:
-        try:
-            celery_result = celery_app.send_task(
+    task_ids = [str(task.id) for task in tasks]
+    clause_texts = [task.input_clause for task in tasks]
+
+    # 단일 Celery chain 발행: clause.search(배치) → backend.clause.batch_process_llm
+    try:
+        job = celery_chain(
+            celery_app.signature(
                 CLAUSE_SEARCH_TASK,
-                args=[task.input_clause],
+                args=[task_ids, clause_texts],
                 queue="clause",
-            )
-            task.celery_task_id = celery_result.id
-        except Exception:
+            ),
+            celery_app.signature(
+                CLAUSE_BATCH_PROCESS_LLM_TASK,
+                args=[task_ids],
+            ),
+        )
+        job.apply_async()
+    except Exception:
+        for task in tasks:
             task.status = TaskStatusEnum.FAILED
             task.error_code = ClauseErrorCodeEnum.DISPATCH_FAILED
-            logger.exception("clause dispatch failed: task_id=%s", task.id)
+        await db.flush()
+        await sync_contract_analyze_status(db, nest_id)
+        logger.exception("clause dispatch failed: nest_id=%s", nest_id)
 
     await db.commit()
     return tasks
 
 
-async def poll_and_process(
-    db: AsyncSession,
-    clause_task_id: uuid.UUID,
-) -> ClauseTask:
-    """
-    clause-worker 완료 여부를 확인하고 완료됐으면 LLM 호출 후 결과를 저장.
-
-    Input:
-        - db: 비동기 세션
-        - clause_task_id: 처리할 ClauseTask ID
-
-    Output:
-        - ClauseTask: 최신 상태의 task
-
-    Exception:
-        - ClauseTaskNotFoundException(404)
-        - InternalServerErrorException(500): LLM 호출 또는 저장 실패
-    """
-    task = await db.get(ClauseTask, clause_task_id)
-    if not task:
-        raise ClauseTaskNotFoundException()
-
-    # 이미 완료된 task는 스킵
-    if task.status in (TaskStatusEnum.SUCCESS, TaskStatusEnum.FAILED):
-        return task
-
-    if not task.celery_task_id:
-        return task
-
-    celery_result = AsyncResult(task.celery_task_id, app=celery_app)
-
-    # result_expires(1시간) 이후 Celery 결과가 삭제되면 ready()가 영원히 False를 반환함.
-    # PROCESSING 상태에서 Celery가 PENDING으로 보이고 1시간 이상 경과했으면 만료로 판단.
-    if (
-        celery_result.state == "PENDING"
-        and task.status == TaskStatusEnum.PROCESSING
-        and datetime.now(UTC) - task.updated_at > timedelta(hours=1)
-    ):
-        task.status = TaskStatusEnum.FAILED
-        task.error_code = ClauseErrorCodeEnum.RESULT_EXPIRED
-        await db.commit()
-        logger.warning("clause task stuck (result expired): task_id=%s", task.id)
-        return task
-
-    if not celery_result.ready():
-        task.status = TaskStatusEnum.PROCESSING
-        await db.commit()
-        return task
-
-    if celery_result.failed():
-        task.status = TaskStatusEnum.FAILED
-        task.error_code = ClauseErrorCodeEnum.ANALYSIS_FAILED
-        await db.commit()
-        logger.error("clause worker failed: task_id=%s", task.id)
-        return task
-
-    chunks: list[dict] = celery_result.result or []
-
-    try:
-        await _call_llm_and_save(db, task, chunks)
-    except Exception as exc:
-        task.status = TaskStatusEnum.FAILED
-        task.error_code = ClauseErrorCodeEnum.SAVE_FAILED
-        await db.commit()
-        logger.exception("clause llm/save failed: task_id=%s", task.id)
-        raise InternalServerErrorException(
-            "독소조항 분석 결과 저장에 실패했습니다."
-        ) from exc
-
-    task.status = TaskStatusEnum.SUCCESS
-    await db.commit()
-    await db.refresh(task)
-    return task
-
-
-async def _call_llm_and_save(
+async def call_llm_and_save(
     db: AsyncSession,
     task: ClauseTask,
     chunks: list[dict],
 ) -> ClauseAnalysis:
-    """LLM 호출 후 ClauseAnalysis INSERT"""
+    """LLM 호출 후 ClauseAnalysis INSERT. 커밋은 호출자 책임."""
     settings = get_settings()
     client = get_llm_client()
 
@@ -206,7 +275,6 @@ async def _call_llm_and_save(
         response = await client.chat.completions.create(
             model=settings.LLM_MODEL,
             messages=messages,
-            temperature=0,
             response_format={"type": "json_object"},
         )
     except openai.RateLimitError as exc:

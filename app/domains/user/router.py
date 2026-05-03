@@ -9,6 +9,7 @@ from app.core.schemas import BaseResponse
 from app.core.dependencies import get_current_user_uuid
 from app.db.session import get_db
 from app.domains.user.schemas import (
+    MarketingConsentUpdateRequest,
     NicknameUpdateRequest,
     PasswordUpdateRequest,
     ProfileImagePresignedUrlData,
@@ -18,9 +19,11 @@ from app.domains.user.schemas import (
     WithdrawalRequest,
 )
 from app.domains.user.service import (
+    delete_profile_image,
     generate_profile_image_presigned_url,
     get_user_profile,
     process_withdrawal,
+    update_marketing_consent,
     update_nickname,
     update_password,
     update_profile_image,
@@ -62,6 +65,7 @@ async def get_my_profile(
             profile_url=user.profile_url,
             provider=user.provider,
             created_at=user.created_at,
+            marketing_agreed=user.marketing_agreed,
         )
     )
 
@@ -198,6 +202,65 @@ async def update_my_profile_image(
     await update_profile_image(
         db=db, user_id=user_id, profile_url=payload.profile_url, s3_key=payload.s3_key
     )
+    return BaseResponse()
+
+
+@router.patch(
+    "/me/marketing-consent",
+    response_model=BaseResponse[None],
+    status_code=status.HTTP_200_OK,
+)
+async def update_my_marketing_consent(
+    payload: MarketingConsentUpdateRequest,
+    user_id: uuid.UUID = Depends(get_current_user_uuid),
+    db: AsyncSession = Depends(get_db),
+) -> BaseResponse[None]:
+    """
+    Input:
+        payload (MarketingConsentUpdateRequest): 변경할 마케팅 정보 수신 동의 여부
+        user_id (uuid.UUID): Authorization 헤더 액세스 토큰에서 추출한 유저 UUID
+        db (AsyncSession): 데이터베이스 세션
+    Output:
+        BaseResponse[None]: 마케팅 동의 변경 성공 응답 (data 없음)
+    Exception:
+        MissingTokenException(401): Authorization 헤더가 없는 경우
+        InvalidTokenException(401): 토큰이 유효하지 않은 경우
+        UserNotFoundException(404): DB에서 유저를 찾을 수 없는 경우
+        AlreadyWithdrawnException(400): 탈퇴 처리된 계정인 경우
+    Description:
+        마케팅 정보 수신 동의 여부를 변경합니다. 동의(true) 또는 철회(false) 모두 처리합니다.
+    """
+    await update_marketing_consent(
+        db=db, user_id=user_id, marketing_agreed=payload.marketing_agreed
+    )
+    return BaseResponse()
+
+
+@router.delete(
+    "/me/profile-image",
+    response_model=BaseResponse[None],
+    status_code=status.HTTP_200_OK,
+)
+async def delete_my_profile_image(
+    user_id: uuid.UUID = Depends(get_current_user_uuid),
+    db: AsyncSession = Depends(get_db),
+) -> BaseResponse[None]:
+    """
+    Input:
+        user_id (uuid.UUID): Authorization 헤더 액세스 토큰에서 추출한 유저 UUID
+        db (AsyncSession): 데이터베이스 세션
+    Output:
+        BaseResponse[None]: 프로필 사진 삭제 성공 응답 (data 없음)
+    Exception:
+        MissingTokenException(401): Authorization 헤더가 없는 경우
+        InvalidTokenException(401): 토큰이 유효하지 않은 경우
+        UserNotFoundException(404): DB에서 유저를 찾을 수 없는 경우
+        AlreadyWithdrawnException(400): 탈퇴 처리된 계정인 경우
+    Description:
+        DB의 profile_url을 NULL로 초기화하고 S3 오브젝트를 best-effort로 삭제합니다.
+        이미 기본 이미지 상태(profile_url이 NULL)인 경우 성공으로 반환합니다.
+    """
+    await delete_profile_image(db=db, user_id=user_id)
     return BaseResponse()
 
 

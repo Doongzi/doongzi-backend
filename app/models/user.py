@@ -37,6 +37,15 @@ class User(Base, TimestampMixin):
     )
     social_id: Mapped[str | None] = mapped_column(String(255))
     profile_url: Mapped[str | None] = mapped_column(String(255))
+    terms_agreed: Mapped[bool] = mapped_column(
+        default=False, server_default=text("false")
+    )
+    privacy_agreed: Mapped[bool] = mapped_column(
+        default=False, server_default=text("false")
+    )
+    marketing_agreed: Mapped[bool] = mapped_column(
+        default=False, server_default=text("false")
+    )
 
     # 특정 사용자에 속한 둥지, 이슈 정보 (양방향)
     nests: Mapped[list["Nest"]] = relationship(

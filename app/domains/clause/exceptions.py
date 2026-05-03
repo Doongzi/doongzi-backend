@@ -1,4 +1,15 @@
-from app.core.exceptions import NotFoundException, TooManyRequestsException
+from app.core.exceptions import (
+    BadRequestException,
+    NotFoundException,
+    TooManyRequestsException,
+)
+
+
+class ClauseInvalidInputException(BadRequestException):
+    """특약 분석 입력값이 정책 한도를 벗어난 경우 발생합니다."""
+
+    def __init__(self, detail: str = "특약 입력값이 올바르지 않습니다."):
+        super().__init__(detail)
 
 
 class ClauseTaskNotFoundException(NotFoundException):

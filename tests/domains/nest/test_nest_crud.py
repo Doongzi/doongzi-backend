@@ -86,6 +86,7 @@ class _FakeNest:
         self.exclusive_area = None
         self.is_violation_building = None
         self.memo = "테스트"
+        self.clauses = None
         self.created_at = NOW
         self.updated_at = None
 

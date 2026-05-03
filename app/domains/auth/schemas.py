@@ -45,6 +45,27 @@ class SignUpRequest(BaseModel):
     )
     nickname: str = Field(..., description="사용자 닉네임 (2~20자)")
     birth: date = Field(..., description="YYYY-MM-DD 형식의 생년월일")
+    terms_agreed: bool = Field(..., description="서비스 이용약관 동의 여부 (필수)")
+    privacy_agreed: bool = Field(
+        ..., description="개인정보 수집 및 이용 동의 여부 (필수)"
+    )
+    marketing_agreed: bool = Field(
+        default=False, description="마케팅 정보 수신 동의 여부 (선택)"
+    )
+
+    @field_validator("terms_agreed")
+    @classmethod
+    def _validate_terms_agreed(cls, v: bool) -> bool:
+        if not v:
+            raise ValueError("서비스 이용약관에 동의해야 합니다.")
+        return v
+
+    @field_validator("privacy_agreed")
+    @classmethod
+    def _validate_privacy_agreed(cls, v: bool) -> bool:
+        if not v:
+            raise ValueError("개인정보 수집 및 이용에 동의해야 합니다.")
+        return v
 
     @field_validator("password")
     @classmethod
@@ -62,8 +83,22 @@ class SocialLoginRequest(BaseModel):
     id_token: Optional[str] = Field(
         default=None, description="OIDC ID 토큰 (Google, Kakao)"
     )
-    access_token: Optional[str] = Field(
-        default=None, description="OAuth2.0 액세스 토큰 (Naver)"
+    code: Optional[str] = Field(default=None, description="OAuth2.0 인가 코드 (Naver)")
+    state: Optional[str] = Field(
+        default=None, description="OAuth2.0 state 파라미터 (Naver 토큰 교환 시 필요)"
+    )
+    redirect_uri: Optional[str] = Field(
+        default=None,
+        description="OAuth2.0 redirect_uri (Naver 토큰 교환 시 인가 요청과 동일해야 함)",
+    )
+    terms_agreed: bool = Field(
+        default=False, description="서비스 이용약관 동의 여부 (신규 가입 시 필수)"
+    )
+    privacy_agreed: bool = Field(
+        default=False, description="개인정보 수집 및 이용 동의 여부 (신규 가입 시 필수)"
+    )
+    marketing_agreed: bool = Field(
+        default=False, description="마케팅 정보 수신 동의 여부 (선택)"
     )
 
 
@@ -82,6 +117,7 @@ class LoginData(BaseModel):
         description="액세스 토큰 만료 시간 (초 단위)",
     )
     has_nest: bool = Field(..., description="Nest(집 주소) 등록 여부")
+    is_new_user: bool = Field(default=False, description="신규 가입 여부")
 
 
 # JWT 재발급

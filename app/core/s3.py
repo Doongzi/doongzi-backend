@@ -28,6 +28,22 @@ PRESIGNED_UPLOAD_EXPIRY = (
     60 * 10
 )  # pre-signed 업로드 URL 유효 시간: 10분 (put_object용)
 
+# head_object가 404로 응답할 때 ClientError.response["Error"]["Code"]에 들어올 수 있는 값.
+# AWS/boto3 버전에 따라 "404", "NotFound", "NoSuchKey" 셋 중 하나로 내려옴.
+_NOT_FOUND_ERROR_CODES = {"404", "NotFound", "NoSuchKey"}
+
+
+class S3ObjectNotFoundError(Exception):
+    """S3 오브젝트가 존재하지 않을 때 발생합니다 (HeadObject 404 / NoSuchKey).
+
+    업로드 없이 complete API를 호출한 경우처럼, 서버 오류가 아닌 클라이언트 오류로
+    변환되어야 하는 상황을 구분하기 위해 일반 RuntimeError와 분리한다.
+    """
+
+    def __init__(self, s3_key: str):
+        self.s3_key = s3_key
+        super().__init__(f"S3 오브젝트를 찾을 수 없습니다: {s3_key}")
+
 
 def _get_client() -> BaseClient:
     """
@@ -220,3 +236,110 @@ def generate_presigned_upload_url(
     except (BotoCoreError, ClientError) as e:
         logger.error("pre-signed 업로드 URL 생성 실패: %s → %s", s3_key, e)
         raise RuntimeError(f"pre-signed 업로드 URL 생성 실패: {e}") from e
+
+
+def head_object(s3_key: str) -> dict:
+    """
+    S3 오브젝트의 메타데이터를 조회합니다.
+
+    Input:
+        s3_key (str): 조회 대상 S3 오브젝트 키
+
+    Output:
+        dict: boto3 head_object 응답 (ContentLength, ContentType 등 포함)
+
+    Exception:
+        S3ObjectNotFoundError: 오브젝트가 존재하지 않는 경우(404/NoSuchKey). 클라이언트
+            오류로 변환되어야 하는 상황이므로 RuntimeError와 분리된 전용 예외를 사용한다.
+        RuntimeError: 그 외 AWS 오류(권한, 네트워크 등).
+
+    Description:
+        - 수동 업로드 complete 단계에서 실제 업로드된 파일의 크기·Content-Type을
+          재확인하는 용도로 사용합니다.
+        - 클라이언트 선언값을 신뢰하지 않고 S3가 저장한 실제 메타데이터를 본다.
+    """
+    settings = get_settings()
+    client = _get_client()
+
+    try:
+        return client.head_object(Bucket=settings.S3_BUCKET_NAME, Key=s3_key)
+    except ClientError as e:
+        code = e.response.get("Error", {}).get("Code", "")
+        if code in _NOT_FOUND_ERROR_CODES:
+            raise S3ObjectNotFoundError(s3_key) from e
+        logger.error("S3 head_object 실패: %s → %s", s3_key, e)
+        raise RuntimeError(f"S3 head_object 실패: {e}") from e
+    except BotoCoreError as e:
+        logger.error("S3 head_object 실패: %s → %s", s3_key, e)
+        raise RuntimeError(f"S3 head_object 실패: {e}") from e
+
+
+def get_object_range(s3_key: str, num_bytes: int) -> bytes:
+    """
+    S3 오브젝트의 앞 num_bytes 바이트만 Range GET으로 읽어 옵니다.
+
+    Input:
+        s3_key (str): 대상 S3 오브젝트 키
+        num_bytes (int): 읽어올 앞부분 바이트 수 (>=1)
+
+    Output:
+        bytes: 오브젝트의 앞 num_bytes 바이트 (실제 크기가 더 작으면 전체)
+
+    Exception:
+        RuntimeError: 오브젝트가 없거나 호출/스트림 읽기 실패 시 발생.
+
+    Description:
+        - 수동 업로드 complete 단계에서 PDF 매직바이트(`%PDF-`) 검증용.
+        - 전체 파일을 다운로드하지 않고 Range 헤더로 앞부분만 전송받아 비용/지연을 최소화.
+    """
+    settings = get_settings()
+    client = _get_client()
+
+    try:
+        response = client.get_object(
+            Bucket=settings.S3_BUCKET_NAME,
+            Key=s3_key,
+            Range=f"bytes=0-{num_bytes - 1}",
+        )
+        return response["Body"].read()
+    except (BotoCoreError, ClientError) as e:
+        logger.error("S3 get_object (range) 실패: %s → %s", s3_key, e)
+        raise RuntimeError(f"S3 get_object (range) 실패: {e}") from e
+
+
+def set_content_disposition_attachment(s3_key: str, filename: str) -> None:
+    """
+    S3 오브젝트의 Content-Disposition 메타데이터를 attachment로 재기록합니다.
+
+    Input:
+        s3_key (str): 대상 S3 오브젝트 키
+        filename (str): 다운로드 시 제안할 파일명 (예: "ledger.pdf")
+
+    Output:
+        None
+
+    Exception:
+        RuntimeError: 메타데이터 갱신 실패 시 발생.
+
+    Description:
+        - 수동 업로드된 PDF를 브라우저에서 인라인 렌더링하지 않고 항상 다운로드되도록 강제합니다.
+          (악성 PDF의 브라우저 내 JS 실행 등 방어)
+        - S3는 기존 오브젝트의 메타데이터만 변경할 수 없으므로 CopyObject self-copy로
+          Content-Disposition·ContentType을 재작성합니다.
+    """
+    settings = get_settings()
+    client = _get_client()
+
+    try:
+        client.copy_object(
+            Bucket=settings.S3_BUCKET_NAME,
+            Key=s3_key,
+            CopySource={"Bucket": settings.S3_BUCKET_NAME, "Key": s3_key},
+            ContentType="application/pdf",
+            ContentDisposition=f'attachment; filename="{filename}"',
+            MetadataDirective="REPLACE",
+        )
+        logger.info("Content-Disposition 재기록 완료: %s (%s)", s3_key, filename)
+    except (BotoCoreError, ClientError) as e:
+        logger.error("Content-Disposition 재기록 실패: %s → %s", s3_key, e)
+        raise RuntimeError(f"Content-Disposition 재기록 실패: {e}") from e

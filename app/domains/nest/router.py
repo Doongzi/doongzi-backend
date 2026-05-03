@@ -11,6 +11,8 @@ from app.domains.nest.schemas import (
     NestAddressValidationRequest,
     NestCreateRequest,
     NestData,
+    NestResolveAreaRequest,
+    NestResolveAreaResponse,
     NestUpdateRequest,
 )
 from app.domains.nest.service import (
@@ -18,6 +20,7 @@ from app.domains.nest.service import (
     delete_nest,
     get_nest,
     get_nests,
+    resolve_nest_exclusive_area,
     update_nest,
     validate_nest_address,
 )
@@ -182,6 +185,48 @@ async def update_nest_endpoint(
         인증된 사용자가 소유한 둥지의 정보를 수정합니다.
     """
     data = await update_nest(db, nest_id, user_id, payload)
+    return BaseResponse(data=data)
+
+
+@router.post(
+    "/{nest_id}/resolve-area",
+    response_model=BaseResponse[NestResolveAreaResponse],
+    status_code=status.HTTP_200_OK,
+)
+async def resolve_nest_area_endpoint(
+    nest_id: uuid.UUID,
+    payload: NestResolveAreaRequest,
+    user_id: uuid.UUID = Depends(get_current_user_uuid),
+    db: AsyncSession = Depends(get_db),
+) -> BaseResponse[NestResolveAreaResponse]:
+    """
+    Input:
+        - nest_id (uuid.UUID): 대상 둥지 ID (경로 파라미터)
+        - payload (NestResolveAreaRequest): picker 선택 dongNm (최초 호출은 selectedDong=null)
+        - user_id (uuid.UUID): Authorization 헤더 액세스 토큰에서 추출한 유저 UUID
+        - db (AsyncSession): 데이터베이스 세션
+
+    Output:
+        BaseResponse[NestResolveAreaResponse]: 확정 면적 또는 재선택 후보
+
+    Exception:
+        MissingTokenException(401): Authorization 헤더가 없는 경우
+        InvalidTokenException(401): 토큰이 유효하지 않은 경우
+        NestNotFoundException(404): 둥지가 존재하지 않는 경우
+        NestPermissionException(403): 소유권이 없는 경우
+
+    Description:
+        상세 페이지에서 "전용면적 확인하기" 버튼으로 호출. JUSO 재조회 후
+        건축물대장 전유공용면적 API 로 면적을 시도하고, 복수 동 ambiguity 가 있으면
+        dong_candidates 를 돌려준다. 확정 시 nest.exclusive_area 가 갱신되며,
+        selected_dong 이 주어진 확정 케이스는 nest.address_detail 도 함께 갱신된다.
+    """
+    data = await resolve_nest_exclusive_area(
+        db=db,
+        nest_id=nest_id,
+        user_id=user_id,
+        selected_dong=payload.selected_dong,
+    )
     return BaseResponse(data=data)
 
 

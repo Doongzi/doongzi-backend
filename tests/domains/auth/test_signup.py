@@ -67,6 +67,8 @@ VALID_PAYLOAD = {
     "password": "password123!",
     "nickname": "테스트유저",
     "birth": _adult_birth(),
+    "terms_agreed": True,
+    "privacy_agreed": True,
 }
 
 
@@ -441,3 +443,60 @@ async def test_signup_invalid_nickname_length(client: AsyncClient) -> None:
         response_data = response.json()
         assert response_data["status"] == 422
         assert response_data["data"][0]["field"] == "nickname"
+
+
+# ---------------------------------------------------------------------------
+# 약관 동의 검증
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_signup_terms_not_agreed(client: AsyncClient) -> None:
+    """
+    Input:
+        client (AsyncClient): 비동기 HTTP 테스트 클라이언트
+
+    Output:
+        None
+
+    Exception:
+        AssertionError: 응답 코드가 422가 아니거나 에러 필드가 terms_agreed가 아닐 경우 발생
+
+    Description:
+        서비스 이용약관 미동의(terms_agreed=False) 상태로 회원가입 요청 시
+        422 Unprocessable Content와 함께 terms_agreed 필드 에러가 반환되는지 검증합니다.
+    """
+    payload = {**VALID_PAYLOAD, "terms_agreed": False}
+    response = await client.post("/api/v1/auth/signup", json=payload)
+
+    assert response.status_code == status.HTTP_422_UNPROCESSABLE_CONTENT
+
+    response_data = response.json()
+    assert response_data["status"] == 422
+    assert response_data["data"][0]["field"] == "terms_agreed"
+
+
+@pytest.mark.asyncio
+async def test_signup_privacy_not_agreed(client: AsyncClient) -> None:
+    """
+    Input:
+        client (AsyncClient): 비동기 HTTP 테스트 클라이언트
+
+    Output:
+        None
+
+    Exception:
+        AssertionError: 응답 코드가 422가 아니거나 에러 필드가 privacy_agreed가 아닐 경우 발생
+
+    Description:
+        개인정보 수집 및 이용 미동의(privacy_agreed=False) 상태로 회원가입 요청 시
+        422 Unprocessable Content와 함께 privacy_agreed 필드 에러가 반환되는지 검증합니다.
+    """
+    payload = {**VALID_PAYLOAD, "privacy_agreed": False}
+    response = await client.post("/api/v1/auth/signup", json=payload)
+
+    assert response.status_code == status.HTTP_422_UNPROCESSABLE_CONTENT
+
+    response_data = response.json()
+    assert response_data["status"] == 422
+    assert response_data["data"][0]["field"] == "privacy_agreed"

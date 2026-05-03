@@ -1,10 +1,14 @@
+from __future__ import annotations
+
 import uuid
 from datetime import datetime
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from app.domains.clause.schemas import ClauseAnalysisData
 from app.models.enums import (
+    ClauseErrorCodeEnum,
     ContractTypeEnum,
     PropertyTypeEnum,
     TaskStatusEnum,
@@ -96,6 +100,24 @@ class NestAddressValidationData(BaseModel):
         default=None,
         description="전용면적 (㎡). 건축물대장 전유공용면적 API 조회 결과",
     )
+    dong_candidates: list[str] = Field(
+        default_factory=list,
+        description=(
+            "복수 동에 동일 호수가 존재하여 사용자 재선택이 필요한 후보 동 목록. "
+            "비어있지 않으면 프론트는 이 목록을 드롭다운으로 제시하고, "
+            "선택된 동을 address_detail에 포함해 재요청해야 한다. "
+            "빈 리스트면 재선택 불필요."
+        ),
+    )
+    matched_dong: str | None = Field(
+        default=None,
+        description=(
+            "호 매칭이 단일 건이었던 경우 해당 item의 dongNm 원본값. "
+            "사용자가 dong 없이 호만 입력해도 서버가 단일 동을 식별한 케이스에 "
+            "값이 채워지며, 프론트는 이를 address_detail에 자동 반영해 "
+            "후속 IROS 발급이 동일 동 정보를 사용하도록 한다."
+        ),
+    )
 
 
 class NestCreateRequest(BaseModel):
@@ -124,7 +146,7 @@ class NestCreateRequest(BaseModel):
 
 
 class NestUpdateRequest(BaseModel):
-    """둥지 수정 요청. name·memo만 변경 가능. None 필드는 변경 없음."""
+    """둥지 수정 요청. name·memo·exclusive_area·clauses를 변경할 수 있다."""
 
     model_config = ConfigDict(str_strip_whitespace=True, extra="ignore")
 
@@ -132,6 +154,76 @@ class NestUpdateRequest(BaseModel):
         default=None, min_length=1, max_length=100, description="둥지 이름"
     )
     memo: str | None = Field(default=None, description="메모")
+    exclusive_area: float | None = Field(
+        default=None,
+        gt=0,
+        description=(
+            "전용면적 (㎡). 상세 페이지 수동 입력 PATCH 경로용. "
+            "None 필드는 변경 없음 — model_dump(exclude_unset=True) 로 분기되므로 "
+            "값을 보내지 않으면 기존 값이 유지된다."
+        ),
+    )
+    clauses: list[str] | None = Field(
+        default=None,
+        description=(
+            "저장할 특약 텍스트 배열. 키를 보내지 않으면 변경 없음, null이면 NULL 저장, "
+            "[]이면 빈 배열 저장."
+        ),
+    )
+
+
+class NestResolveAreaRequest(BaseModel):
+    """상세 페이지에서 전용면적 재조회 요청. picker 선택 dong 을 힌트로 전달."""
+
+    model_config = ConfigDict(
+        populate_by_name=True, extra="ignore", str_strip_whitespace=True
+    )
+
+    selected_dong: str | None = Field(
+        default=None,
+        alias="selectedDong",
+        max_length=100,
+        description=(
+            "사용자가 candidates 에서 선택한 ledger 동 이름 (면적 계산 힌트). "
+            "최초 호출에는 None, picker 응답 후 재호출에는 dongNm 원본값. "
+            "address_detail(VARCHAR(255)) 에 연결되는 경로이므로 100자 상한."
+        ),
+    )
+
+
+class NestResolveAreaResponse(BaseModel):
+    """전용면적 재조회 응답. validate-address 의 area 관련 부분집합."""
+
+    exclusive_area: float | None = Field(
+        default=None,
+        description="전용면적 (㎡). None 이면 자동 확정 실패 — 프론트는 candidates 또는 수동 입력 분기.",
+    )
+    dong_candidates: list[str] = Field(
+        default_factory=list,
+        description=(
+            "복수 동에 동일 호수가 존재해 사용자 재선택이 필요한 후보 동 목록. "
+            "비어있지 않으면 프론트는 picker 모달을 띄우고 selected_dong 으로 재호출해야 한다."
+        ),
+    )
+    matched_dong: str | None = Field(
+        default=None,
+        description=(
+            "호가 단일 매칭된 경우 해당 item의 dongNm 원본값. "
+            "수동 확인 버튼(예: 상세 페이지)에서 사용자가 dong 없이 호만 입력했어도 "
+            "서버가 단일 동을 식별한 케이스에 값이 채워지며, "
+            "프론트는 이를 address_detail에 반영해 동일 동 정보로 후속 발급을 진행한다."
+        ),
+    )
+
+
+class ClauseLatestResultData(BaseModel):
+    """Nest 상세 응답에서 저장된 특약별 최신 분석 task 상태를 표현한다."""
+
+    input_clause: str
+    task_id: uuid.UUID | None = None
+    status: TaskStatusEnum | None = None
+    error_code: ClauseErrorCodeEnum | None = None
+    analysis: ClauseAnalysisData | None = None
 
 
 class NestData(BaseModel):
@@ -153,10 +245,19 @@ class NestData(BaseModel):
     created_at: datetime
     updated_at: datetime | None
 
-    # 최신 발급 상태 (목록/상세 공통)
+    # 최신 발급 상태 (목록/상세 공통) — 가장 최근 IssuanceTask의 status
     latest_registry_status: TaskStatusEnum | None = None
     latest_ledger_status: TaskStatusEnum | None = None
 
-    # 파일 URL (상세 전용 — 목록에서는 None)
+    # 성공 파일 보유 여부 (목록/상세 공통) — 가장 최근 SUCCESS IssuanceTask + file_id 존재 여부.
+    # 최신 task가 FAILED/PROCESSING이어도 과거 성공 파일이 있으면 True.
+    has_registry_file: bool = False
+    has_ledger_file: bool = False
+
+    # 파일 URL (상세 전용 — 목록에서는 None) — 가장 최근 SUCCESS 파일의 presigned URL.
     latest_registry_file_url: str | None = None
     latest_ledger_file_url: str | None = None
+
+    # 특약 저장/복원 데이터. latest_clause_results는 상세/수정 응답에서만 채운다.
+    clauses: list[str] | None = None
+    latest_clause_results: list[ClauseLatestResultData] = Field(default_factory=list)

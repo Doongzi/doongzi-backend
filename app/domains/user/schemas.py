@@ -73,6 +73,12 @@ class UserProfileData(BaseModel):
         ..., description="가입 방식 (LOCAL, GOOGLE, KAKAO, NAVER)"
     )
     created_at: datetime = Field(..., description="가입일시")
+    marketing_agreed: bool = Field(..., description="마케팅 정보 수신 동의 여부")
+
+
+# 마케팅 동의 변경
+class MarketingConsentUpdateRequest(BaseModel):
+    marketing_agreed: bool = Field(..., description="변경할 마케팅 정보 수신 동의 여부")
 
 
 # 회원 탈퇴

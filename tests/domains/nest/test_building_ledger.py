@@ -23,6 +23,7 @@ from app.domains.nest.utils.building_ledger import (
     REASON_TITLE_SINGLE_MATCH,
     _match_exclusive_use_items,
     _normalize_dong_ho,
+    _normalize_ho_nm,
     _normalize_road_address,
     build_ledger_address_params,
     extract_floor_no_from_validated_address,
@@ -759,6 +760,28 @@ def _make_exclusive_use_item(
     }
 
 
+class TestNormalizeHoNm:
+    @pytest.mark.parametrize(
+        ("raw", "expected"),
+        [
+            ("1406", "1406"),
+            ("1406호", "1406"),
+            ("아파트 1406", "1406"),
+            ("오피스텔 905", "905"),
+            ("상가 B128", "B128"),
+            ("9층 903호", "903"),
+            ("상가1층 110호", "110"),
+            ("지하101", "B101"),
+            ("비01", "B01"),
+            ("비상계단", "비상계단"),  # 숫자 lookahead로 overreach 방지
+            ("", ""),
+            ("  301호  ", "301"),
+        ],
+    )
+    def test_extended_normalizer(self, raw: str, expected: str):
+        assert _normalize_ho_nm(raw) == expected
+
+
 class TestMatchExclusiveUseItems:
     def test_filters_exclusive_only(self):
         """exposPubuseGbCd=="1"(전유부)만 매칭한다."""
@@ -766,42 +789,89 @@ class TestMatchExclusiveUseItems:
             _make_exclusive_use_item(ho_nm="301", gb_cd="1", area=15.28),
             _make_exclusive_use_item(ho_nm="301", gb_cd="2", area=14.50),
         ]
-        matched = _match_exclusive_use_items(items, dong_nm=None, ho_nm="301")
-        assert len(matched) == 1
-        assert matched[0]["area"] == 15.28
+        result = _match_exclusive_use_items(items, dong_nm=None, ho_nm="301")
+        assert len(result.matched) == 1
+        assert result.matched[0]["area"] == 15.28
+        assert result.dong_candidates == []
 
     def test_ho_normalized_matching(self):
         """'403호' vs '403' 정규화 매칭."""
         items = [_make_exclusive_use_item(ho_nm="403호", area=16.72)]
-        matched = _match_exclusive_use_items(items, dong_nm=None, ho_nm="403")
-        assert len(matched) == 1
+        result = _match_exclusive_use_items(items, dong_nm=None, ho_nm="403")
+        assert len(result.matched) == 1
 
-    def test_dong_filtering(self):
-        """동 명칭이 있으면 추가 필터링한다."""
+    def test_ho_noisy_prefix_matching(self):
+        """용도/층 접두가 붙은 hoNm도 정규화로 매칭된다 (D 시나리오)."""
+        items = [
+            _make_exclusive_use_item(ho_nm="아파트 1406", area=84.5),
+            _make_exclusive_use_item(ho_nm="9층 903호", area=59.2),
+        ]
+        r1 = _match_exclusive_use_items(items, dong_nm=None, ho_nm="1406")
+        assert len(r1.matched) == 1
+        assert r1.matched[0]["area"] == 84.5
+        r2 = _match_exclusive_use_items(items, dong_nm=None, ho_nm="903")
+        assert len(r2.matched) == 1
+        assert r2.matched[0]["area"] == 59.2
+
+    def test_dong_filtering_single_result(self):
+        """복수 매칭 + 정확한 동으로 1건 좁혀지면 진행."""
         items = [
             _make_exclusive_use_item(ho_nm="301", dong_nm="101동", area=15.28),
             _make_exclusive_use_item(ho_nm="301", dong_nm="102동", area=16.00),
         ]
-        matched = _match_exclusive_use_items(items, dong_nm="101", ho_nm="301")
-        assert len(matched) == 1
-        assert matched[0]["area"] == 15.28
+        result = _match_exclusive_use_items(items, dong_nm="101", ho_nm="301")
+        assert len(result.matched) == 1
+        assert result.matched[0]["area"] == 15.28
+        assert result.dong_candidates == []
 
-    def test_dong_filter_no_match_keeps_ho_results(self):
-        """동 필터 매칭 실패 시 호수만 매칭된 결과를 유지한다."""
+    def test_multi_match_without_dong_returns_candidates(self):
+        """복수 매칭 + dong_nm 없음 → candidates 반환, matched 비어있음."""
+        items = [
+            _make_exclusive_use_item(ho_nm="101", dong_nm="현대그린아파트", area=59.3),
+            _make_exclusive_use_item(ho_nm="101", dong_nm="상가동", area=24.1),
+        ]
+        result = _match_exclusive_use_items(items, dong_nm=None, ho_nm="101호")
+        assert result.matched == []
+        assert result.dong_candidates == ["현대그린아파트", "상가동"]
+
+    def test_multi_match_with_wrong_dong_returns_candidates(self):
+        """복수 매칭 + 틀린 dong_nm → candidates 반환 (기존 fallback 폐기)."""
         items = [
             _make_exclusive_use_item(ho_nm="301", dong_nm="101동", area=15.28),
+            _make_exclusive_use_item(ho_nm="301", dong_nm="102동", area=16.00),
         ]
-        matched = _match_exclusive_use_items(items, dong_nm="999", ho_nm="301")
-        assert len(matched) == 1
+        result = _match_exclusive_use_items(items, dong_nm="999", ho_nm="301")
+        assert result.matched == []
+        assert result.dong_candidates == ["101동", "102동"]
+
+    def test_candidates_deduplicate_and_skip_empty(self):
+        """candidates는 distinct이고 빈 dongNm은 제외된다."""
+        items = [
+            _make_exclusive_use_item(ho_nm="101", dong_nm="A동"),
+            _make_exclusive_use_item(ho_nm="101", dong_nm="A동"),
+            _make_exclusive_use_item(ho_nm="101", dong_nm=""),
+            _make_exclusive_use_item(ho_nm="101", dong_nm="B동"),
+        ]
+        result = _match_exclusive_use_items(items, dong_nm=None, ho_nm="101")
+        assert result.matched == []
+        assert result.dong_candidates == ["A동", "B동"]
 
     def test_no_ho_returns_all_exclusive(self):
-        """호수가 None이면 전유부 전체가 매칭된다."""
+        """호수가 None이면 전유부 전체가 matched로 반환된다 (ambiguity 판정 제외)."""
         items = [
             _make_exclusive_use_item(ho_nm="301", area=15.28),
             _make_exclusive_use_item(ho_nm="302", area=16.00),
         ]
-        matched = _match_exclusive_use_items(items, dong_nm=None, ho_nm=None)
-        assert len(matched) == 2
+        result = _match_exclusive_use_items(items, dong_nm=None, ho_nm=None)
+        assert len(result.matched) == 2
+        assert result.dong_candidates == []
+
+    def test_no_match_returns_empty(self):
+        """호수 매칭 0건 → matched=[], candidates=[]."""
+        items = [_make_exclusive_use_item(ho_nm="999", area=20.0)]
+        result = _match_exclusive_use_items(items, dong_nm=None, ho_nm="301")
+        assert result.matched == []
+        assert result.dong_candidates == []
 
 
 # ===========================================================================
@@ -866,13 +936,35 @@ class TestFetchExclusiveArea:
         result = await fetch_exclusive_area(
             _DEFAULT_ADDR_PARAMS, client, "key", dong_nm=None, ho_nm="301"
         )
-        assert result == 15.28
+        assert result.area == 15.28
+        assert result.dong_candidates == []
 
     @pytest.mark.asyncio
-    async def test_dong_param_passed_ho_not_passed_to_api(self):
-        """dongNm은 정규화되어 API에 전달되고, hoNm은 전달되지 않는다."""
+    async def test_single_match_returns_matched_dong(self):
+        """dong 미입력 + 호 단일 매칭 → matched_dong 에 item의 dongNm 원본값."""
         items = [
-            _make_exclusive_use_item(dong_nm="A", ho_nm="301", area=15.28, gb_cd="1"),
+            _make_exclusive_use_item(
+                dong_nm="가동", ho_nm="202", area=43.06, gb_cd="1"
+            ),
+            _make_exclusive_use_item(
+                dong_nm="가동", ho_nm="301", area=59.30, gb_cd="1"
+            ),
+        ]
+        resp = _make_mock_http_response(_wrap_exclusive_use_response(items))
+        client = _make_mock_http_client(resp)
+
+        result = await fetch_exclusive_area(
+            _DEFAULT_ADDR_PARAMS, client, "key", dong_nm=None, ho_nm="202호"
+        )
+        assert result.area == 43.06
+        assert result.dong_candidates == []
+        assert result.matched_dong == "가동"
+
+    @pytest.mark.asyncio
+    async def test_dong_and_ho_not_passed_to_api(self):
+        """dongNm도 hoNm도 서버에 보내지 않고 클라이언트에서 매칭한다."""
+        items = [
+            _make_exclusive_use_item(dong_nm="A동", ho_nm="301", area=15.28, gb_cd="1"),
         ]
         resp = _make_mock_http_response(_wrap_exclusive_use_response(items))
         client = _make_mock_http_client(resp)
@@ -880,28 +972,44 @@ class TestFetchExclusiveArea:
         result = await fetch_exclusive_area(
             _DEFAULT_ADDR_PARAMS, client, "key", dong_nm="A동", ho_nm="301호"
         )
-        assert result == 15.28
+        assert result.area == 15.28
 
-        # dongNm은 정규화되어 전달, hoNm은 서버에 보내지 않음
         call_kwargs = client.get.call_args
         params = call_kwargs.kwargs.get("params") or call_kwargs[1].get("params")
-        assert params["dongNm"] == "A"
+        assert "dongNm" not in params
         assert "hoNm" not in params
 
     @pytest.mark.asyncio
-    async def test_no_ho_returns_none(self):
-        """ho_nm이 None이면 즉시 None 반환."""
+    async def test_needs_dong_selection(self):
+        """복수 동에 동일 호 존재 → area=None + dong_candidates."""
+        items = [
+            _make_exclusive_use_item(dong_nm="현대그린아파트", ho_nm="101", area=59.3),
+            _make_exclusive_use_item(dong_nm="상가동", ho_nm="101", area=24.1),
+        ]
+        resp = _make_mock_http_response(_wrap_exclusive_use_response(items))
+        client = _make_mock_http_client(resp)
+
+        result = await fetch_exclusive_area(
+            _DEFAULT_ADDR_PARAMS, client, "key", dong_nm=None, ho_nm="101호"
+        )
+        assert result.area is None
+        assert result.dong_candidates == ["현대그린아파트", "상가동"]
+
+    @pytest.mark.asyncio
+    async def test_no_ho_returns_empty_result(self):
+        """ho_nm이 None이면 API 호출 없이 빈 결과."""
         client = MagicMock()
         client.get = AsyncMock()
         result = await fetch_exclusive_area(
             _DEFAULT_ADDR_PARAMS, client, "key", dong_nm=None, ho_nm=None
         )
-        assert result is None
+        assert result.area is None
+        assert result.dong_candidates == []
         client.get.assert_not_called()
 
     @pytest.mark.asyncio
-    async def test_no_match_returns_none(self):
-        """매칭되는 호수가 없으면 None."""
+    async def test_no_match_returns_empty_result(self):
+        """매칭되는 호수가 없으면 area=None, candidates=[]."""
         items = [_make_exclusive_use_item(ho_nm="999", area=20.0)]
         resp = _make_mock_http_response(_wrap_exclusive_use_response(items))
         client = _make_mock_http_client(resp)
@@ -909,22 +1017,24 @@ class TestFetchExclusiveArea:
         result = await fetch_exclusive_area(
             _DEFAULT_ADDR_PARAMS, client, "key", dong_nm=None, ho_nm="301"
         )
-        assert result is None
+        assert result.area is None
+        assert result.dong_candidates == []
 
     @pytest.mark.asyncio
-    async def test_api_failure_returns_none(self):
-        """API 호출 실패 시 None 반환 (예외 전파하지 않음)."""
+    async def test_api_failure_returns_empty_result(self):
+        """API 호출 실패 시 예외 전파하지 않고 빈 결과 반환."""
         client = MagicMock()
         client.get = AsyncMock(side_effect=httpx.HTTPError("connection failed"))
 
         result = await fetch_exclusive_area(
             _DEFAULT_ADDR_PARAMS, client, "key", dong_nm=None, ho_nm="301"
         )
-        assert result is None
+        assert result.area is None
+        assert result.dong_candidates == []
 
     @pytest.mark.asyncio
-    async def test_empty_response_returns_none(self):
-        """응답에 항목이 없으면 None."""
+    async def test_empty_response_returns_empty_result(self):
+        """응답에 항목이 없으면 area=None, candidates=[]."""
         resp = _make_mock_http_response(
             {
                 "response": {
@@ -938,7 +1048,8 @@ class TestFetchExclusiveArea:
         result = await fetch_exclusive_area(
             _DEFAULT_ADDR_PARAMS, client, "key", dong_nm=None, ho_nm="301"
         )
-        assert result is None
+        assert result.area is None
+        assert result.dong_candidates == []
 
 
 # ===========================================================================

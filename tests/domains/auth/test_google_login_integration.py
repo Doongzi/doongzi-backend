@@ -142,7 +142,11 @@ async def _create_nest(db_session: AsyncSession, user_id) -> Nest:
 
 
 GOOGLE_LOGIN_URL = "/api/v1/auth/login/GOOGLE"
-VALID_PAYLOAD = {"id_token": "mocked-google-id-token"}
+VALID_PAYLOAD = {
+    "id_token": "mocked-google-id-token",
+    "terms_agreed": True,
+    "privacy_agreed": True,
+}
 
 
 # ---------------------------------------------------------------------------

@@ -152,7 +152,11 @@ def _redis_override():
     return _override, mock_redis
 
 
-VALID_PAYLOAD = {"id_token": "valid-google-id-token"}
+VALID_PAYLOAD = {
+    "id_token": "valid-google-id-token",
+    "terms_agreed": True,
+    "privacy_agreed": True,
+}
 GOOGLE_LOGIN_URL = "/api/v1/auth/login/GOOGLE"
 
 

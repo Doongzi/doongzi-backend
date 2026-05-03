@@ -90,21 +90,12 @@ class Settings(BaseSettings):
     # [시세조회 로직 - 도로명주소 좌표제공 API]
     COORD_API_KEY: str = ""
 
-    # [등본 발급 자동화]
-    IROS_PHONE_NUMBER: str
-    IROS_TEMPORARY_PASSWORD: str
-    PAYMENT_CODE_1: str
-    PAYMENT_CODE_2: str
-    PREPAYMENT_PASSWORD: str
-
-    # [건축물대장 발급 자동화]
+    # [건축물대장 발급 자동화 - nest 주소 검증에서 사용]
     BUILDING_REGISTER_SERVICE_KEY: str
-    EAIS_ID: str
-    EAIS_PASSWORD: str
 
     # [LLM - OpenAI API]
     OPENAI_API_KEY: str
-    LLM_MODEL: str = "gpt-5.2-mini"
+    LLM_MODEL: str = "gpt-5-mini"
 
     # [CORS]
     ALL_CORS_ORIGINS: str | list[str] = []

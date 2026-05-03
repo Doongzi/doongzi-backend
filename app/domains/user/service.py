@@ -214,6 +214,72 @@ async def update_profile_image(
             )
 
 
+async def delete_profile_image(db: AsyncSession, user_id: uuid.UUID) -> None:
+    """
+    Input:
+        db (AsyncSession): 데이터베이스 비동기 세션
+        user_id (uuid.UUID): 삭제 요청 유저의 UUID
+
+    Output:
+        None
+
+    Exception:
+        UserNotFoundException(404): DB에 해당 user_id를 가진 유저가 존재하지 않을 경우 발생
+        AlreadyWithdrawnException(400): 탈퇴 처리된 계정인 경우 발생
+
+    Description:
+        DB의 profile_url을 NULL로 초기화한 뒤, 기존 S3 오브젝트를 best-effort로 삭제합니다.
+        profile_url이 없는 경우(이미 기본 이미지 상태)는 아무 작업 없이 성공 반환합니다.
+    """
+    user = await get_user_profile(db=db, user_id=user_id)
+
+    if not user.profile_url:
+        return
+
+    amazonaws_marker = "amazonaws.com/"
+    idx = user.profile_url.find(amazonaws_marker)
+    s3_key: str | None = None
+    if idx != -1:
+        s3_key = user.profile_url[idx + len(amazonaws_marker) :]
+
+    user.profile_url = None
+    await db.commit()
+
+    if s3_key:
+        try:
+            delete_object(s3_key)
+        except RuntimeError:
+            logger.warning(
+                "프로필 이미지 S3 삭제 실패 (best-effort) — s3_key=%s", s3_key
+            )
+
+
+async def update_marketing_consent(
+    db: AsyncSession, user_id: uuid.UUID, marketing_agreed: bool
+) -> None:
+    """
+    Input:
+        db (AsyncSession): 데이터베이스 비동기 세션
+        user_id (uuid.UUID): 변경 요청 유저의 UUID
+        marketing_agreed (bool): 변경할 마케팅 정보 수신 동의 여부
+
+    Output:
+        None
+
+    Exception:
+        UserNotFoundException(404): DB에 해당 user_id를 가진 유저가 존재하지 않을 경우 발생
+        AlreadyWithdrawnException(400): 탈퇴 처리된 계정인 경우 발생
+
+    Description:
+        마케팅 정보 수신 동의 여부를 변경합니다.
+    """
+    user = await get_user_profile(db=db, user_id=user_id)
+    if user.marketing_agreed == marketing_agreed:
+        return
+    user.marketing_agreed = marketing_agreed
+    await db.commit()
+
+
 async def _revoke_kakao(access_token: str) -> None:
     """
     카카오 소셜 연동을 해제합니다.
