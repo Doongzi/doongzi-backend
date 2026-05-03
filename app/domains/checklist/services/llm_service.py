@@ -514,20 +514,19 @@ _SCHEMA_MAP = {
 # ────────────────────────────────────────────────────────────────
 
 
-def _build_messages(ocr_json: dict) -> list[dict]:
+def _build_messages(ocr_json: dict, registry_type: str) -> list[dict]:
     """
     Input:
         ocr_json (dict): 압축된 OCR JSON
+        registry_type (str): 압축 전 원본 JSON으로 판별한 등기부 유형
 
     Output:
         list[dict]: OpenAI chat.completions API에 전달할 messages 배열
 
     Description:
-        - 등기부 유형을 판별하여 유형별 출력 스키마를 선택합니다.
         - developer 메시지에 섹션 설명, 출력 스키마, 판단 기준을 포함합니다.
         - user 메시지에 압축된 OCR JSON을 포함합니다.
     """
-    registry_type = _detect_registry_type(ocr_json)
     output_schema = _SCHEMA_MAP[registry_type]
 
     developer_prompt = f"""당신은 등기부등본 OCR 결과를 구조화하고 위험 신호를 요약하는 분석기입니다.
@@ -659,7 +658,8 @@ async def analyze_registry_with_llm(
     settings = get_settings()
     client = get_llm_client()
     compressed = _compress_ocr_json(file.ocr_text)
-    messages = _build_messages(compressed)
+    registry_type = _detect_registry_type(file.ocr_text)
+    messages = _build_messages(compressed, registry_type)
 
     try:
         response = await client.chat.completions.create(
