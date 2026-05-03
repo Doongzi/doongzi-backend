@@ -20,6 +20,7 @@ from redis.asyncio import Redis
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.alerting import send_discord_alert
 from app.core.config import get_settings
 from app.domains.checklist.exceptions import (
     FileNotFoundException,
@@ -669,6 +670,11 @@ async def analyze_registry_with_llm(
         )
     except openai.RateLimitError as e:
         logger.warning("LLM rate limit exceeded: %s", e)
+        send_discord_alert(
+            title="OpenAI API quota 초과",
+            description=f"OpenAI API 호출 중 `RateLimitError`가 발생했습니다. 크레딧을 확인하십시오.\n\n**에러 내용:** {e}",
+            level="critical",
+        )
         await _rollback_llm_limit(
             redis,
             rate_key=rate_key,
