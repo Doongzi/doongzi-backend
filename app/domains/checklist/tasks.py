@@ -234,8 +234,9 @@ async def _cleanup_stale_tasks_async(
     ocr_ids: list[str] = []
     clause_ids: list[str] = []
 
-    # worker_id별 WORKER_DEAD 알림 중복 방지용 — 동일 워커가 여러 태스크에 걸쳐 있어도 1회만 발송
-    alerted_worker_ids: set[str] = set()
+    # worker_id별 사망 태스크 집계용: {worker_id: {model_name: count}}
+    # 예: {"issuance-worker-1": {"IssuanceTask": 2}}
+    dead_worker_stats: dict[str, dict[str, int]] = {}
 
     try:
         async with session_factory() as session:
@@ -259,14 +260,12 @@ async def _cleanup_stale_tasks_async(
                     if (
                         error_code == IssuanceErrorCodeEnum.WORKER_DEAD
                         and task.worker_id
-                        and task.worker_id not in alerted_worker_ids
                     ):
-                        alerted_worker_ids.add(task.worker_id)
-                        send_discord_alert(
-                            title="워커 사망 감지 — issuance-worker",
-                            description=f"`{task.worker_id}` heartbeat 만료. 관련 IssuanceTask를 FAILED 처리합니다.",
-                            level="critical",
-                            fields={"worker_id": task.worker_id},
+                        worker_id = task.worker_id
+                        if worker_id not in dead_worker_stats:
+                            dead_worker_stats[worker_id] = {}
+                        dead_worker_stats[worker_id]["IssuanceTask"] = (
+                            dead_worker_stats[worker_id].get("IssuanceTask", 0) + 1
                         )
 
             ocr_result = await session.execute(
@@ -284,17 +283,12 @@ async def _cleanup_stale_tasks_async(
                         error_code,
                         task.worker_id,
                     )
-                    if (
-                        error_code == OcrErrorCodeEnum.WORKER_DEAD
-                        and task.worker_id
-                        and task.worker_id not in alerted_worker_ids
-                    ):
-                        alerted_worker_ids.add(task.worker_id)
-                        send_discord_alert(
-                            title="워커 사망 감지 — ocr-worker",
-                            description=f"`{task.worker_id}` heartbeat 만료. 관련 OcrTask를 FAILED 처리합니다.",
-                            level="critical",
-                            fields={"worker_id": task.worker_id},
+                    if error_code == OcrErrorCodeEnum.WORKER_DEAD and task.worker_id:
+                        worker_id = task.worker_id
+                        if worker_id not in dead_worker_stats:
+                            dead_worker_stats[worker_id] = {}
+                        dead_worker_stats[worker_id]["OcrTask"] = (
+                            dead_worker_stats[worker_id].get("OcrTask", 0) + 1
                         )
 
             clause_result = await session.execute(
@@ -312,20 +306,28 @@ async def _cleanup_stale_tasks_async(
                         error_code,
                         task.worker_id,
                     )
-                    if (
-                        error_code == ClauseErrorCodeEnum.WORKER_DEAD
-                        and task.worker_id
-                        and task.worker_id not in alerted_worker_ids
-                    ):
-                        alerted_worker_ids.add(task.worker_id)
-                        send_discord_alert(
-                            title="워커 사망 감지 — clause-worker",
-                            description=f"`{task.worker_id}` heartbeat 만료. 관련 ClauseTask를 FAILED 처리합니다.",
-                            level="critical",
-                            fields={"worker_id": task.worker_id},
+                    if error_code == ClauseErrorCodeEnum.WORKER_DEAD and task.worker_id:
+                        worker_id = task.worker_id
+                        if worker_id not in dead_worker_stats:
+                            dead_worker_stats[worker_id] = {}
+                        dead_worker_stats[worker_id]["ClauseTask"] = (
+                            dead_worker_stats[worker_id].get("ClauseTask", 0) + 1
                         )
 
             await session.commit()
+
+        # 모든 태스크 처리가 끝난 후 워커별 요약 알림 발송
+        for worker_id, stats in dead_worker_stats.items():
+            impact_desc = ", ".join(
+                [f"{model} {count}건" for model, count in stats.items()]
+            )
+            send_discord_alert(
+                title="워커 사망 감지",
+                description=f"`{worker_id}` heartbeat 만료. 관련 태스크를 FAILED 처리합니다. ({impact_desc} 영향)",
+                level="critical",
+                fields={"worker_id": worker_id},
+            )
+
     except Exception:
         logger.exception("cleanup_stale_tasks failed")
 
