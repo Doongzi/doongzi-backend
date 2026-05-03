@@ -7,6 +7,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
 
+from app.core.alerting import send_discord_alert
 from app.core.celery_app import celery_app
 from app.core.config import get_settings
 from app.core.redis import get_cache_sync_client
@@ -233,6 +234,9 @@ async def _cleanup_stale_tasks_async(
     ocr_ids: list[str] = []
     clause_ids: list[str] = []
 
+    # worker_id별 WORKER_DEAD 알림 중복 방지용 — 동일 워커가 여러 태스크에 걸쳐 있어도 1회만 발송
+    alerted_worker_ids: set[str] = set()
+
     try:
         async with session_factory() as session:
             active_statuses = [TaskStatusEnum.PENDING, TaskStatusEnum.PROCESSING]
@@ -252,6 +256,18 @@ async def _cleanup_stale_tasks_async(
                         error_code,
                         task.worker_id,
                     )
+                    if (
+                        error_code == IssuanceErrorCodeEnum.WORKER_DEAD
+                        and task.worker_id
+                        and task.worker_id not in alerted_worker_ids
+                    ):
+                        alerted_worker_ids.add(task.worker_id)
+                        send_discord_alert(
+                            title="워커 사망 감지 — issuance-worker",
+                            description=f"`{task.worker_id}` heartbeat 만료. 관련 IssuanceTask를 FAILED 처리합니다.",
+                            level="critical",
+                            fields={"worker_id": task.worker_id},
+                        )
 
             ocr_result = await session.execute(
                 select(OcrTask).where(OcrTask.status.in_(active_statuses))
@@ -268,6 +284,18 @@ async def _cleanup_stale_tasks_async(
                         error_code,
                         task.worker_id,
                     )
+                    if (
+                        error_code == OcrErrorCodeEnum.WORKER_DEAD
+                        and task.worker_id
+                        and task.worker_id not in alerted_worker_ids
+                    ):
+                        alerted_worker_ids.add(task.worker_id)
+                        send_discord_alert(
+                            title="워커 사망 감지 — ocr-worker",
+                            description=f"`{task.worker_id}` heartbeat 만료. 관련 OcrTask를 FAILED 처리합니다.",
+                            level="critical",
+                            fields={"worker_id": task.worker_id},
+                        )
 
             clause_result = await session.execute(
                 select(ClauseTask).where(ClauseTask.status.in_(active_statuses))
@@ -284,6 +312,18 @@ async def _cleanup_stale_tasks_async(
                         error_code,
                         task.worker_id,
                     )
+                    if (
+                        error_code == ClauseErrorCodeEnum.WORKER_DEAD
+                        and task.worker_id
+                        and task.worker_id not in alerted_worker_ids
+                    ):
+                        alerted_worker_ids.add(task.worker_id)
+                        send_discord_alert(
+                            title="워커 사망 감지 — clause-worker",
+                            description=f"`{task.worker_id}` heartbeat 만료. 관련 ClauseTask를 FAILED 처리합니다.",
+                            level="critical",
+                            fields={"worker_id": task.worker_id},
+                        )
 
             await session.commit()
     except Exception:
