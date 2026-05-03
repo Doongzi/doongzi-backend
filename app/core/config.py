@@ -97,6 +97,9 @@ class Settings(BaseSettings):
     OPENAI_API_KEY: str
     LLM_MODEL: str = "gpt-5-mini"
 
+    # [알림 - Discord Webhook]
+    DISCORD_ALERT_WEBHOOK_URL: Optional[str] = None
+
     # [CORS]
     ALL_CORS_ORIGINS: str | list[str] = []
 

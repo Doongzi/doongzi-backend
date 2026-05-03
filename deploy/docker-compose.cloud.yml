@@ -69,6 +69,10 @@ x-backend-secrets: &backend-secrets
       target: OPENAI_API_KEY
       uid: '1000'
       mode: 0400
+    - source: DISCORD_ALERT_WEBHOOK_URL
+      target: DISCORD_ALERT_WEBHOOK_URL
+      uid: '1000'
+      mode: 0400
 
 x-logging: &default-logging
   logging:
@@ -188,3 +192,5 @@ secrets:
     file: ../secrets/NAVER_CLIENT_SECRET.txt
   OPENAI_API_KEY:
     file: ../secrets/OPENAI_API_KEY.txt
+  DISCORD_ALERT_WEBHOOK_URL:
+    file: ../secrets/DISCORD_ALERT_WEBHOOK_URL.txt
