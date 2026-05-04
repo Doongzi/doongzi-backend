@@ -293,15 +293,10 @@ async def call_llm_and_save(
     except json.JSONDecodeError as exc:
         raise InternalServerErrorException("LLM 응답 파싱 실패") from exc
 
-    _STATUS_MAP = {
-        "독소(강행규정 위반)": ClauseStatusEnum.TOXIC_MANDATORY,
-        "독소(상황에 따라 유효)": ClauseStatusEnum.TOXIC_CONDITIONAL,
-        "주의": ClauseStatusEnum.CAUTION,
-        "정상": ClauseStatusEnum.NORMAL,
-    }
     raw_status = output.get("status", "").strip()
-    status = _STATUS_MAP.get(raw_status)
-    if status is None:
+    try:
+        status = ClauseStatusEnum(raw_status)
+    except ValueError:
         logger.warning(
             "clause LLM returned unknown status=%r, task_id=%s",
             raw_status,
