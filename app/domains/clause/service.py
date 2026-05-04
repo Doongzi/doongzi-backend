@@ -31,6 +31,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.core.celery_app import celery_app
+from app.core.alerting import send_discord_alert
 from app.core.config import get_settings
 from app.core.exceptions import InternalServerErrorException
 from app.domains.clause.exceptions import (
@@ -278,6 +279,11 @@ async def call_llm_and_save(
             response_format={"type": "json_object"},
         )
     except openai.RateLimitError as exc:
+        send_discord_alert(
+            title="OpenAI API quota 초과",
+            description=f"OpenAI API 호출 중 `RateLimitError`가 발생했습니다. 크레딧을 확인하십시오.\n\n**에러 내용:** {exc}",
+            level="critical",
+        )
         raise InternalServerErrorException("LLM API 한도 초과") from exc
     except openai.APIError as exc:
         raise InternalServerErrorException("LLM API 오류") from exc
