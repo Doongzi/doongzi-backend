@@ -476,9 +476,7 @@ async def _do_insurance_analysis(
         ineligible_payload: dict | None = None
         if reasons:
             ineligible_payload = {
-                "reasons": [
-                    {"code": r.code, "message": r.message} for r in reasons
-                ]
+                "reasons": [{"code": r.code, "message": r.message} for r in reasons]
             }
 
         await save_report(

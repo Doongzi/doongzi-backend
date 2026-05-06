@@ -449,9 +449,7 @@ async def test_insurance_with_real_ocr_donggwang_palace(
     assert "COLLATERAL_RATIO_EXCEEDED" in reason_codes, (
         "담보인정비율 초과 결격 사유 필요"
     )
-    assert "MORTGAGE_EXCEEDED" in reason_codes, (
-        "선순위채권비율 초과 결격 사유 필요"
-    )
+    assert "MORTGAGE_EXCEEDED" in reason_codes, "선순위채권비율 초과 결격 사유 필요"
 
     # 8. 최종 판정 검증
     assert data["status"] == "INELIGIBLE", "보증보험 가입 불가 판정"

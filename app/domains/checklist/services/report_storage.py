@@ -61,9 +61,7 @@ async def get_latest_report(
     return result.scalar_one_or_none()
 
 
-def is_stale(
-    report: UnderwaterRiskReport, days: int = REPORT_STALE_DAYS
-) -> bool:
+def is_stale(report: UnderwaterRiskReport, days: int = REPORT_STALE_DAYS) -> bool:
     """리포트가 기준 일수를 초과했는지 여부."""
     threshold = datetime.now(timezone.utc) - timedelta(days=days)
     # TimestampMixin의 created_at이 tz-aware라고 가정 (UTC)

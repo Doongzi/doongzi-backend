@@ -167,9 +167,7 @@ def _calculate_thresholds(
             f"{_format_krw(caution_max)} 초과 시 80%를 넘습니다."
         )
     else:
-        message = (
-            "보증금만으로도 시세의 70%를 초과합니다. 선순위채권이 있으면 결합비율이 더 커집니다."
-        )
+        message = "보증금만으로도 시세의 70%를 초과합니다. 선순위채권이 있으면 결합비율이 더 커집니다."
 
     return RiskThresholdData(
         safe_threshold=safe_max,
@@ -217,7 +215,6 @@ async def analyze_underwater_risk(
     # - nest.exceptions는 Nest 모델과 관련된 의존성 체인 때문
     from app.domains.checklist.exceptions import (
         MissingExclusiveAreaException,
-        PriceNotFoundException,
         RiskCooldownException,
         RiskUserRateLimitException,
     )
@@ -384,9 +381,7 @@ async def _do_analysis(
 
     # risk_ratio = (선순위채권 + 보증금) / 시세
     risk_ratio = (
-        (prior_lien_total + deposit) / estimated_price
-        if estimated_price > 0
-        else 1.0
+        (prior_lien_total + deposit) / estimated_price if estimated_price > 0 else 1.0
     )
 
     # gap_ratio = (시세 - 보증금) / 시세 × 100
