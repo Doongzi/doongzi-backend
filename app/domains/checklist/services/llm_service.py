@@ -167,7 +167,8 @@ def _compress_ocr_json(ocr_json: dict) -> dict:
 def _detect_registry_type(ocr_json: dict) -> str:
     """
     Input:
-        ocr_json (dict): 압축된 OCR JSON. sections[].section.name 필드를 참조함
+        ocr_json (dict): 원본 OCR JSON (압축 전). sections[].section.name 필드를 참조함.
+                         _compress_ocr_json() 적용 후에는 섹션명이 유실되므로 반드시 압축 전에 호출해야 함.
 
     Output:
         str: 등기부 유형 ("집합건물" | "일반건물" | "토지" | "미확정")
@@ -486,7 +487,6 @@ _TYPE_CONTEXT = {
   - 별도등기: "별도등기 있음" 기재 시 토지 등기부에 별도 담보·제한이 있을 수 있다는 내용을
     별도등기여부(true)와 함께 별도등기비고에 기재하세요.
   - 보증금관련분쟁이력: 을구의 임차권등기명령에서 추출하세요.""",
-
     "일반건물": """[일반건물 유형 안내]
 이 등기부는 일반건물(단독주택·다가구 등)입니다. 토지는 별도 등기부입니다.
 
@@ -501,7 +501,6 @@ _TYPE_CONTEXT = {
   - 다가구 선순위 임차인: 건물유형이 다가구 주택으로 판단되면 종합평가.설명에 다른 세입자
     보증금이 등기부에 나오지 않으므로 확정일자 현황 확인을 안내하세요.
   - 보증금관련분쟁이력: 을구의 임차권등기명령에서 추출하세요.""",
-
     "토지": """[토지 유형 안내]
 이 등기부는 토지 단독 등기부입니다.
 
@@ -513,7 +512,6 @@ _TYPE_CONTEXT = {
 핵심 확인 항목:
   지상권, 구분지상권, 지역권이 토지 등기부의 핵심 위험 요소입니다.
   이 세 항목은 없어도 안심 설명과 함께 반드시 설명 필드를 채우세요.""",
-
     "미확정": """[유형 미확정 안내]
 OCR 섹션명에서 표제부를 인식하지 못했습니다. 원본 문서를 확인하세요.
 파악 가능한 정보만 채우고, 나머지는 null 또는 빈 배열로 반환하세요.
@@ -671,6 +669,7 @@ async def analyze_registry_with_llm(
     settings = get_settings()
     client = get_llm_client()
     compressed = _compress_ocr_json(file.ocr_text)
+    # 섹션명은 압축 후 유실되므로 원본 기준으로 유형 판별
     registry_type = _detect_registry_type(file.ocr_text)
     messages = _build_messages(compressed, registry_type)
 
