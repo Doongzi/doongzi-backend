@@ -175,3 +175,54 @@ class InsuranceUserRateLimitException(TooManyRequestsException):
         self, detail: str = "보증보험 분석은 1시간에 최대 10회까지 요청할 수 있습니다."
     ):
         super().__init__(detail=detail)
+
+
+class ManualUploadDocumentTypeNotSupportedException(BadRequestException):
+    """수동 업로드가 지원되지 않는 문서 타입인 경우 발생합니다."""
+
+    def __init__(
+        self, detail: str = "수동 업로드는 등기부등본과 건축물대장만 지원합니다."
+    ):
+        super().__init__(detail=detail)
+
+
+class ManualUploadPathMismatchException(BadRequestException):
+    """전달된 s3_key가 예상 prefix와 일치하지 않는 경우 발생합니다."""
+
+    def __init__(self, detail: str = "업로드 경로가 올바르지 않습니다."):
+        super().__init__(detail=detail)
+
+
+class ManualUploadObjectNotFoundException(BadRequestException):
+    """complete 단계에서 대상 S3 오브젝트를 찾을 수 없는 경우 발생합니다.
+
+    FE가 presigned URL로의 PUT 업로드를 건너뛰거나 실패한 뒤 complete를 호출하면
+    서버에서 파일을 찾지 못한다. AWS 장애(500)와 구분해 클라이언트 오류로 돌려준다.
+    """
+
+    def __init__(
+        self,
+        detail: str = "업로드된 파일을 찾을 수 없어요. 먼저 파일을 업로드해 주세요.",
+    ):
+        super().__init__(detail=detail)
+
+
+class ManualUploadFileTooLargeException(BadRequestException):
+    """업로드된 파일이 허용 크기를 초과한 경우 발생합니다."""
+
+    def __init__(self, detail: str = "파일 크기는 10MB 이하여야 합니다."):
+        super().__init__(detail=detail)
+
+
+class ManualUploadInvalidContentTypeException(BadRequestException):
+    """업로드된 파일의 Content-Type이 application/pdf가 아닌 경우 발생합니다."""
+
+    def __init__(self, detail: str = "PDF 파일만 업로드할 수 있습니다."):
+        super().__init__(detail=detail)
+
+
+class ManualUploadInvalidPdfException(BadRequestException):
+    """업로드된 파일이 유효한 PDF가 아닌 경우 발생합니다(매직바이트 검증 실패)."""
+
+    def __init__(self, detail: str = "유효한 PDF 파일이 아닙니다."):
+        super().__init__(detail=detail)
