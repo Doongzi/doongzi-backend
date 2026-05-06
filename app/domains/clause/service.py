@@ -31,6 +31,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.core.celery_app import celery_app
+from app.core.alerting import send_discord_alert
 from app.core.config import get_settings
 from app.core.exceptions import InternalServerErrorException
 from app.domains.clause.exceptions import (
@@ -278,6 +279,11 @@ async def call_llm_and_save(
             response_format={"type": "json_object"},
         )
     except openai.RateLimitError as exc:
+        send_discord_alert(
+            title="OpenAI API quota 초과",
+            description=f"OpenAI API 호출 중 `RateLimitError`가 발생했습니다. 크레딧을 확인하십시오.\n\n**에러 내용:** {exc}",
+            level="critical",
+        )
         raise InternalServerErrorException("LLM API 한도 초과") from exc
     except openai.APIError as exc:
         raise InternalServerErrorException("LLM API 오류") from exc
@@ -287,15 +293,10 @@ async def call_llm_and_save(
     except json.JSONDecodeError as exc:
         raise InternalServerErrorException("LLM 응답 파싱 실패") from exc
 
-    _STATUS_MAP = {
-        "독소(강행규정 위반)": ClauseStatusEnum.TOXIC_MANDATORY,
-        "독소(상황에 따라 유효)": ClauseStatusEnum.TOXIC_CONDITIONAL,
-        "주의": ClauseStatusEnum.CAUTION,
-        "정상": ClauseStatusEnum.NORMAL,
-    }
     raw_status = output.get("status", "").strip()
-    status = _STATUS_MAP.get(raw_status)
-    if status is None:
+    try:
+        status = ClauseStatusEnum(raw_status)
+    except ValueError:
         logger.warning(
             "clause LLM returned unknown status=%r, task_id=%s",
             raw_status,
