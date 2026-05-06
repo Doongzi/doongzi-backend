@@ -40,6 +40,8 @@ x-local-environment: &local-environment
     # [LLM - OpenAI API]
     - OPENAI_API_KEY=${OPENAI_API_KEY}
     - LLM_MODEL=${LLM_MODEL}
+    # [Discord 알림]
+    - DISCORD_ALERT_WEBHOOK_URL=${DISCORD_ALERT_WEBHOOK_URL}
 
 services:
   # 로컬 PostgreSQL 컨테이너
