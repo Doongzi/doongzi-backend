@@ -135,6 +135,12 @@ class TokenRefreshData(BaseModel):
     )
 
 
+# 비밀번호 재설정 토큰 검증
+class PasswordResetTokenVerifyRequest(BaseModel):
+    email: EmailStr = Field(..., description="비밀번호를 재설정할 이메일 주소")
+    token: str = Field(..., description="이메일로 수신한 재설정 토큰")
+
+
 # 비밀번호 재설정(초기화)
 class PasswordResetRequest(BaseModel):
     email: EmailStr = Field(..., description="비밀번호를 재설정할 이메일 주소")

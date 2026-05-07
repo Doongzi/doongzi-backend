@@ -17,6 +17,7 @@ from app.domains.auth.schemas import (
     LoginData,
     TokenRefreshRequest,
     TokenRefreshData,
+    PasswordResetTokenVerifyRequest,
     PasswordResetRequest,
 )
 from app.domains.auth.service import (
@@ -32,6 +33,7 @@ from app.domains.auth.service import (
     process_naver_login,
     reissue_access_token,
     process_logout,
+    verify_password_reset_token,
     reset_password_by_token,
 )
 from app.models.enums import EmailPurposeEnum, ProviderEnum
@@ -322,6 +324,37 @@ async def logout(
         - 액세스 토큰은 Stateless JWT로 자연 만료에 맡깁니다.
     """
     await process_logout(redis=redis, user_id=user_id)
+    return BaseResponse()
+
+
+@router.post(
+    "/password/token/verify",
+    response_model=BaseResponse[None],
+    status_code=status.HTTP_200_OK,
+)
+async def verify_password_token(
+    request: PasswordResetTokenVerifyRequest,
+    redis: Redis = Depends(get_cache_redis),
+) -> BaseResponse[None]:
+    """
+    Input:
+        - request (PasswordResetTokenVerifyRequest): 이메일, 재설정 토큰
+        - redis (Redis): 레디스 클라이언트
+
+    Output:
+        - BaseResponse[None]: 토큰 검증 성공 응답 (data 없음)
+
+    Exception:
+        - PasswordResetTokenNotFoundException(404): 토큰이 존재하지 않거나 만료된 경우
+        - InvalidPasswordResetTokenException(401): 토큰이 저장된 값과 일치하지 않는 경우
+
+    Description:
+        - 비밀번호 재설정 전 토큰의 유효성만 사전 검증하는 API입니다.
+        - 토큰을 삭제하지 않으므로 이후 /password/reset 요청에서 재사용 가능합니다.
+    """
+    await verify_password_reset_token(
+        redis=redis, email=request.email, token=request.token
+    )
     return BaseResponse()
 
 
