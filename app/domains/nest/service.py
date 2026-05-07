@@ -500,7 +500,7 @@ async def _build_issuance_map_for_nests(
     nest_ids: list[uuid.UUID],
     include_file_url: bool = False,
 ) -> dict[uuid.UUID, dict[str, dict[str, Any]]]:
-    """둥지 ID 목록에 대해 document_type별 최신 task 상태와 최신 성공 파일을 분리 조회한다.
+    """둥지 ID 목록에 대해 사용자에게 노출된 최신 task 상태와 최신 성공 파일을 분리 조회한다.
 
     Input:
         db (AsyncSession): 비동기 DB 세션
@@ -511,10 +511,11 @@ async def _build_issuance_map_for_nests(
         dict[nest_id, dict[doc_type_key, {"status": ..., "has_file": ..., "file_url"?: ...}]]
 
     Description:
-        - status는 가장 최근 IssuanceTask(모든 status 포함)의 status.
-        - has_file 및 file_url은 가장 최근의 status=SUCCESS AND file_id IS NOT NULL 인
-          IssuanceTask를 기준으로 산정. 최신 task가 FAILED/PROCESSING이어도 과거 성공 파일이
+        - status는 visible_to_user_at이 있는 가장 최근 IssuanceTask(모든 status 포함)의 status.
+        - has_file 및 file_url은 visible_to_user_at이 있는 가장 최근 SUCCESS + file_id
+          IssuanceTask를 기준으로 산정. 최신 task가 FAILED/PROCESSING이어도 과거 노출 성공 파일이
           있으면 has_file=True, file_url도 제공됨.
+        - 둥지 생성 시 자동 발급되어 아직 사용자가 명시적으로 요청하지 않은 task/file은 제외한다.
     """
     if not nest_ids:
         return {}

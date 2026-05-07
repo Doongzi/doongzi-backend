@@ -245,16 +245,16 @@ class NestData(BaseModel):
     created_at: datetime
     updated_at: datetime | None
 
-    # 최신 발급 상태 (목록/상세 공통) — 가장 최근 IssuanceTask의 status
+    # 사용자에게 노출된 최신 발급 상태 (목록/상세 공통) — 숨김 자동 발급 task는 제외
     latest_registry_status: TaskStatusEnum | None = None
     latest_ledger_status: TaskStatusEnum | None = None
 
-    # 성공 파일 보유 여부 (목록/상세 공통) — 가장 최근 SUCCESS IssuanceTask + file_id 존재 여부.
-    # 최신 task가 FAILED/PROCESSING이어도 과거 성공 파일이 있으면 True.
+    # 사용자에게 노출된 성공 파일 보유 여부 (목록/상세 공통).
+    # 숨김 자동 발급 파일은 제외하며, 최신 task가 FAILED/PROCESSING이어도 과거 노출 성공 파일이 있으면 True.
     has_registry_file: bool = False
     has_ledger_file: bool = False
 
-    # 파일 URL (상세 전용 — 목록에서는 None) — 가장 최근 SUCCESS 파일의 presigned URL.
+    # 파일 URL (상세 전용 — 목록에서는 None) — 사용자에게 노출된 가장 최근 SUCCESS 파일의 presigned URL.
     latest_registry_file_url: str | None = None
     latest_ledger_file_url: str | None = None
 
