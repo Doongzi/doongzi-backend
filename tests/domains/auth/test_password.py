@@ -79,6 +79,31 @@ def _redis_override(eval_result: int = 1):
     return _override, mock_redis
 
 
+def _redis_verify_override(saved_token: str | None = None):
+    """
+    Input:
+        saved_token (str | None): redis.get 호출 시 반환할 값 (None이면 키 없음)
+
+    Output:
+        tuple[callable, AsyncMock]: (의존성 오버라이드 함수, mock 객체)
+
+    Exception: 없음
+
+    Description:
+        /password/token/verify 엔드포인트용 Redis 의존성 오버라이드 팩토리입니다.
+        - redis.get: 저장된 토큰 조회 모킹
+        - redis.delete: 호출 여부 검증용 (삭제하지 않아야 함)
+    """
+    mock_redis = AsyncMock()
+    mock_redis.get.return_value = saved_token
+    mock_redis.delete.return_value = 1
+
+    def _override():
+        return mock_redis
+
+    return _override, mock_redis
+
+
 VALID_TOKEN = str(uuid.uuid4())
 VALID_PAYLOAD = {
     "email": "reset@example.com",
@@ -222,3 +247,115 @@ async def test_password_reset_password_missing_special_char(
     response = await client.post("/api/v1/auth/password/reset", json=payload)
 
     assert response.status_code == status.HTTP_422_UNPROCESSABLE_CONTENT
+
+
+# ---------------------------------------------------------------------------
+# /password/token/verify 테스트
+# ---------------------------------------------------------------------------
+
+VERIFY_PAYLOAD = {
+    "email": "reset@example.com",
+    "token": VALID_TOKEN,
+}
+
+
+@pytest.mark.asyncio
+async def test_verify_password_token_success(client: AsyncClient) -> None:
+    """
+    Input:
+        client (AsyncClient): 비동기 HTTP 테스트 클라이언트
+
+    Output:
+        None
+
+    Exception:
+        AssertionError: 응답 코드가 200이 아닐 경우 발생
+
+    Description:
+        Redis에 일치하는 토큰이 존재할 때 200 OK를 반환하는지 확인합니다.
+    """
+    redis_override, _ = _redis_verify_override(saved_token=VALID_TOKEN)
+    app.dependency_overrides[get_cache_redis] = redis_override
+
+    response = await client.post(
+        "/api/v1/auth/password/token/verify", json=VERIFY_PAYLOAD
+    )
+
+    assert response.status_code == status.HTTP_200_OK
+
+
+@pytest.mark.asyncio
+async def test_verify_password_token_not_found(client: AsyncClient) -> None:
+    """
+    Input:
+        client (AsyncClient): 비동기 HTTP 테스트 클라이언트
+
+    Output:
+        None
+
+    Exception:
+        AssertionError: 응답 코드가 404가 아닐 경우 발생
+
+    Description:
+        Redis에 토큰이 존재하지 않거나 만료된 경우 404 Not Found를 반환하는지 확인합니다.
+    """
+    redis_override, _ = _redis_verify_override(saved_token=None)
+    app.dependency_overrides[get_cache_redis] = redis_override
+
+    response = await client.post(
+        "/api/v1/auth/password/token/verify", json=VERIFY_PAYLOAD
+    )
+
+    assert response.status_code == status.HTTP_404_NOT_FOUND
+
+
+@pytest.mark.asyncio
+async def test_verify_password_token_mismatch(client: AsyncClient) -> None:
+    """
+    Input:
+        client (AsyncClient): 비동기 HTTP 테스트 클라이언트
+
+    Output:
+        None
+
+    Exception:
+        AssertionError: 응답 코드가 401이 아닐 경우 발생
+
+    Description:
+        Redis에 저장된 토큰과 요청 토큰이 일치하지 않을 때 401 Unauthorized를 반환하는지 확인합니다.
+    """
+    redis_override, _ = _redis_verify_override(saved_token=str(uuid.uuid4()))
+    app.dependency_overrides[get_cache_redis] = redis_override
+
+    response = await client.post(
+        "/api/v1/auth/password/token/verify", json=VERIFY_PAYLOAD
+    )
+
+    assert response.status_code == status.HTTP_401_UNAUTHORIZED
+
+
+@pytest.mark.asyncio
+async def test_verify_password_token_does_not_delete_token(client: AsyncClient) -> None:
+    """
+    Input:
+        client (AsyncClient): 비동기 HTTP 테스트 클라이언트
+
+    Output:
+        None
+
+    Exception:
+        AssertionError: redis.delete가 호출되거나 응답 코드가 200이 아닐 경우 발생
+
+    Description:
+        토큰 검증 성공 후 Redis의 auth:password_reset:{email} 키가 삭제되지 않음을 확인합니다.
+        이 계약이 깨지면 이후 /password/reset 요청이 404를 반환하게 됩니다.
+    """
+    redis_override, mock_redis = _redis_verify_override(saved_token=VALID_TOKEN)
+    app.dependency_overrides[get_cache_redis] = redis_override
+
+    response = await client.post(
+        "/api/v1/auth/password/token/verify", json=VERIFY_PAYLOAD
+    )
+
+    assert response.status_code == status.HTTP_200_OK
+    mock_redis.delete.assert_not_called()
