@@ -532,7 +532,10 @@ async def _build_issuance_map_for_nests(
             )
             .label("rn"),
         )
-        .where(IssuanceTask.nest_id.in_(nest_ids))
+        .where(
+            IssuanceTask.nest_id.in_(nest_ids),
+            IssuanceTask.visible_to_user_at.is_not(None),
+        )
         .subquery()
     )
     latest_query = select(
@@ -559,6 +562,7 @@ async def _build_issuance_map_for_nests(
             IssuanceTask.nest_id.in_(nest_ids),
             IssuanceTask.status == TaskStatusEnum.SUCCESS,
             IssuanceTask.file_id.is_not(None),
+            IssuanceTask.visible_to_user_at.is_not(None),
         )
         .subquery()
     )

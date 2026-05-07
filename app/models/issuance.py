@@ -1,7 +1,8 @@
 from __future__ import annotations
 from typing import TYPE_CHECKING
+from datetime import datetime
 import uuid
-from sqlalchemy import String, ForeignKey, Enum, text
+from sqlalchemy import DateTime, String, ForeignKey, Enum, text
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -68,6 +69,10 @@ class IssuanceTask(Base, TimestampMixin):
         Enum(IssuanceTriggeredByEnum, native_enum=False, length=20),
         default=IssuanceTriggeredByEnum.AUTO,
         server_default="AUTO",
+    )
+    visible_to_user_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
     )
 
     nest: Mapped["Nest"] = relationship(back_populates="issuance_tasks")

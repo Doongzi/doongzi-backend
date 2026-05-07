@@ -133,7 +133,11 @@ async def get_registry_issue_status(
 
     file_url: str | None = None
     ocr_task_id: uuid.UUID | None = None
-    if issuance_task.status == TaskStatusEnum.SUCCESS and issuance_task.file_id:
+    if (
+        issuance_task.status == TaskStatusEnum.SUCCESS
+        and issuance_task.file_id
+        and issuance_task.visible_to_user_at is not None
+    ):
         file_record = await db.get(FileModel, issuance_task.file_id)
         if file_record:
             file_url = generate_presigned_url(file_record.s3_url)
@@ -381,7 +385,11 @@ async def get_ledger_issue_status(
     )
 
     file_url: str | None = None
-    if issuance_task.status == TaskStatusEnum.SUCCESS and issuance_task.file_id:
+    if (
+        issuance_task.status == TaskStatusEnum.SUCCESS
+        and issuance_task.file_id
+        and issuance_task.visible_to_user_at is not None
+    ):
         file_record = await db.get(FileModel, issuance_task.file_id)
         if file_record:
             file_url = generate_presigned_url(file_record.s3_url)

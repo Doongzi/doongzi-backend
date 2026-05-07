@@ -209,6 +209,7 @@ class TestCompleteManualUpload:
         assert issuance_task.file_id is not None
         assert issuance_task.celery_task_id is None
         assert issuance_task.error_code is None
+        assert issuance_task.visible_to_user_at is not None
 
         file_record = await db_session.get(FileModel, issuance_task.file_id)
         assert file_record is not None

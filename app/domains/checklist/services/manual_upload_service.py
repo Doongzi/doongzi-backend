@@ -15,6 +15,7 @@
 
 import logging
 import uuid
+from datetime import datetime, timezone
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -292,6 +293,7 @@ async def complete_manual_upload(
             status=TaskStatusEnum.SUCCESS,
             triggered_by=IssuanceTriggeredByEnum.MANUAL_UPLOAD,
             file_id=file_record.id,
+            visible_to_user_at=datetime.now(timezone.utc),
         )
         db.add(issuance_task)
         await db.commit()

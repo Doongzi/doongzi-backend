@@ -13,9 +13,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.domains.checklist.services.issuance_service import (
     PENDING_ISSUANCE_TASK_TIMEOUT,
     _is_stale_pending_task,
-    _maybe_upgrade_to_manual,
+    _mark_visible_to_user,
     request_issuance,
 )
+from app.models.analysis import File as FileModel
 from app.models.enums import (
     ContractTypeEnum,
     DocumentTypeEnum,
@@ -83,6 +84,8 @@ async def _create_issuance_task(
     status: TaskStatusEnum = TaskStatusEnum.PENDING,
     triggered_by: IssuanceTriggeredByEnum = IssuanceTriggeredByEnum.AUTO,
     created_at: datetime | None = None,
+    file_id: uuid.UUID | None = None,
+    visible_to_user_at: datetime | None = None,
 ) -> IssuanceTask:
     """테스트용 IssuanceTask를 생성합니다."""
     task = IssuanceTask(
@@ -90,6 +93,8 @@ async def _create_issuance_task(
         document_type=doc_type,
         status=status,
         triggered_by=triggered_by,
+        file_id=file_id,
+        visible_to_user_at=visible_to_user_at,
     )
     db_session.add(task)
     await db_session.commit()
@@ -101,6 +106,22 @@ async def _create_issuance_task(
         await db_session.refresh(task)
 
     return task
+
+
+async def _create_file(
+    db_session: AsyncSession,
+    nest_id: uuid.UUID,
+    doc_type: DocumentTypeEnum,
+) -> FileModel:
+    file_record = FileModel(
+        nest_id=nest_id,
+        document_type=doc_type,
+        s3_url=f"issuance/{doc_type.value.lower()}/{nest_id}/test.pdf",
+    )
+    db_session.add(file_record)
+    await db_session.commit()
+    await db_session.refresh(file_record)
+    return file_record
 
 
 # ---------------------------------------------------------------------------
@@ -170,52 +191,30 @@ class TestIsStaleTask:
 
 
 # ---------------------------------------------------------------------------
-# _maybe_upgrade_to_manual 테스트
+# _mark_visible_to_user 테스트
 # ---------------------------------------------------------------------------
 
 
-class TestMaybeUpgradeToManual:
-    """_maybe_upgrade_to_manual 순수 함수 테스트."""
-
-    def test_auto_to_manual_upgrade(self) -> None:
-        """AUTO 태스크에 MANUAL 요청이 오면 승격합니다."""
+class TestMarkVisibleToUser:
+    def test_user_request_marks_task_visible(self) -> None:
         task = MagicMock(spec=IssuanceTask)
-        task.triggered_by = IssuanceTriggeredByEnum.AUTO
+        task.visible_to_user_at = None
+        now = datetime(2026, 1, 1, 12, 0, 0, tzinfo=timezone.utc)
 
-        result = _maybe_upgrade_to_manual(task, IssuanceTriggeredByEnum.MANUAL)
+        result = _mark_visible_to_user(task, requested_by_user=True, now=now)
 
         assert result is True
-        assert task.triggered_by == IssuanceTriggeredByEnum.MANUAL
+        assert task.visible_to_user_at == now
 
-    def test_manual_to_manual_no_change(self) -> None:
-        """이미 MANUAL인 태스크는 변경하지 않습니다."""
+    def test_auto_request_does_not_mark_visible(self) -> None:
         task = MagicMock(spec=IssuanceTask)
-        task.triggered_by = IssuanceTriggeredByEnum.MANUAL
+        task.visible_to_user_at = None
+        now = datetime(2026, 1, 1, 12, 0, 0, tzinfo=timezone.utc)
 
-        result = _maybe_upgrade_to_manual(task, IssuanceTriggeredByEnum.MANUAL)
+        result = _mark_visible_to_user(task, requested_by_user=False, now=now)
 
         assert result is False
-        assert task.triggered_by == IssuanceTriggeredByEnum.MANUAL
-
-    def test_auto_to_auto_no_change(self) -> None:
-        """AUTO 요청이 AUTO 태스크를 만나면 변경하지 않습니다."""
-        task = MagicMock(spec=IssuanceTask)
-        task.triggered_by = IssuanceTriggeredByEnum.AUTO
-
-        result = _maybe_upgrade_to_manual(task, IssuanceTriggeredByEnum.AUTO)
-
-        assert result is False
-        assert task.triggered_by == IssuanceTriggeredByEnum.AUTO
-
-    def test_manual_to_auto_no_downgrade(self) -> None:
-        """MANUAL 태스크를 AUTO로 다운그레이드하지 않습니다."""
-        task = MagicMock(spec=IssuanceTask)
-        task.triggered_by = IssuanceTriggeredByEnum.MANUAL
-
-        result = _maybe_upgrade_to_manual(task, IssuanceTriggeredByEnum.AUTO)
-
-        assert result is False
-        assert task.triggered_by == IssuanceTriggeredByEnum.MANUAL
+        assert task.visible_to_user_at is None
 
 
 # ---------------------------------------------------------------------------
@@ -232,11 +231,13 @@ class TestRequestIssuance:
         """건축물대장(LEDGER)은 SUCCESS 태스크를 재사용합니다."""
         user = await _create_user(db_session)
         nest = await _create_nest(db_session, user.id)
+        file_record = await _create_file(db_session, nest.id, DocumentTypeEnum.LEDGER)
         existing = await _create_issuance_task(
             db_session,
             nest.id,
             DocumentTypeEnum.LEDGER,
             TaskStatusEnum.SUCCESS,
+            file_id=file_record.id,
         )
 
         result = await request_issuance(
@@ -248,6 +249,91 @@ class TestRequestIssuance:
 
         assert result.id == existing.id
         assert result.status == TaskStatusEnum.SUCCESS
+        assert result.visible_to_user_at is None
+
+    @pytest.mark.asyncio
+    async def test_manual_ledger_request_marks_reused_success_visible(
+        self,
+        db_session: AsyncSession,
+    ) -> None:
+        user = await _create_user(db_session)
+        nest = await _create_nest(db_session, user.id)
+        file_record = await _create_file(db_session, nest.id, DocumentTypeEnum.LEDGER)
+        existing = await _create_issuance_task(
+            db_session,
+            nest.id,
+            DocumentTypeEnum.LEDGER,
+            TaskStatusEnum.SUCCESS,
+            triggered_by=IssuanceTriggeredByEnum.AUTO,
+            file_id=file_record.id,
+        )
+
+        result = await request_issuance(
+            db_session,
+            nest.id,
+            user.id,
+            DocumentTypeEnum.LEDGER,
+            triggered_by=IssuanceTriggeredByEnum.MANUAL,
+        )
+
+        assert result.id == existing.id
+        assert result.triggered_by == IssuanceTriggeredByEnum.AUTO
+        assert result.visible_to_user_at is not None
+
+    @pytest.mark.asyncio
+    async def test_manual_ledger_request_repairs_success_task_missing_file_id(
+        self,
+        db_session: AsyncSession,
+    ) -> None:
+        user = await _create_user(db_session)
+        nest = await _create_nest(db_session, user.id)
+        file_record = await _create_file(db_session, nest.id, DocumentTypeEnum.LEDGER)
+        existing = await _create_issuance_task(
+            db_session,
+            nest.id,
+            DocumentTypeEnum.LEDGER,
+            TaskStatusEnum.SUCCESS,
+            triggered_by=IssuanceTriggeredByEnum.AUTO,
+        )
+
+        result = await request_issuance(
+            db_session,
+            nest.id,
+            user.id,
+            DocumentTypeEnum.LEDGER,
+            triggered_by=IssuanceTriggeredByEnum.MANUAL,
+        )
+
+        assert result.id == existing.id
+        assert result.file_id == file_record.id
+        assert result.triggered_by == IssuanceTriggeredByEnum.AUTO
+        assert result.visible_to_user_at is not None
+
+    @pytest.mark.asyncio
+    async def test_manual_ledger_request_adopts_orphan_file_without_dispatch(
+        self,
+        db_session: AsyncSession,
+    ) -> None:
+        user = await _create_user(db_session)
+        nest = await _create_nest(db_session, user.id)
+        file_record = await _create_file(db_session, nest.id, DocumentTypeEnum.LEDGER)
+
+        with patch(
+            "app.domains.checklist.services.issuance_service.celery_app"
+        ) as mock_celery:
+            result = await request_issuance(
+                db_session,
+                nest.id,
+                user.id,
+                DocumentTypeEnum.LEDGER,
+                triggered_by=IssuanceTriggeredByEnum.MANUAL,
+            )
+
+        assert result.status == TaskStatusEnum.SUCCESS
+        assert result.file_id == file_record.id
+        assert result.triggered_by == IssuanceTriggeredByEnum.MANUAL
+        assert result.visible_to_user_at is not None
+        mock_celery.send_task.assert_not_called()
 
     @pytest.mark.asyncio
     async def test_registry_no_success_reuse(self, db_session: AsyncSession) -> None:
@@ -362,11 +448,11 @@ class TestRequestIssuance:
         assert stale_task.error_code == IssuanceErrorCodeEnum.STALE_PENDING
 
     @pytest.mark.asyncio
-    async def test_manual_request_upgrades_auto_processing_task(
+    async def test_manual_request_marks_auto_processing_task_visible(
         self,
         db_session: AsyncSession,
     ) -> None:
-        """수동 요청이 AUTO PROCESSING 태스크를 재사용하면 MANUAL로 승격합니다."""
+        """Manual request marks a reused AUTO PROCESSING task visible."""
         user = await _create_user(db_session)
         nest = await _create_nest(db_session, user.id)
         existing = await _create_issuance_task(
@@ -386,7 +472,8 @@ class TestRequestIssuance:
         )
 
         assert result.id == existing.id
-        assert result.triggered_by == IssuanceTriggeredByEnum.MANUAL
+        assert result.triggered_by == IssuanceTriggeredByEnum.AUTO
+        assert result.visible_to_user_at is not None
 
     @pytest.mark.asyncio
     async def test_nest_not_found_raises_404(self, db_session: AsyncSession) -> None:
