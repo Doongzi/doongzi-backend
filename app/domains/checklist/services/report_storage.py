@@ -108,4 +108,5 @@ async def save_report(
     )
     db.add(report)
     await db.flush()
+    await db.commit()
     return report

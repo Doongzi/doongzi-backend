@@ -28,6 +28,7 @@ from app.core.config import get_settings
 from app.domains.checklist.schemas import (
     RiskAnalysisData,
     RiskInputsData,
+    RiskReportData,
     RiskThresholdData,
 )
 from app.domains.checklist.services.ocr_parser import parse_ocr_for_insurance
@@ -474,4 +475,53 @@ async def _do_analysis(
         warnings=warnings_list,
         threshold=threshold,
         formula="(선순위채권 + 보증금) / 시세",
+    )
+
+
+async def get_latest_risk_analysis(
+    *,
+    db: AsyncSession,
+    nest_id: uuid.UUID,
+    user_id: uuid.UUID,
+) -> RiskReportData | None:
+    """저장된 깡통전세 분석 결과(최신 1건)를 조회한다.
+
+    분석 자체는 새로 수행하지 않고 UnderwaterRiskReport에 저장된 row만 반환한다.
+    한 번도 분석하지 않았다면 None.
+    """
+    from app.domains.nest.exceptions import (
+        NestNotFoundException,
+        NestPermissionException,
+    )
+
+    nest = await db.scalar(select(Nest).where(Nest.id == nest_id))
+    if nest is None:
+        raise NestNotFoundException()
+    if nest.user_id != user_id:
+        raise NestPermissionException()
+
+    report = await get_latest_report(db, nest_id)
+    if report is None:
+        return None
+
+    raw_reasons = report.insurance_ineligible_reasons
+    insurance_ineligible_reasons: list[str] | None = None
+    if raw_reasons and isinstance(raw_reasons, dict):
+        reasons_list = raw_reasons.get("reasons", [])
+        insurance_ineligible_reasons = [
+            r.get("message", "") for r in reasons_list if r.get("message")
+        ]
+
+    return RiskReportData(
+        deposit=report.deposit,
+        estimated_price=report.estimated_price,
+        price_source=report.price_source,
+        gap_amount=report.gap_amount,
+        gap_ratio=report.gap_ratio,
+        risk_level=report.risk_level,
+        risk_description=report.risk_description,
+        insurance_eligible=report.insurance_eligible,
+        insurance_ineligible_reasons=insurance_ineligible_reasons,
+        is_stale=is_stale(report),
+        created_at=report.created_at,
     )

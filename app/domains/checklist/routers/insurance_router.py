@@ -1,6 +1,7 @@
 """보증보험 가입 가능 여부 판정 라우터.
 
-POST /api/v1/nests/{nestId}/analysis/insurance 엔드포인트를 제공한다.
+POST /api/v1/nests/{nestId}/analysis/insurance: 새 판정을 트리거한다.
+GET  /api/v1/nests/{nestId}/analysis/insurance: 저장된 최신 판정 결과를 조회한다.
 """
 
 import uuid
@@ -17,9 +18,11 @@ from app.db.session import get_db
 from app.domains.checklist.schemas import (
     InsuranceAnalysisData,
     InsuranceAnalysisRequest,
+    InsuranceReportData,
 )
 from app.domains.checklist.services.insurance_service import (
     analyze_insurance_eligibility,
+    get_latest_insurance_analysis,
 )
 
 router = APIRouter()
@@ -72,4 +75,36 @@ async def analyze_insurance(
         senior_claim_amount=request.senior_claim_amount,
     )
 
+    return BaseResponse(data=result)
+
+
+@router.get(
+    "/insurance",
+    response_model=BaseResponse[InsuranceReportData | None],
+    status_code=status.HTTP_200_OK,
+)
+async def get_insurance_report(
+    nestId: uuid.UUID,
+    db: AsyncSession = Depends(get_db),
+    user_id: uuid.UUID = Depends(get_current_user_uuid),
+) -> BaseResponse[InsuranceReportData | None]:
+    """저장된 보증보험 판정 결과(최신 1건)를 조회한다.
+
+    Output:
+        BaseResponse[InsuranceReportData | None]: 저장된 결과. 판정 이력이 없거나
+        깡통 분석만 수행한 경우 data=null.
+
+    Exception:
+        NestNotFoundException(404): 대상 둥지를 찾을 수 없는 경우
+        NestPermissionException(403): 요청 사용자가 둥지 소유자가 아닌 경우
+
+    Description:
+        - 새 판정을 수행하지 않으며, 외부 API/DB 쓰기/쿨다운에 영향을 주지 않는다.
+        - 결과가 없으면 data=null. FE는 이 경우 POST를 호출해 새 판정을 트리거한다.
+    """
+    result = await get_latest_insurance_analysis(
+        db=db,
+        nest_id=nestId,
+        user_id=user_id,
+    )
     return BaseResponse(data=result)

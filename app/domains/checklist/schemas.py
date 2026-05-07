@@ -419,3 +419,49 @@ class InsuranceAnalysisData(BaseModel):
         description="판정 시 주의사항 (시세 미조회, OCR 부재 등)",
     )
     analysis: InsuranceAnalysisDetail = Field(..., description="상세 분석 데이터")
+
+
+# ────────────────────────────────────────────────────────────────
+# 저장된 분석 결과 조회 (GET /analysis/risk, /analysis/insurance)
+# ────────────────────────────────────────────────────────────────
+
+
+class RiskReportData(BaseModel):
+    """저장된 깡통전세 분석 결과(GET 응답).
+
+    UnderwaterRiskReport row를 그대로 매핑한 DTO. POST 응답과 달리 inputs 스냅샷,
+    risk_ratio, threshold 등 분석 시점에만 의미있는 필드는 제외한다.
+    """
+
+    deposit: int = Field(..., description="전세보증금 (원)")
+    estimated_price: int = Field(..., description="산출 시세 (원)")
+    price_source: str = Field(..., description="시세 출처")
+    gap_amount: int = Field(..., description="시세 - 보증금 (원)")
+    gap_ratio: float = Field(..., description="(시세 - 보증금) / 시세 × 100 (%)")
+    risk_level: RiskLevelEnum = Field(
+        ..., description="위험 등급: SAFE, CAUTION, DANGER, CRITICAL"
+    )
+    risk_description: str | None = Field(None, description="판정 근거 설명")
+    insurance_eligible: bool | None = Field(
+        None, description="보증보험 가입 요건 충족 여부 (NULL=미확인)"
+    )
+    insurance_ineligible_reasons: list[str] | None = Field(
+        None, description="보증보험 미충족 사유"
+    )
+    is_stale: bool = Field(..., description="리포트가 7일 경과했는지 여부")
+    created_at: datetime = Field(..., description="분석 시각 (UTC)")
+
+
+class InsuranceReportData(BaseModel):
+    """저장된 보증보험 분석 결과(GET 응답).
+
+    UnderwaterRiskReport row의 insurance 컬럼만 노출한다. 보증보험 분석을
+    한 번도 수행하지 않은 경우(insurance_eligible IS NULL)에는 null을 반환한다.
+    """
+
+    eligible: bool = Field(..., description="보증보험 가입 가능 여부")
+    ineligible_reasons: list[IneligibleReasonData] = Field(
+        default_factory=list, description="미충족 사유 목록"
+    )
+    is_stale: bool = Field(..., description="리포트가 7일 경과했는지 여부")
+    created_at: datetime = Field(..., description="분석 시각 (UTC)")

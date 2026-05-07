@@ -1,6 +1,7 @@
 """깡통전세 위험도 분석 라우터.
 
-POST /api/v1/nests/{nestId}/analysis/risk 엔드포인트를 제공한다.
+POST /api/v1/nests/{nestId}/analysis/risk: 새 분석을 트리거한다.
+GET  /api/v1/nests/{nestId}/analysis/risk: 저장된 최신 분석 결과를 조회한다.
 """
 
 import uuid
@@ -17,8 +18,12 @@ from app.db.session import get_db
 from app.domains.checklist.schemas import (
     RiskAnalysisData,
     RiskAnalysisRequest,
+    RiskReportData,
 )
-from app.domains.checklist.services.can_service import analyze_underwater_risk
+from app.domains.checklist.services.can_service import (
+    analyze_underwater_risk,
+    get_latest_risk_analysis,
+)
 
 router = APIRouter()
 
@@ -74,4 +79,35 @@ async def analyze_risk(
         senior_claim_amount=request.senior_claim_amount,
     )
 
+    return BaseResponse(data=result)
+
+
+@router.get(
+    "/risk",
+    response_model=BaseResponse[RiskReportData | None],
+    status_code=status.HTTP_200_OK,
+)
+async def get_risk_report(
+    nestId: uuid.UUID,
+    db: AsyncSession = Depends(get_db),
+    user_id: uuid.UUID = Depends(get_current_user_uuid),
+) -> BaseResponse[RiskReportData | None]:
+    """저장된 깡통전세 분석 결과(최신 1건)를 조회한다.
+
+    Output:
+        BaseResponse[RiskReportData | None]: 저장된 결과. 분석 이력이 없으면 data=null.
+
+    Exception:
+        NestNotFoundException(404): 대상 둥지를 찾을 수 없는 경우
+        NestPermissionException(403): 요청 사용자가 둥지 소유자가 아닌 경우
+
+    Description:
+        - 새 분석을 수행하지 않으며, 외부 API/DB 쓰기/쿨다운에 영향을 주지 않는다.
+        - 결과가 없으면 data=null. FE는 이 경우 POST를 호출해 새 분석을 트리거한다.
+    """
+    result = await get_latest_risk_analysis(
+        db=db,
+        nest_id=nestId,
+        user_id=user_id,
+    )
     return BaseResponse(data=result)

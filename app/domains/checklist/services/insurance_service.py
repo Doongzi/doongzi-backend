@@ -27,10 +27,13 @@ from app.domains.checklist.schemas import (
     IneligibleReasonData,
     InsuranceAnalysisData,
     InsuranceAnalysisDetail,
+    InsuranceReportData,
 )
 from app.domains.checklist.services.ocr_parser import parse_ocr_for_insurance
 from app.domains.checklist.services.report_storage import (
     calculate_risk_level,
+    get_latest_report,
+    is_stale,
     save_report,
 )
 from app.domains.checklist.exceptions import (
@@ -509,4 +512,44 @@ async def _do_insurance_analysis(
         ineligible_reasons=reasons,
         warnings=warnings,
         analysis=analysis,
+    )
+
+
+async def get_latest_insurance_analysis(
+    *,
+    db: AsyncSession,
+    nest_id: uuid.UUID,
+    user_id: uuid.UUID,
+) -> InsuranceReportData | None:
+    """저장된 보증보험 분석 결과(최신 1건)를 조회한다.
+
+    UnderwaterRiskReport에 보증보험 컬럼(insurance_eligible)이 채워진 row만 의미가 있다.
+    한 번도 분석하지 않았거나 깡통 분석만 수행한 둥지의 경우 None을 반환한다.
+    """
+    nest = await db.scalar(select(Nest).where(Nest.id == nest_id))
+    if nest is None:
+        raise NestNotFoundException()
+    if nest.user_id != user_id:
+        raise NestPermissionException()
+
+    report = await get_latest_report(db, nest_id)
+    if report is None or report.insurance_eligible is None:
+        return None
+
+    raw_reasons = report.insurance_ineligible_reasons
+    ineligible_reasons: list[IneligibleReasonData] = []
+    if raw_reasons and isinstance(raw_reasons, dict):
+        for r in raw_reasons.get("reasons", []):
+            code = r.get("code")
+            message = r.get("message")
+            if code and message:
+                ineligible_reasons.append(
+                    IneligibleReasonData(code=code, message=message)
+                )
+
+    return InsuranceReportData(
+        eligible=report.insurance_eligible,
+        ineligible_reasons=ineligible_reasons,
+        is_stale=is_stale(report),
+        created_at=report.created_at,
     )
