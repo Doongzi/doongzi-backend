@@ -133,6 +133,7 @@ async def get_registry_issue_status(
 
     file_url: str | None = None
     ocr_task_id: uuid.UUID | None = None
+    # hidden 자동발급 task는 status 조회가 가능해도 파일 URL/OCR 진입점은 노출하지 않는다.
     if (
         issuance_task.status == TaskStatusEnum.SUCCESS
         and issuance_task.file_id
@@ -385,6 +386,7 @@ async def get_ledger_issue_status(
     )
 
     file_url: str | None = None
+    # hidden 자동발급 task는 status 조회가 가능해도 파일 URL은 노출하지 않는다.
     if (
         issuance_task.status == TaskStatusEnum.SUCCESS
         and issuance_task.file_id

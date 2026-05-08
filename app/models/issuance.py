@@ -70,6 +70,8 @@ class IssuanceTask(Base, TimestampMixin):
         default=IssuanceTriggeredByEnum.AUTO,
         server_default="AUTO",
     )
+    # 사용자가 명시적으로 발급 결과를 보려고 한 시점.
+    # AUTO/MANUAL/MANUAL_UPLOAD 발급 출처와 별개로 UI 노출 가능 여부를 판단한다.
     visible_to_user_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True),
         nullable=True,

@@ -293,6 +293,7 @@ async def complete_manual_upload(
             status=TaskStatusEnum.SUCCESS,
             triggered_by=IssuanceTriggeredByEnum.MANUAL_UPLOAD,
             file_id=file_record.id,
+            # 직접 업로드는 사용자 명시 액션이므로 생성 즉시 UI 노출 대상이다.
             visible_to_user_at=datetime.now(timezone.utc),
         )
         db.add(issuance_task)

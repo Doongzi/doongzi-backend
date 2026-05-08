@@ -64,7 +64,10 @@ def _mark_visible_to_user(
     requested_by_user: bool,
     now: datetime,
 ) -> bool:
-    """Mark a reused issuance task as visible after an explicit user action."""
+    """사용자 요청이 재사용 task를 UI에 노출 가능한 상태로 전환했으면 True를 반환합니다.
+
+    triggered_by는 발급 출처이므로 AUTO task를 재사용해도 MANUAL로 바꾸지 않습니다.
+    """
     if requested_by_user and task.visible_to_user_at is None:
         task.visible_to_user_at = now
         return True
@@ -76,6 +79,7 @@ async def _get_latest_document_file(
     nest_id: uuid.UUID,
     doc_type: DocumentTypeEnum,
 ) -> File | None:
+    """발급 task 연결이 누락된 과거 파일을 사용자 요청 시 복구하기 위한 최신 파일 조회."""
     result = await db.execute(
         select(File)
         .where(
@@ -184,7 +188,7 @@ async def request_issuance(
             if latest_file is None:
                 latest_file = await _get_latest_document_file(db, nest_id, doc_type)
             if latest_file is not None:
-                # Legacy fallback: use an existing ledger file even if its old task link is missing.
+                # 과거 데이터에서 task-file 연결이 누락됐더라도 사용자가 요청하면 파일을 채택해 노출한다.
                 issuance_task = IssuanceTask(
                     nest_id=nest_id,
                     document_type=doc_type,
