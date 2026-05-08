@@ -439,6 +439,8 @@ def _to_nest_data(
         memo=nest.memo,
         created_at=nest.created_at,
         updated_at=nest.updated_at,
+        latest_registry_task_id=registry.get("task_id"),
+        latest_ledger_task_id=ledger.get("task_id"),
         latest_registry_status=registry.get("status"),
         latest_ledger_status=ledger.get("status"),
         has_registry_file=registry.get("has_file", False),
@@ -523,6 +525,7 @@ async def _build_issuance_map_for_nests(
     # 최신 task (status 용): 모든 status 포함 ROW_NUMBER 파티션
     latest_ranked = (
         select(
+            IssuanceTask.id,
             IssuanceTask.nest_id,
             IssuanceTask.document_type,
             IssuanceTask.status,
@@ -540,6 +543,7 @@ async def _build_issuance_map_for_nests(
         .subquery()
     )
     latest_query = select(
+        latest_ranked.c.id,
         latest_ranked.c.nest_id,
         latest_ranked.c.document_type,
         latest_ranked.c.status,
@@ -583,6 +587,7 @@ async def _build_issuance_map_for_nests(
         entry = result.setdefault(row.nest_id, {}).setdefault(
             _doc_key(row.document_type), {}
         )
+        entry["task_id"] = row.id
         entry["status"] = row.status
         entry["has_file"] = False  # 기본값, 아래 루프에서 덮어씀
 

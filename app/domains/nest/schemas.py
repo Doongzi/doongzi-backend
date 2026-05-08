@@ -246,6 +246,8 @@ class NestData(BaseModel):
     updated_at: datetime | None
 
     # 사용자에게 노출된 최신 발급 상태 (목록/상세 공통) — 숨김 자동 발급 task는 제외
+    latest_registry_task_id: uuid.UUID | None = None
+    latest_ledger_task_id: uuid.UUID | None = None
     latest_registry_status: TaskStatusEnum | None = None
     latest_ledger_status: TaskStatusEnum | None = None
 

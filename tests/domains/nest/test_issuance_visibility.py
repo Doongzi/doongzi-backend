@@ -84,11 +84,13 @@ async def test_hidden_auto_ledger_success_is_excluded_from_nest_file_badge() -> 
 @pytest.mark.asyncio
 async def test_visible_ledger_success_is_included_in_nest_file_badge() -> None:
     nest_id = uuid.uuid4()
+    task_id = uuid.uuid4()
     file_id = uuid.uuid4()
     db = _FakeDb(
         execute_rows=[
             [
                 SimpleNamespace(
+                    id=task_id,
                     nest_id=nest_id,
                     document_type=DocumentTypeEnum.LEDGER,
                     status=TaskStatusEnum.SUCCESS,
@@ -121,6 +123,7 @@ async def test_visible_ledger_success_is_included_in_nest_file_badge() -> None:
     )
 
     assert nest_data.latest_ledger_status == TaskStatusEnum.SUCCESS
+    assert nest_data.latest_ledger_task_id == task_id
     assert nest_data.has_ledger_file is True
     assert nest_data.latest_ledger_file_url == "https://example.com/ledger.pdf"
 
