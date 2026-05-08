@@ -1,4 +1,4 @@
-"""issuance_service.py 단위 테스트 — TD-269 변경사항 검증."""
+"""issuance_service.py 단위/통합 테스트."""
 
 from __future__ import annotations
 
@@ -113,6 +113,7 @@ async def _create_file(
     nest_id: uuid.UUID,
     doc_type: DocumentTypeEnum,
 ) -> FileModel:
+    """테스트용 File 레코드를 생성합니다."""
     file_record = FileModel(
         nest_id=nest_id,
         document_type=doc_type,
@@ -196,7 +197,10 @@ class TestIsStaleTask:
 
 
 class TestMarkVisibleToUser:
+    """_mark_visible_to_user 순수 함수 테스트."""
+
     def test_user_request_marks_task_visible(self) -> None:
+        """사용자 명시 요청이면 task를 사용자 노출 상태로 전환합니다."""
         task = MagicMock(spec=IssuanceTask)
         task.visible_to_user_at = None
         now = datetime(2026, 1, 1, 12, 0, 0, tzinfo=timezone.utc)
@@ -207,6 +211,7 @@ class TestMarkVisibleToUser:
         assert task.visible_to_user_at == now
 
     def test_auto_request_does_not_mark_visible(self) -> None:
+        """백그라운드 자동 요청이면 사용자 노출 상태로 전환하지 않습니다."""
         task = MagicMock(spec=IssuanceTask)
         task.visible_to_user_at = None
         now = datetime(2026, 1, 1, 12, 0, 0, tzinfo=timezone.utc)
@@ -256,6 +261,7 @@ class TestRequestIssuance:
         self,
         db_session: AsyncSession,
     ) -> None:
+        """사용자 요청이 기존 AUTO SUCCESS 건축물대장을 visible 상태로 전환합니다."""
         user = await _create_user(db_session)
         nest = await _create_nest(db_session, user.id)
         file_record = await _create_file(db_session, nest.id, DocumentTypeEnum.LEDGER)
@@ -285,6 +291,7 @@ class TestRequestIssuance:
         self,
         db_session: AsyncSession,
     ) -> None:
+        """사용자 요청 시 file_id가 누락된 SUCCESS 태스크를 최신 파일로 보정합니다."""
         user = await _create_user(db_session)
         nest = await _create_nest(db_session, user.id)
         file_record = await _create_file(db_session, nest.id, DocumentTypeEnum.LEDGER)
@@ -314,6 +321,7 @@ class TestRequestIssuance:
         self,
         db_session: AsyncSession,
     ) -> None:
+        """연결된 task가 없는 기존 건축물대장 파일은 새 발급 없이 채택합니다."""
         user = await _create_user(db_session)
         nest = await _create_nest(db_session, user.id)
         file_record = await _create_file(db_session, nest.id, DocumentTypeEnum.LEDGER)
@@ -452,7 +460,7 @@ class TestRequestIssuance:
         self,
         db_session: AsyncSession,
     ) -> None:
-        """Manual request marks a reused AUTO PROCESSING task visible."""
+        """사용자 요청이 기존 AUTO PROCESSING 태스크를 visible 상태로 전환합니다."""
         user = await _create_user(db_session)
         nest = await _create_nest(db_session, user.id)
         existing = await _create_issuance_task(

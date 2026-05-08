@@ -121,7 +121,8 @@ async def get_registry_issue_status(
 
     Description:
         - 등기부등본 발급 태스크의 현재 상태를 조회합니다.
-        - 발급이 성공했고 file_id가 있으면 pre-signed URL을 생성해 함께 반환합니다.
+        - 발급이 성공했고 file_id가 있더라도 사용자에게 노출된 task일 때만
+          pre-signed URL과 OCR task_id를 함께 반환합니다.
     """
     issuance_task = await get_issuance_status(
         db=db,
@@ -133,7 +134,6 @@ async def get_registry_issue_status(
 
     file_url: str | None = None
     ocr_task_id: uuid.UUID | None = None
-    # hidden 자동발급 task는 status 조회가 가능해도 파일 URL/OCR 진입점은 노출하지 않는다.
     if (
         issuance_task.status == TaskStatusEnum.SUCCESS
         and issuance_task.file_id
@@ -375,7 +375,8 @@ async def get_ledger_issue_status(
 
     Description:
         - 건축물대장 발급 태스크의 현재 상태를 조회합니다.
-        - 발급이 성공했고 file_id가 있으면 pre-signed URL을 생성해 함께 반환합니다.
+        - 발급이 성공했고 file_id가 있더라도 사용자에게 노출된 task일 때만
+          pre-signed URL을 함께 반환합니다.
     """
     issuance_task = await get_issuance_status(
         db=db,
@@ -386,7 +387,6 @@ async def get_ledger_issue_status(
     )
 
     file_url: str | None = None
-    # hidden 자동발급 task는 status 조회가 가능해도 파일 URL은 노출하지 않는다.
     if (
         issuance_task.status == TaskStatusEnum.SUCCESS
         and issuance_task.file_id
@@ -483,7 +483,8 @@ async def complete_registry_manual_upload(
 
     Description:
         - presign으로 받은 s3_key를 다시 검증하고 S3에서 실제 업로드된 파일의 메타데이터/매직바이트를 확인합니다.
-        - 검증 통과 시 File + IssuanceTask(MANUAL_UPLOAD, SUCCESS) 레코드를 한 트랜잭션으로 insert합니다.
+        - 검증 통과 시 File + IssuanceTask(MANUAL_UPLOAD, SUCCESS, visible) 레코드를
+          한 트랜잭션으로 insert합니다.
     """
     issuance_task = await complete_manual_upload(
         db=db,
@@ -578,7 +579,8 @@ async def complete_ledger_manual_upload(
 
     Description:
         - presign으로 받은 s3_key를 다시 검증하고 S3에서 실제 업로드된 파일의 메타데이터/매직바이트를 확인합니다.
-        - 검증 통과 시 File + IssuanceTask(MANUAL_UPLOAD, SUCCESS) 레코드를 한 트랜잭션으로 insert합니다.
+        - 검증 통과 시 File + IssuanceTask(MANUAL_UPLOAD, SUCCESS, visible) 레코드를
+          한 트랜잭션으로 insert합니다.
     """
     issuance_task = await complete_manual_upload(
         db=db,

@@ -1,4 +1,4 @@
-"""Nest response visibility rules for issuance files."""
+"""둥지 응답의 발급 파일 사용자 노출 규칙 테스트."""
 
 from __future__ import annotations
 
@@ -62,6 +62,7 @@ def _fake_nest(nest_id: uuid.UUID):
 
 @pytest.mark.asyncio
 async def test_hidden_auto_ledger_success_is_excluded_from_nest_file_badge() -> None:
+    """hidden AUTO SUCCESS 건축물대장은 둥지 파일 뱃지에서 제외합니다."""
     nest_id = uuid.uuid4()
     db = _FakeDb(execute_rows=[[], []])
 
@@ -83,6 +84,7 @@ async def test_hidden_auto_ledger_success_is_excluded_from_nest_file_badge() -> 
 
 @pytest.mark.asyncio
 async def test_visible_ledger_success_is_included_in_nest_file_badge() -> None:
+    """visible SUCCESS 건축물대장은 둥지 파일 뱃지와 파일 URL에 포함합니다."""
     nest_id = uuid.uuid4()
     task_id = uuid.uuid4()
     file_id = uuid.uuid4()
@@ -130,6 +132,7 @@ async def test_visible_ledger_success_is_included_in_nest_file_badge() -> None:
 
 @pytest.mark.asyncio
 async def test_issuance_map_queries_only_visible_tasks() -> None:
+    """둥지 발급 요약 쿼리는 사용자 노출 task만 조회합니다."""
     db = _FakeDb(execute_rows=[[], []])
 
     await _build_issuance_map_for_nests(

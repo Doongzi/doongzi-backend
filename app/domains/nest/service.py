@@ -413,9 +413,9 @@ def _to_nest_data(
     """
     Input:
         nest (Nest): 둥지 ORM 객체
-        issuance_map (dict | None): document_type별 최신 발급 정보
-            예: {"REGISTRY": {"status": ..., "has_file": ..., "file_url": ...}, ...}
-        include_file_url (bool): True이면 file_url을 포함 (상세용)
+        issuance_map (dict | None): document_type별 사용자 노출 발급 정보
+            예: {"REGISTRY": {"task_id": ..., "status": ..., "has_file": ..., "file_url": ...}, ...}
+        include_file_url (bool): True이면 사용자에게 노출된 file_url을 포함 (상세용)
 
     Output:
         NestData: API 응답용 Pydantic 스키마
@@ -507,10 +507,10 @@ async def _build_issuance_map_for_nests(
     Input:
         db (AsyncSession): 비동기 DB 세션
         nest_ids (list[uuid.UUID]): 조회할 둥지 ID 목록
-        include_file_url (bool): True이면 최신 SUCCESS 파일의 presigned URL을 entry에 포함
+        include_file_url (bool): True이면 사용자에게 노출된 최신 SUCCESS 파일의 presigned URL을 entry에 포함
 
     Output:
-        dict[nest_id, dict[doc_type_key, {"status": ..., "has_file": ..., "file_url"?: ...}]]
+        dict[nest_id, dict[doc_type_key, {"task_id"?: ..., "status"?: ..., "has_file": ..., "file_url"?: ...}]]
 
     Description:
         - status는 visible_to_user_at이 있는 가장 최근 IssuanceTask(모든 status 포함)의 status.
@@ -522,7 +522,7 @@ async def _build_issuance_map_for_nests(
     if not nest_ids:
         return {}
 
-    # 최신 task (status 용): 모든 status 포함 ROW_NUMBER 파티션
+    # 사용자에게 노출된 최신 task (status 용): 모든 status 포함 ROW_NUMBER 파티션
     latest_ranked = (
         select(
             IssuanceTask.id,
@@ -550,7 +550,7 @@ async def _build_issuance_map_for_nests(
     ).where(latest_ranked.c.rn == 1)
     latest_rows = (await db.execute(latest_query)).all()
 
-    # 최신 SUCCESS task (has_file / file_url 용): SUCCESS + file_id 존재만 필터링한 뒤 ROW_NUMBER
+    # 사용자에게 노출된 최신 SUCCESS task (has_file / file_url 용)
     success_ranked = (
         select(
             IssuanceTask.nest_id,
@@ -665,14 +665,14 @@ async def get_nests(db: AsyncSession, user_id: uuid.UUID) -> list[NestData]:
         user_id (uuid.UUID): 조회 사용자 ID
 
     Output:
-        list[NestData]: 사용자의 둥지 목록 (생성일 오름차순, 최신 발급 상태 포함)
+        list[NestData]: 사용자의 둥지 목록 (생성일 오름차순, 사용자 노출 발급 상태 포함)
 
     Exception:
         없음
 
     Description:
         인증된 사용자가 소유한 둥지 전체를 생성일 오름차순으로 조회합니다.
-        각 둥지의 최신 등기부등본/건축물대장 발급 상태(task_id, status)를 포함합니다.
+        각 둥지의 사용자 노출 등기부등본/건축물대장 발급 상태(task_id, status)를 포함합니다.
     """
     result = await db.execute(
         select(Nest)
@@ -701,7 +701,7 @@ async def get_nest(
         user_id (uuid.UUID): 조회 사용자 ID
 
     Output:
-        NestData: 둥지 상세 정보 (최신 발급 상태 + presigned file URL 포함)
+        NestData: 둥지 상세 정보 (사용자 노출 발급 상태 + presigned file URL 포함)
 
     Exception:
         NestNotFoundException(404): 둥지가 존재하지 않는 경우
@@ -709,7 +709,7 @@ async def get_nest(
 
     Description:
         둥지 ID로 단건 조회 후 소유권을 검증하여 상세 정보를 반환합니다.
-        최신 등기부등본/건축물대장 발급 상태와 presigned 다운로드 URL을 포함합니다.
+        사용자 노출 등기부등본/건축물대장 발급 상태와 presigned 다운로드 URL을 포함합니다.
     """
     result = await db.execute(
         select(Nest).options(selectinload(Nest.property_type)).where(Nest.id == nest_id)

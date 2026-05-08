@@ -64,9 +64,22 @@ def _mark_visible_to_user(
     requested_by_user: bool,
     now: datetime,
 ) -> bool:
-    """사용자 요청이 재사용 task를 UI에 노출 가능한 상태로 전환했으면 True를 반환합니다.
+    """
+    Input:
+        - task (IssuanceTask): 재사용할 발급 작업 레코드
+        - requested_by_user (bool): 현재 요청이 사용자 명시 발급 요청이면 True
+        - now (datetime): visible_to_user_at에 기록할 UTC 기준 시각
 
-    triggered_by는 발급 출처이므로 AUTO task를 재사용해도 MANUAL로 바꾸지 않습니다.
+    Output:
+        - bool: visible_to_user_at이 새로 기록되었으면 True
+
+    Exception:
+        - 없음
+
+    Description:
+        - 사용자 명시 요청이 기존 AUTO/MANUAL task를 재사용할 때 UI 노출 가능 시점을 기록합니다.
+        - triggered_by는 발급 출처이므로 AUTO task를 재사용해도 MANUAL로 바꾸지 않습니다.
+        - commit은 호출부에서 책임집니다.
     """
     if requested_by_user and task.visible_to_user_at is None:
         task.visible_to_user_at = now
@@ -79,7 +92,22 @@ async def _get_latest_document_file(
     nest_id: uuid.UUID,
     doc_type: DocumentTypeEnum,
 ) -> File | None:
-    """발급 task 연결이 누락된 과거 파일을 사용자 요청 시 복구하기 위한 최신 파일 조회."""
+    """
+    Input:
+        - db (AsyncSession): 데이터베이스 비동기 세션
+        - nest_id (uuid.UUID): 파일을 조회할 둥지 ID
+        - doc_type (DocumentTypeEnum): 조회할 문서 종류
+
+    Output:
+        - File | None: 해당 둥지/문서 유형의 최신 S3 파일 레코드. 없으면 None
+
+    Exception:
+        - 없음
+
+    Description:
+        - 발급 task의 file_id 연결이 누락된 과거 데이터 보정에 사용합니다.
+        - 사용자가 건축물대장 발급을 요청했을 때 기존 파일이 있으면 새 발급을 dispatch하지 않고 파일을 채택합니다.
+    """
     result = await db.execute(
         select(File)
         .where(
