@@ -7,7 +7,7 @@
     1) create_manual_upload_url: 소유권/도큐타입 검증 후 presigned PUT URL과 s3_key 반환
     2) FE가 브라우저에서 S3로 직접 PUT 업로드
     3) complete_manual_upload: 소유권 재검증 + 파일 유효성 검증 후
-       File row + IssuanceTask(MANUAL_UPLOAD, SUCCESS) row를 한 트랜잭션으로 insert
+       File row + IssuanceTask(MANUAL_UPLOAD, SUCCESS, visible) row를 한 트랜잭션으로 insert
 
 저장 위치:
     manual-uploads/{user_id}/{nest_id}/{doc_lower}/{uuid}.pdf
@@ -15,6 +15,7 @@
 
 import logging
 import uuid
+from datetime import datetime, timezone
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -230,7 +231,7 @@ async def complete_manual_upload(
     s3_key: str,
 ) -> IssuanceTask:
     """
-    수동 업로드를 마무리하고 File + IssuanceTask(MANUAL_UPLOAD, SUCCESS) 레코드를 생성합니다.
+    수동 업로드를 마무리하고 File + IssuanceTask(MANUAL_UPLOAD, SUCCESS, visible) 레코드를 생성합니다.
 
     Input:
         - db (AsyncSession): 데이터베이스 비동기 세션
@@ -240,7 +241,8 @@ async def complete_manual_upload(
         - s3_key (str): create_manual_upload_url이 반환했던 S3 키
 
     Output:
-        - IssuanceTask: 생성된 수동 업로드 레코드 (status=SUCCESS, triggered_by=MANUAL_UPLOAD)
+        - IssuanceTask: 생성된 수동 업로드 레코드
+          (status=SUCCESS, triggered_by=MANUAL_UPLOAD, visible_to_user_at 기록)
 
     Exception:
         - NestNotFoundException(404) / NestPermissionException(403)
@@ -254,6 +256,7 @@ async def complete_manual_upload(
     Description:
         - 검증 단계(HeadObject / 매직바이트) 실패 시 업로드된 S3 오브젝트를 best-effort로 삭제한다.
         - Content-Disposition을 `attachment`로 재기록해 브라우저 인라인 렌더링을 차단한다.
+        - 수동 업로드는 사용자 명시 액션이므로 생성 즉시 UI 노출 대상으로 기록한다.
         - DB 커밋 실패 시에도 S3 오브젝트를 best-effort로 정리한다.
     """
     if doc_type not in SUPPORTED_DOCUMENT_TYPES:
@@ -292,6 +295,7 @@ async def complete_manual_upload(
             status=TaskStatusEnum.SUCCESS,
             triggered_by=IssuanceTriggeredByEnum.MANUAL_UPLOAD,
             file_id=file_record.id,
+            visible_to_user_at=datetime.now(timezone.utc),
         )
         db.add(issuance_task)
         await db.commit()

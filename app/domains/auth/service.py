@@ -761,6 +761,37 @@ async def reissue_access_token(redis: Redis, refresh_token: str) -> tuple[str, s
     return new_access_token, new_refresh_token
 
 
+async def verify_password_reset_token(redis: Redis, email: str, token: str) -> None:
+    """
+    Input:
+        - redis (Redis): 비동기 레디스 클라이언트
+        - email (str): 비밀번호를 재설정할 이메일 주소
+        - token (str): 이메일로 수신한 UUID 재설정 토큰
+
+    Output:
+        - None: 검증 성공 시 반환값 없음
+
+    Exception:
+        - PasswordResetTokenNotFoundException(404): 토큰이 존재하지 않거나 만료된 경우
+        - InvalidPasswordResetTokenException(401): 토큰이 저장된 값과 일치하지 않는 경우
+
+    Description:
+        - Redis에서 토큰을 조회하여 일치 여부만 확인합니다. 토큰은 삭제하지 않습니다.
+        - 실제 비밀번호 변경은 reset_password_by_token에서 토큰을 원자적으로 검증·삭제합니다.
+    """
+    reset_key = f"auth:password_reset:{email}"
+    saved_token = await redis.get(reset_key)
+
+    if not saved_token:
+        raise PasswordResetTokenNotFoundException()
+
+    if isinstance(saved_token, bytes):
+        saved_token = saved_token.decode("utf-8")
+
+    if saved_token != token:
+        raise InvalidPasswordResetTokenException()
+
+
 async def reset_password_by_token(
     db: AsyncSession, redis: Redis, email: str, token: str, new_password: str
 ) -> None:

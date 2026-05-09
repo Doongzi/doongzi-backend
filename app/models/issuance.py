@@ -1,7 +1,8 @@
 from __future__ import annotations
 from typing import TYPE_CHECKING
+from datetime import datetime
 import uuid
-from sqlalchemy import String, ForeignKey, Enum, text
+from sqlalchemy import DateTime, String, ForeignKey, Enum, text
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -27,6 +28,7 @@ class IssuanceTask(Base, TimestampMixin):
           AUTO(둥지 생성 시 자동 발급) / MANUAL(사용자 요청 재발급) / MANUAL_UPLOAD(사용자 PDF 직접 업로드).
         - AUTO·MANUAL: Celery 태스크가 PENDING으로 생성되고 완료/실패 시 상태 전이.
         - MANUAL_UPLOAD: 사용자 업로드 검증 완료 시 SUCCESS + file_id로 바로 insert (celery_task_id/error_code는 NULL).
+        - visible_to_user_at으로 발급 출처와 별개인 사용자 UI 노출 가능 여부를 판단합니다.
         - 성공 시 file_id에 획득된 파일 레코드가 연결됩니다.
         - 실패 시 error_code에 실패 원인이 기록됩니다 (AUTO·MANUAL 전용).
     """
@@ -68,6 +70,11 @@ class IssuanceTask(Base, TimestampMixin):
         Enum(IssuanceTriggeredByEnum, native_enum=False, length=20),
         default=IssuanceTriggeredByEnum.AUTO,
         server_default="AUTO",
+    )
+    # 사용자가 명시적으로 발급 결과를 보려고 한 시점
+    visible_to_user_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
     )
 
     nest: Mapped["Nest"] = relationship(back_populates="issuance_tasks")
