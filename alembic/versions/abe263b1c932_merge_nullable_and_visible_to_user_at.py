@@ -5,15 +5,13 @@ Revises: 81a46c879fed, f0a1b2c3d4e5
 Create Date: 2026-05-09 14:23:59.508093
 
 """
-from typing import Sequence, Union
 
-from alembic import op
-import sqlalchemy as sa
+from typing import Sequence, Union
 
 
 # revision identifiers, used by Alembic.
-revision: str = 'abe263b1c932'
-down_revision: Union[str, Sequence[str], None] = ('81a46c879fed', 'f0a1b2c3d4e5')
+revision: str = "abe263b1c932"
+down_revision: Union[str, Sequence[str], None] = ("81a46c879fed", "f0a1b2c3d4e5")
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 
