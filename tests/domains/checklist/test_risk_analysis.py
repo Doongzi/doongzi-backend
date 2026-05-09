@@ -349,7 +349,7 @@ async def test_analyze_risk_returns_429_on_nest_cooldown(client: AsyncClient) ->
         )
 
     assert response.status_code == 429
-    assert "30분" in response.json()["message"]
+    assert "잠시 후 다시 시도" in response.json()["message"]
 
 
 @pytest.mark.asyncio

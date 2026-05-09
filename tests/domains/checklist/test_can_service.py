@@ -131,9 +131,9 @@ class TestGenerateRiskDescription:
         )
 
         assert "선순위채권" in desc
-        assert "50,000,000원" in desc
-        assert "300,000,000원" in desc
-        assert "500,000,000원" in desc
+        assert "5,000만원" in desc
+        assert "3억원" in desc
+        assert "5억원" in desc
         assert "60.0%" in desc
         assert "안전" in desc
 
