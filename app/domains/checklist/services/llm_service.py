@@ -12,7 +12,9 @@
 
 import json
 import logging
+import re
 import uuid
+from datetime import date
 from typing import Any
 
 import openai
@@ -132,7 +134,7 @@ def _compress_ocr_json(ocr_json: dict) -> dict:
     for section in ocr_json.get("sections", []):
         compressed_rows = []
 
-        for row in section.get("rows", []):
+        for row_position, row in enumerate(section.get("rows", [])):
             row_status = row.get("row_status", "active")
             compressed_data = {}
 
@@ -143,7 +145,11 @@ def _compress_ocr_json(ocr_json: dict) -> dict:
 
             if compressed_data:
                 compressed_rows.append(
-                    {"row_status": row_status, "data": compressed_data}
+                    {
+                        "row_index": row.get("row_index", row_position),
+                        "row_status": row_status,
+                        "data": compressed_data,
+                    }
                 )
 
         if compressed_rows:
@@ -158,6 +164,306 @@ def _compress_ocr_json(ocr_json: dict) -> dict:
         "document_id": ocr_json.get("document_id"),
         "sections": compressed_sections,
     }
+
+
+# ────────────────────────────────────────────────────────────────
+# OCR 상태 분석 (LLM 응답 사후 보정용)
+# ────────────────────────────────────────────────────────────────
+
+_KOREAN_DATE_RE = re.compile(
+    r"(?P<year>\d{4})\s*년\s*(?P<month>\d{1,2})\s*월\s*(?P<day>\d{1,2})\s*일"
+)
+_NUMERIC_DATE_RE = re.compile(
+    r"(?P<year>\d{4})\s*[.\-/]\s*(?P<month>\d{1,2})\s*[.\-/]\s*(?P<day>\d{1,2})"
+)
+
+_SEPARATE_REGISTRATION_EXISTS_RE = re.compile(r"별도\s*등기\s*있\s*음")
+_SEPARATE_REGISTRATION_CANCEL_RE = re.compile(r"별도\s*등기\s*말\s*소")
+
+# creates: 새 권리를 만드는 등기 (이전·변경은 기존 권리 수정이므로 제외)
+# cancels: 기존 권리를 소멸시키는 등기
+_RIGHT_EVENT_SPECS: tuple[dict, ...] = (
+    {
+        "path": ("집정보", "소유권침해내역", "가압류"),
+        "creates": (r"가압류",),
+        "cancels": (r"가압류.*(말소|해제|취하|취소)",),
+    },
+    {
+        "path": ("집정보", "소유권침해내역", "압류"),
+        "creates": (r"(?<!가)압류", r"공매공고"),
+        "cancels": (r"(?<!가)압류.*(말소|해제|취하|취소)", r"공매공고.*(말소|취소)"),
+    },
+    {
+        "path": ("집정보", "소유권침해내역", "가등기"),
+        "creates": (r"가등기",),
+        "cancels": (r"가등기.*(말소|해제|취하|취소)",),
+    },
+    {
+        "path": ("집정보", "소유권침해내역", "환매특약"),
+        "creates": (r"환매특약",),
+        "cancels": (r"환매특약.*(말소|해제|소멸|취소)",),
+    },
+    {
+        "path": ("집정보", "소유권침해내역", "가처분"),
+        # "가처분등기의 촉탁으로 인하여" 같은 소유권 이전 사유 문구에서 오탐 방지
+        "creates": (r"(?<!\w)가처분(?!\w)",),
+        "cancels": (r"가처분.*(말소|해제|취하|취소)",),
+    },
+    {
+        "path": ("집정보", "소유권침해내역", "질권"),
+        # "질권설정등기" 형태(별도등기 참조 문구)에서 오탐 방지
+        "creates": (r"(?<!\w)질권설정(?!\w)", r"전세권을\s*목적으로\s*한\s*저당권설정(?!\w)"),
+        "cancels": (r"질권.*(말소|해제|소멸|취소)", r"저당권.*(말소|해제|소멸|취소)"),
+    },
+    {
+        "path": ("집정보", "소유권외권리사항", "근저당권"),
+        # 이전·변경은 기존 근저당의 수정이므로 creates에서 제외
+        "creates": (r"근저당권설정",),
+        "cancels": (r"근저당권.*(말소|해제|소멸|취소)",),
+    },
+    {
+        "path": ("집정보", "소유권외권리사항", "신탁등기"),
+        # 신탁이 단독 행으로 등장할 때만 등기 생성으로 인식:
+        # "무궁화신탁"(회사명), "신탁원부", "갑구 N번 신탁 등기"(별도등기 참조) 등 오탐 방지
+        "creates": (r"(?:^|\n)신탁\s*(?:\n|$)",),
+        "cancels": (r"신탁.*(말소|해제|종료|취소)", r"신탁재산.*귀속"),
+    },
+    {
+        "path": ("집정보", "소유권외권리사항", "전세권"),
+        "creates": (r"전세권설정",),
+        "cancels": (r"전세권.*(말소|해제|소멸|취소)",),
+    },
+    {
+        "path": ("집정보", "소유권외권리사항", "지상권"),
+        "creates": (r"(?<!구분)지상권설정",),
+        "cancels": (r"(?<!구분)지상권.*(말소|해제|소멸|취소)",),
+    },
+    {
+        "path": ("집정보", "소유권외권리사항", "구분지상권"),
+        "creates": (r"구분지상권설정",),
+        "cancels": (r"구분지상권.*(말소|해제|소멸|취소)",),
+    },
+    {
+        "path": ("집정보", "소유권외권리사항", "지역권"),
+        "creates": (r"지역권설정",),
+        "cancels": (r"지역권.*(말소|해제|소멸|취소)",),
+    },
+    {
+        "path": ("집정보", "경매공매내역"),
+        "creates": (r"임의경매개시결정", r"강제경매개시결정", r"공매공고"),
+        # "임의경매로 인한 매각"은 소유권이전·근저당 말소 등의 등기원인으로도 쓰이므로 제외.
+        # 경매개시결정이 완료되면 해당 행이 row_status=canceled로 처리되어 이미 history에 반영됨.
+        "cancels": (
+            r"경매.*(말소|취하|취소)",
+            r"공매공고.*(말소|취하|취소)",
+        ),
+    },
+    {
+        "path": ("보증금관련분쟁이력", "임차권등기명령"),
+        "creates": (r"임차권등기명령", r"임차권등기", r"주택임차권"),
+        "cancels": (r"임차권등기.*(말소|해제|취하|취소)", r"주택임차권.*(말소|해제|취하|취소)"),
+    },
+)
+
+
+def _matches_any(text: str, patterns: tuple[str, ...]) -> bool:
+    return any(re.search(p, text) for p in patterns)
+
+
+def _extract_first_date(text: str) -> str | None:
+    for pattern in (_KOREAN_DATE_RE, _NUMERIC_DATE_RE):
+        m = pattern.search(text)
+        if not m:
+            continue
+        y, mo, d = int(m.group("year")), int(m.group("month")), int(m.group("day"))
+        try:
+            date(y, mo, d)
+        except ValueError:
+            continue
+        return f"{y:04d}-{mo:02d}-{d:02d}"
+    return None
+
+
+def _join_row_texts(row: dict, key: str) -> str:
+    texts = [
+        str(cell.get(key, "")).strip()
+        for cell in row.get("data", {}).values()
+        if isinstance(cell, dict) and cell.get(key, "").strip()
+    ]
+    return "\n".join(texts)
+
+
+def _iter_rows(ocr_json: dict):
+    for section in ocr_json.get("sections", []):
+        yield from section.get("rows", [])
+
+
+def _detect_right_event_state(ocr_json: dict, spec: dict) -> dict[str, int]:
+    """
+    rows 배열을 등기 시간순(위→아래)으로 순회하며 권리의 현재 건수와 과거 이력 건수를 산출합니다.
+
+    - 현재유효 텍스트에서 creates 패턴 → active_count +1 (새 권리 발생)
+    - 현재유효 텍스트에서 cancels 패턴 → active_count -1, history +1 (앞선 권리 소멸)
+    - 말소내용 텍스트에서 creates 패턴 → history +1 (이미 말소된 과거 권리)
+    cancels를 먼저 체크해 "가압류말소" 같은 텍스트가 creates로 오산정되는 것을 방지합니다.
+    """
+    active_count = 0
+    history_count = 0
+    creates_patterns = spec["creates"]
+    cancel_patterns = spec["cancels"]
+
+    for row in _iter_rows(ocr_json):
+        active_text = _join_row_texts(row, "현재유효")
+        canceled_text = _join_row_texts(row, "말소내용")
+
+        if _matches_any(active_text, cancel_patterns):
+            if active_count > 0:
+                active_count -= 1
+                history_count += 1
+            # active_count=0이면 해당 권리는 canceled_text에서 이미 history로 집계됨
+        elif _matches_any(active_text, creates_patterns):
+            active_count += 1
+
+        # partial 행에서 현재유효가 이미 creates 패턴에 매칭됐으면
+        # 말소내용은 같은 등기가 줄 그어진 것이므로 별도 이벤트로 카운팅하지 않음
+        active_matched_create = (
+            not _matches_any(active_text, cancel_patterns)
+            and _matches_any(active_text, creates_patterns)
+        )
+        if not active_matched_create and _matches_any(canceled_text, creates_patterns):
+            history_count += 1
+
+    return {"active_count": active_count, "history_count": history_count}
+
+
+def _get_nested_dict(root: dict[str, Any], path: tuple[str, ...]) -> dict[str, Any] | None:
+    current: Any = root
+    for key in path:
+        if not isinstance(current, dict):
+            return None
+        current = current.get(key)
+    return current if isinstance(current, dict) else None
+
+
+
+def _correct_right_item_to_history(item: dict[str, Any], history_count: int) -> None:
+    """
+    OCR 분석상 현재 유효한 권리가 없는(active_count=0) 항목에 대해
+    LLM이 현재 내역에 잘못 넣은 항목을 말소이력으로 이동하고 건수를 0으로 보정합니다.
+    """
+    current_entries = item.get("내역") if isinstance(item.get("내역"), list) else []
+
+    history = item.get("말소이력")
+    if not isinstance(history, dict):
+        history = {"건수": 0, "내역": []}
+        item["말소이력"] = history
+
+    history_entries = history.get("내역") if isinstance(history.get("내역"), list) else []
+
+    # 말소이력.내역이 비어 있는데 현재 내역에 뭔가 있으면 옮겨줌
+    if current_entries and not history_entries:
+        history_entries = current_entries
+
+    item["건수"] = 0
+    item["내역"] = []
+    history["내역"] = history_entries
+    # LLM의 건수 주장(history.get("건수"))은 신뢰하지 않고, OCR 분석값과 실제 내역 수 중 큰 값으로 설정
+    history["건수"] = max(history_count, len(history_entries))
+
+
+def _detect_separate_registration_state(ocr_json: dict) -> dict[str, Any] | None:
+    """
+    rows를 시간순으로 순회해 별도등기의 현재 유효 여부를 결정합니다.
+
+    - 현재유효에 "별도등기 있음" → currently_exists = True
+    - 현재유효에 "별도등기말소" → currently_exists = False (후속 행이 앞선 행 무효화)
+    - 말소내용에서 발견된 기재는 과거 이력으로만 처리
+
+    관련 기재가 전혀 없으면 None을 반환합니다.
+    """
+    has_evidence = False
+    currently_exists = False
+    saw_cancel = False
+    cancel_date: str | None = None
+    history_count = 0
+
+    for row in _iter_rows(ocr_json):
+        active_text = _join_row_texts(row, "현재유효")
+        canceled_text = _join_row_texts(row, "말소내용")
+
+        if _SEPARATE_REGISTRATION_EXISTS_RE.search(canceled_text):
+            has_evidence = True
+            history_count += 1
+
+        if _SEPARATE_REGISTRATION_CANCEL_RE.search(canceled_text):
+            has_evidence = True
+            history_count += 1
+
+        # 현재유효에서 말소 먼저 체크 (순서 중요)
+        if _SEPARATE_REGISTRATION_CANCEL_RE.search(active_text):
+            has_evidence = True
+            currently_exists = False
+            saw_cancel = True
+            cancel_date = _extract_first_date(active_text) or cancel_date
+            continue
+
+        if _SEPARATE_REGISTRATION_EXISTS_RE.search(active_text):
+            has_evidence = True
+            currently_exists = True
+
+    if not has_evidence:
+        return None
+
+    if currently_exists:
+        return {
+            "exists": True,
+            "note": "현재 유효한 별도등기 있음 기재가 확인됨. 토지 등기부 별도 확인 필요.",
+        }
+
+    if saw_cancel:
+        note = (
+            f"과거 별도등기가 있었으나 {cancel_date} 말소됨"
+            if cancel_date
+            else "과거 별도등기가 있었으나 현재 유효한 별도등기말소 기재가 확인됨"
+        )
+    else:
+        note = "과거 별도등기 있음 기재가 말소된 행에서 확인됨"
+
+    return {"exists": False, "note": note}
+
+
+def _apply_registry_state_overrides(
+    output_report: dict[str, Any],
+    ocr_json: dict,
+) -> None:
+    """
+    LLM 응답을 저장 전에 OCR 시간순 분석 결과로 보정합니다.
+
+    보정 조건: OCR 분석에서 active_count=0이고 history_count>0인 항목만 처리합니다.
+    현재 유효한 권리가 OCR상 하나라도 있으면 LLM 판단을 존중합니다.
+    """
+    for spec in _RIGHT_EVENT_SPECS:
+        state = _detect_right_event_state(ocr_json, spec)
+        if state["active_count"] > 0 or state["history_count"] == 0:
+            continue
+
+        item = _get_nested_dict(output_report, spec["path"])
+        if item is None:
+            continue
+
+        _correct_right_item_to_history(item, state["history_count"])
+
+    sep = _detect_separate_registration_state(ocr_json)
+    if sep is None:
+        return
+
+    prop = output_report.get("물건정보")
+    if not isinstance(prop, dict):
+        prop = {}
+        output_report["물건정보"] = prop
+
+    prop["별도등기여부"] = sep["exists"]
+    prop["별도등기비고"] = sep["note"]
 
 
 # ────────────────────────────────────────────────────────────────
@@ -213,7 +519,12 @@ _SECTION_DESCRIPTION = """
           "지상권대지권" = 대지사용권의 법적 성질이 지상권인 경우 (토지소유자와 건물소유자가 다를 가능성 높음)
           "임차권대지권" = 대지사용권의 법적 성질이 임차권인 경우 (토지소유자와 건물소유자가 다를 가능성 높음)
           → 토지소유자 일치 여부는 실제 권리관계 원인을 함께 보아 별도 판단
-      - 등기원인 및 기타사항에 "별도등기 있음" → 토지 등기부에 별도 권리관계가 있다는 신호. 토지 등기부 별도 확인 필요 (담보·제한 내용은 토지 등기부에서만 확인 가능)
+      - 등기원인 및 기타사항의 "별도등기 있음"은 현재유효 텍스트에 있고, 같은 행 또는 후속 현재유효 행에
+        "별도등기말소"가 없을 때만 현재 별도등기 위험으로 판단
+      - "별도등기 있음"이 row_status "canceled" 행 또는 "말소내용" 안에만 있으면 과거 이력으로만 보고
+        별도등기여부=false
+      - 후속 현재유효 행에 "별도등기말소"가 있으면 별도등기여부=false.
+        별도등기비고에는 "과거 별도등기가 있었으나 YYYY-MM-DD 말소됨"처럼 말소 이력을 남김
       - 이 섹션이 확인되지 않거나 "대지권 미등기" 표시 → 토지와 건물이 별도 등기부일 가능성 있음. OCR 누락 가능성도 포함하여 별도 확인 필요
 
   • 표제부(건물의 표시)  ← 일반건물(단독주택·다가구) 전용
@@ -269,6 +580,18 @@ _JUDGMENT_CRITERIA = """
 
 [생성 순서]
 물건정보·집주인정보·보증금관련분쟁이력·집정보를 먼저 추출한 뒤, 그 결과를 바탕으로 종합평가를 작성하세요.
+
+[말소/순서 해석 기준]
+등기부는 rows 배열의 위에서 아래 순서(row_index 오름차순)로 권리 변동이 기록됩니다.
+항목명 키워드만으로 현재 위험을 판단하지 말고, 반드시 현재유효/말소내용과 후속 행을 함께 보세요.
+
+  - 현재 권리/위험으로 집계할 수 있는 것은 "현재유효" 텍스트에 남아 있는 설정·개시·등기 항목뿐입니다.
+  - row_status "canceled" 행과 "말소내용" 안의 텍스트는 과거 이력입니다. 현재 건수/내역에 넣지 말고 말소이력에만 넣으세요.
+  - "현재유효" 텍스트라도 등기목적이 말소·해제·취하·취소·소멸·종료이면 앞선 권리를 정리한 이력입니다.
+  - 같은 권리 항목에 대해 앞 행에 설정이 있고 뒤 행에 말소가 있으면 뒤 행까지 반영한 최종 상태를 기준으로 건수를 계산하세요.
+  - 근저당권이전·근저당권변경은 새 근저당권 설정이 아닙니다. 기존 건수를 유지하세요.
+  - 예: "근저당권설정"이 말소내용에 있고 현재유효 행에 "근저당권말소"가 있으면 현재 근저당권 건수는 0.
+  - 예: "별도등기 있음"이 말소내용에 있고 후속 현재유효 행에 "별도등기말소"가 있으면 별도등기여부=false.
 
 위험등급 기준 (내부 판단 룰, 법적 기준 아님):
   - "안전": 모든 위험항목 false, 근저당 없음
@@ -485,8 +808,9 @@ _TYPE_CONTEXT = {
 추가 확인 사항 (설명 필드에 반영):
   - 대지권 미등기: 표제부(대지권의 표시) 섹션이 없거나 "대지권 미등기" 표시 시, 토지 사용 권한이
     불확실할 수 있다는 내용을 해당 항목 설명에 포함하세요.
-  - 별도등기: "별도등기 있음" 기재 시 토지 등기부에 별도 담보·제한이 있을 수 있다는 내용을
-    별도등기여부(true)와 함께 별도등기비고에 기재하세요.
+  - 별도등기: "별도등기 있음"이 현재유효 텍스트에 있고, 같은/후속 현재유효 행의 "별도등기말소"로
+    해소되지 않은 경우에만 별도등기여부(true)와 함께 별도등기비고에 기재하세요.
+    말소된 행이나 말소내용의 "별도등기 있음"은 현재 위험으로 보지 마세요.
   - 보증금관련분쟁이력: 을구의 임차권등기명령에서 추출하세요.""",
     "일반건물": """[일반건물 유형 안내]
 이 등기부는 일반건물(단독주택·다가구 등)입니다. 토지는 별도 등기부입니다.
@@ -548,6 +872,8 @@ def _build_messages(ocr_json: dict, registry_type: str) -> list[dict]:
 === 입력 JSON 구조 ===
 - sections: 등기부등본 섹션 목록
   - section.name: 섹션명
+  - rows[].row_index: 원본 OCR 행 번호. rows 배열 순서와 row_index는 등기부의 위에서 아래 순서를
+    나타내며, 후속 행이 이전 행의 권리를 말소·변경할 수 있습니다.
   - rows[].row_status: 행 전체의 말소 상태를 나타냅니다.
       - "active"  : 이 행 전체가 현재 유효함
       - "canceled": 이 행 전체가 말소됨
@@ -707,6 +1033,7 @@ async def analyze_registry_with_llm(
     except json.JSONDecodeError as e:
         logger.error("LLM response parse error: %s", e)
         raise LLMResponseParseException()
+    _apply_registry_state_overrides(output_report, compressed)
     summary: dict[str, Any] | None = output_report.get("종합평가") or None
 
     report = LLMReport(
