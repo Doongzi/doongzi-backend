@@ -212,7 +212,10 @@ _RIGHT_EVENT_SPECS: tuple[dict, ...] = (
     {
         "path": ("집정보", "소유권침해내역", "질권"),
         # "질권설정등기" 형태(별도등기 참조 문구)에서 오탐 방지
-        "creates": (r"(?<!\w)질권설정(?!\w)", r"전세권을\s*목적으로\s*한\s*저당권설정(?!\w)"),
+        "creates": (
+            r"(?<!\w)질권설정(?!\w)",
+            r"전세권을\s*목적으로\s*한\s*저당권설정(?!\w)",
+        ),
         "cancels": (r"질권.*(말소|해제|소멸|취소)", r"저당권.*(말소|해제|소멸|취소)"),
     },
     {
@@ -261,7 +264,10 @@ _RIGHT_EVENT_SPECS: tuple[dict, ...] = (
     {
         "path": ("보증금관련분쟁이력", "임차권등기명령"),
         "creates": (r"임차권등기명령", r"임차권등기", r"주택임차권"),
-        "cancels": (r"임차권등기.*(말소|해제|취하|취소)", r"주택임차권.*(말소|해제|취하|취소)"),
+        "cancels": (
+            r"임차권등기.*(말소|해제|취하|취소)",
+            r"주택임차권.*(말소|해제|취하|취소)",
+        ),
     },
 )
 
@@ -326,24 +332,24 @@ def _detect_right_event_state(ocr_json: dict, spec: dict) -> dict[str, int]:
 
         # partial 행에서 현재유효가 이미 creates 패턴에 매칭됐으면
         # 말소내용은 같은 등기가 줄 그어진 것이므로 별도 이벤트로 카운팅하지 않음
-        active_matched_create = (
-            not _matches_any(active_text, cancel_patterns)
-            and _matches_any(active_text, creates_patterns)
-        )
+        active_matched_create = not _matches_any(
+            active_text, cancel_patterns
+        ) and _matches_any(active_text, creates_patterns)
         if not active_matched_create and _matches_any(canceled_text, creates_patterns):
             history_count += 1
 
     return {"active_count": active_count, "history_count": history_count}
 
 
-def _get_nested_dict(root: dict[str, Any], path: tuple[str, ...]) -> dict[str, Any] | None:
+def _get_nested_dict(
+    root: dict[str, Any], path: tuple[str, ...]
+) -> dict[str, Any] | None:
     current: Any = root
     for key in path:
         if not isinstance(current, dict):
             return None
         current = current.get(key)
     return current if isinstance(current, dict) else None
-
 
 
 def _correct_right_item_to_history(item: dict[str, Any], history_count: int) -> None:
@@ -358,7 +364,9 @@ def _correct_right_item_to_history(item: dict[str, Any], history_count: int) -> 
         history = {"건수": 0, "내역": []}
         item["말소이력"] = history
 
-    history_entries = history.get("내역") if isinstance(history.get("내역"), list) else []
+    history_entries = (
+        history.get("내역") if isinstance(history.get("내역"), list) else []
+    )
 
     # 말소이력.내역이 비어 있는데 현재 내역에 뭔가 있으면 옮겨줌
     if current_entries and not history_entries:
