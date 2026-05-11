@@ -1,6 +1,6 @@
 import uuid
 
-from fastapi import APIRouter, Depends, status
+from fastapi import APIRouter, Body, Depends, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -26,6 +26,7 @@ from app.domains.checklist.schemas import (
     RegistryReissueManualUploadUrlRequest,
     RegistryReissueRequest,
     RegistryReissueStatusData,
+    RegistryLlmAnalyzeRequest,
     RegistryLlmReadinessData,
 )
 from app.domains.checklist.services.issuance_service import (
@@ -447,6 +448,7 @@ async def get_registry_ocr_status(
 )
 async def analyze_registry_llm(
     nestId: uuid.UUID,
+    body: RegistryLlmAnalyzeRequest | None = Body(default=None),
     db: AsyncSession = Depends(get_db),
     redis: Redis = Depends(get_cache_redis),
     user_id: uuid.UUID = Depends(get_current_user_uuid),
@@ -477,7 +479,11 @@ async def analyze_registry_llm(
         - 생성된 보고서는 LLMReport 테이블에 저장됩니다.
     """
     report = await analyze_registry_with_llm(
-        db=db, redis=redis, nest_id=nestId, user_id=user_id
+        db=db,
+        redis=redis,
+        nest_id=nestId,
+        user_id=user_id,
+        reissue_task_id=body.reissue_task_id if body else None,
     )
     return BaseResponse(
         status=status.HTTP_201_CREATED,

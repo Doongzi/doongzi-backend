@@ -186,6 +186,18 @@ class LLMReportData(BaseModel):
     created_at: datetime
 
 
+class RegistryLlmAnalyzeRequest(BaseModel):
+    """
+    REGISTRY LLM 분석 요청 스키마입니다.
+
+    Description:
+        - reissue_task_id가 없으면 기존 최초 분석 흐름을 유지합니다.
+        - reissue_task_id가 있으면 재발급 후 재분석 완료 처리를 백엔드에서 수행합니다.
+    """
+
+    reissue_task_id: uuid.UUID | None = None
+
+
 class RegistryLlmReadinessData(BaseModel):
     """
     등기부등본 LLM 분석 가능 상태 응답 스키마입니다.

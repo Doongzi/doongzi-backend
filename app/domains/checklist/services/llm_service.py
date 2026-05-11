@@ -30,15 +30,99 @@ from app.domains.checklist.exceptions import (
     LLMResponseParseException,
     LLMUserRateLimitException,
     OcrNotReadyException,
+    RegistryReissueNotReadyException,
 )
 from app.domains.checklist.llm.client import get_llm_client
 from app.domains.checklist.schemas import LLMReportData
+from app.domains.checklist.services.checklist_service import toggle_checklist_item
+from app.domains.checklist.services.reissue_service import SOURCE_TARGET_ITEM_KEY_MAP
 from app.domains.nest.exceptions import NestNotFoundException, NestPermissionException
 from app.models.analysis import File, LLMReport
-from app.models.enums import DocumentTypeEnum
+from app.models.checklist import ChecklistStatus
+from app.models.enums import (
+    ChecklistStatusEnum,
+    DocumentTypeEnum,
+    RegistryChangeStatusEnum,
+    TaskStatusEnum,
+)
+from app.models.issuance import IssuanceTask
 from app.models.nest import Nest
 
 logger = logging.getLogger("checklist.llm.service")
+
+
+def _is_reissue_analysis_task(task: IssuanceTask) -> bool:
+    return (
+        task.document_type == DocumentTypeEnum.REGISTRY
+        and task.source_status_id is not None
+        and task.change_status is not None
+    )
+
+
+async def _get_reissue_task_for_analysis(
+    db: AsyncSession,
+    *,
+    nest_id: uuid.UUID,
+    reissue_task_id: uuid.UUID,
+) -> IssuanceTask:
+    task = await db.scalar(
+        select(IssuanceTask).where(
+            IssuanceTask.id == reissue_task_id,
+            IssuanceTask.nest_id == nest_id,
+        )
+    )
+    if task is None or not _is_reissue_analysis_task(task):
+        raise RegistryReissueNotReadyException()
+    if (
+        task.status != TaskStatusEnum.SUCCESS
+        or task.file_id is None
+        or task.change_status != RegistryChangeStatusEnum.CHANGED
+        or task.source_item_key not in SOURCE_TARGET_ITEM_KEY_MAP
+    ):
+        raise RegistryReissueNotReadyException()
+    return task
+
+
+async def _mark_reissue_reanalysis_success(
+    db: AsyncSession,
+    *,
+    nest_id: uuid.UUID,
+    user_id: uuid.UUID,
+    reissue_task: IssuanceTask,
+) -> None:
+    source_item_key = reissue_task.source_item_key
+    if source_item_key not in SOURCE_TARGET_ITEM_KEY_MAP:
+        logger.warning(
+            "Reissue reanalysis target item key missing: task_id=%s, source_item_key=%s",
+            reissue_task.id,
+            source_item_key,
+        )
+        return
+
+    target_item_key = SOURCE_TARGET_ITEM_KEY_MAP[source_item_key]
+    target_status = await db.scalar(
+        select(ChecklistStatus).where(
+            ChecklistStatus.nest_id == nest_id,
+            ChecklistStatus.item_key == target_item_key,
+        )
+    )
+    if target_status is None:
+        logger.warning(
+            "Reissue reanalysis target status missing: task_id=%s, target_item_key=%s",
+            reissue_task.id,
+            target_item_key,
+        )
+        return
+    if target_status.status == ChecklistStatusEnum.SUCCESS:
+        return
+
+    await toggle_checklist_item(
+        db=db,
+        nest_id=nest_id,
+        user_id=user_id,
+        status_id=target_status.id,
+        status=ChecklistStatusEnum.SUCCESS,
+    )
 
 
 async def _rollback_llm_limit(
@@ -581,6 +665,7 @@ async def analyze_registry_with_llm(
     redis: Redis,
     nest_id: uuid.UUID,
     user_id: uuid.UUID,
+    reissue_task_id: uuid.UUID | None = None,
 ) -> LLMReportData:
     """
     Input:
@@ -621,18 +706,29 @@ async def analyze_registry_with_llm(
     if nest.user_id != user_id:
         raise NestPermissionException()
 
-    file_result = await db.execute(
-        select(File)
-        .where(
-            File.nest_id == nest_id,
-            File.document_type == DocumentTypeEnum.REGISTRY,
+    reissue_task: IssuanceTask | None = None
+    if reissue_task_id is not None:
+        reissue_task = await _get_reissue_task_for_analysis(
+            db,
+            nest_id=nest_id,
+            reissue_task_id=reissue_task_id,
         )
-        .order_by(File.created_at.desc())
-        .limit(1)
-    )
-    file = file_result.scalar_one_or_none()
+        file = await db.get(File, reissue_task.file_id)
+    else:
+        file_result = await db.execute(
+            select(File)
+            .where(
+                File.nest_id == nest_id,
+                File.document_type == DocumentTypeEnum.REGISTRY,
+            )
+            .order_by(File.created_at.desc())
+            .limit(1)
+        )
+        file = file_result.scalar_one_or_none()
     if not file:
         raise FileNotFoundException("등기부등본 파일을 찾을 수 없습니다.")
+    if file.nest_id != nest_id or file.document_type != DocumentTypeEnum.REGISTRY:
+        raise RegistryReissueNotReadyException()
     if not file.ocr_text:
         raise OcrNotReadyException()
 
@@ -727,7 +823,7 @@ async def analyze_registry_with_llm(
         file.id,
     )
 
-    return LLMReportData(
+    report_data = LLMReportData(
         id=report.id,
         nest_id=report.nest_id,
         file_id=report.file_id,
@@ -736,3 +832,13 @@ async def analyze_registry_with_llm(
         ai_model=report.ai_model,
         created_at=report.created_at,
     )
+
+    if reissue_task is not None:
+        await _mark_reissue_reanalysis_success(
+            db,
+            nest_id=nest_id,
+            user_id=user_id,
+            reissue_task=reissue_task,
+        )
+
+    return report_data
