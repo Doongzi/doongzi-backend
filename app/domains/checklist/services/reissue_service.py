@@ -202,6 +202,7 @@ def _normalize_ocr_text(value: object) -> str:
     text = text.replace("\r\n", "\n").replace("\r", "\n")
     text = text.replace("\u33a1", "m2").replace("m\u00b2", "m2")
     text = re.sub(r"\s+", " ", text)
+    text = re.sub(r"(?<=\d)\s+(?=m2\b)", "", text, flags=re.IGNORECASE)
     return text.strip()
 
 
