@@ -124,6 +124,19 @@ class RegistryReissueData(BaseModel):
     target_item_key: str
 
 
+class RegistryReissueManualUploadUrlRequest(BaseModel):
+    """Registry reissue manual upload URL request schema."""
+
+    source_status_id: uuid.UUID
+
+
+class RegistryReissueManualUploadCompleteRequest(BaseModel):
+    """Registry reissue manual upload completion request schema."""
+
+    source_status_id: uuid.UUID
+    s3_key: str = Field(..., max_length=500)
+
+
 class RegistryReissueStatusData(BaseModel):
     """Registry reissue status response schema."""
 

@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 from sqlalchemy import case, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core import s3
 from app.core.celery_app import celery_app
 from app.core.exceptions import InternalServerErrorException
 from app.domains.checklist.exceptions import (
@@ -21,6 +22,13 @@ from app.domains.checklist.factory.item_keys import (
     REGISTRY_REISSUE,
 )
 from app.domains.checklist.schemas import RegistryReissueReadinessData
+from app.domains.checklist.services.manual_upload_service import (
+    _best_effort_delete,
+    _verify_s3_key_ownership,
+    _verify_uploaded_object,
+    create_manual_upload_url,
+)
+from app.domains.checklist.services.ocr_service import request_ocr
 from app.domains.nest.exceptions import NestNotFoundException, NestPermissionException
 from app.models.analysis import File, LLMReport
 from app.models.checklist import ChecklistStatus
@@ -491,6 +499,20 @@ def _raise_not_ready(readiness: RegistryReissueReadinessData) -> None:
     raise RegistryReissueNotReadyException()
 
 
+def _ensure_manual_upload_readiness(
+    readiness: RegistryReissueReadinessData,
+) -> None:
+    if not readiness.can_reissue or readiness.active_task_id is not None:
+        _raise_not_ready(readiness)
+    if (
+        readiness.previous_file_id is None
+        or readiness.previous_report_id is None
+        or readiness.source_status_id is None
+        or readiness.source_item_key is None
+    ):
+        raise RegistryReissueNotReadyException()
+
+
 async def request_registry_reissue(
     db: AsyncSession,
     nest_id: uuid.UUID,
@@ -564,6 +586,122 @@ async def request_registry_reissue(
         issuance_task.id,
         source_status_id,
     )
+    return issuance_task
+
+
+async def create_registry_reissue_manual_upload_url(
+    db: AsyncSession,
+    nest_id: uuid.UUID,
+    user_id: uuid.UUID,
+    source_status_id: uuid.UUID,
+) -> tuple[str, str]:
+    await _ensure_nest_owner(db, nest_id, user_id)
+
+    readiness = await get_registry_reissue_readiness(
+        db=db,
+        nest_id=nest_id,
+        user_id=user_id,
+        source_status_id=source_status_id,
+    )
+    _ensure_manual_upload_readiness(readiness)
+
+    return await create_manual_upload_url(
+        db=db,
+        nest_id=nest_id,
+        user_id=user_id,
+        doc_type=DocumentTypeEnum.REGISTRY,
+    )
+
+
+async def complete_registry_reissue_manual_upload(
+    db: AsyncSession,
+    nest_id: uuid.UUID,
+    user_id: uuid.UUID,
+    source_status_id: uuid.UUID,
+    s3_key: str,
+) -> IssuanceTask:
+    await _ensure_nest_owner(db, nest_id, user_id, for_update=True)
+
+    readiness = await get_registry_reissue_readiness(
+        db=db,
+        nest_id=nest_id,
+        user_id=user_id,
+        source_status_id=source_status_id,
+    )
+    _ensure_manual_upload_readiness(readiness)
+
+    _verify_s3_key_ownership(
+        s3_key,
+        user_id,
+        nest_id,
+        DocumentTypeEnum.REGISTRY,
+    )
+
+    try:
+        _verify_uploaded_object(s3_key)
+    except Exception:
+        _best_effort_delete(s3_key, reason="reissue manual upload verification failed")
+        raise
+
+    try:
+        s3.set_content_disposition_attachment(
+            s3_key,
+            filename=f"{DocumentTypeEnum.REGISTRY.value.lower()}.pdf",
+        )
+    except Exception:
+        _best_effort_delete(
+            s3_key,
+            reason="reissue manual upload content-disposition update failed",
+        )
+        raise
+
+    try:
+        file_record = File(
+            nest_id=nest_id,
+            document_type=DocumentTypeEnum.REGISTRY,
+            s3_url=s3_key,
+        )
+        db.add(file_record)
+        await db.flush()
+
+        now = datetime.now(timezone.utc)
+        issuance_task = IssuanceTask(
+            nest_id=nest_id,
+            document_type=DocumentTypeEnum.REGISTRY,
+            status=TaskStatusEnum.SUCCESS,
+            triggered_by=IssuanceTriggeredByEnum.MANUAL_UPLOAD,
+            file_id=file_record.id,
+            visible_to_user_at=now,
+            issued_at=now,
+            previous_file_id=readiness.previous_file_id,
+            previous_report_id=readiness.previous_report_id,
+            source_status_id=source_status_id,
+            source_item_key=readiness.source_item_key,
+            change_status=RegistryChangeStatusEnum.PENDING,
+        )
+        db.add(issuance_task)
+        await db.commit()
+        await db.refresh(issuance_task)
+    except Exception:
+        await db.rollback()
+        _best_effort_delete(s3_key, reason="reissue manual upload db commit failed")
+        raise
+
+    logger.info(
+        "Registry reissue manual upload completed: issuance_task_id=%s, source_status_id=%s, file_id=%s",
+        issuance_task.id,
+        source_status_id,
+        file_record.id,
+    )
+
+    try:
+        await request_ocr(db, nest_id, file_record.id, user_id)
+    except Exception:
+        logger.exception(
+            "OCR dispatch after registry reissue manual upload failed: file_id=%s",
+            file_record.id,
+        )
+
     return issuance_task
 
 

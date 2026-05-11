@@ -22,6 +22,8 @@ from app.domains.checklist.schemas import (
     OcrStatusData,
     RegistryReissueData,
     RegistryReissueReadinessData,
+    RegistryReissueManualUploadCompleteRequest,
+    RegistryReissueManualUploadUrlRequest,
     RegistryReissueRequest,
     RegistryReissueStatusData,
     RegistryLlmReadinessData,
@@ -38,6 +40,8 @@ from app.domains.checklist.services.manual_upload_service import (
 )
 from app.domains.checklist.services.reissue_service import (
     SOURCE_TARGET_ITEM_KEY_MAP,
+    complete_registry_reissue_manual_upload,
+    create_registry_reissue_manual_upload_url,
     get_registry_reissue_readiness,
     get_registry_reissue_status,
     request_registry_reissue,
@@ -147,6 +151,67 @@ async def reissue_registry(
     return BaseResponse(
         status=status.HTTP_202_ACCEPTED,
         message="Accepted",
+        data=RegistryReissueData(
+            task_id=issuance_task.id,
+            status=issuance_task.status,
+            change_status=issuance_task.change_status,
+            source_status_id=body.source_status_id,
+            source_item_key=source_item_key,
+            target_item_key=SOURCE_TARGET_ITEM_KEY_MAP[source_item_key],
+        ),
+    )
+
+
+@router.post(
+    "/registry/reissue/manual-upload-url",
+    response_model=BaseResponse[ManualUploadPresignData],
+    status_code=status.HTTP_201_CREATED,
+)
+async def create_registry_reissue_manual_upload_url_endpoint(
+    nestId: uuid.UUID,
+    body: RegistryReissueManualUploadUrlRequest,
+    db: AsyncSession = Depends(get_db),
+    user_id: uuid.UUID = Depends(get_current_user_uuid),
+) -> BaseResponse[ManualUploadPresignData]:
+    upload_url, s3_key = await create_registry_reissue_manual_upload_url(
+        db=db,
+        nest_id=nestId,
+        user_id=user_id,
+        source_status_id=body.source_status_id,
+    )
+    return BaseResponse(
+        status=status.HTTP_201_CREATED,
+        message="Created",
+        data=ManualUploadPresignData(upload_url=upload_url, s3_key=s3_key),
+    )
+
+
+@router.post(
+    "/registry/reissue/manual-upload-complete",
+    response_model=BaseResponse[RegistryReissueData],
+    status_code=status.HTTP_201_CREATED,
+)
+async def complete_registry_reissue_manual_upload_endpoint(
+    nestId: uuid.UUID,
+    body: RegistryReissueManualUploadCompleteRequest,
+    db: AsyncSession = Depends(get_db),
+    user_id: uuid.UUID = Depends(get_current_user_uuid),
+) -> BaseResponse[RegistryReissueData]:
+    issuance_task = await complete_registry_reissue_manual_upload(
+        db=db,
+        nest_id=nestId,
+        user_id=user_id,
+        source_status_id=body.source_status_id,
+        s3_key=body.s3_key,
+    )
+
+    source_item_key = issuance_task.source_item_key
+    if source_item_key is None or source_item_key not in SOURCE_TARGET_ITEM_KEY_MAP:
+        raise RegistryReissueNotReadyException()
+
+    return BaseResponse(
+        status=status.HTTP_201_CREATED,
+        message="Created",
         data=RegistryReissueData(
             task_id=issuance_task.id,
             status=issuance_task.status,
