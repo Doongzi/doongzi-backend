@@ -11,6 +11,7 @@ from app.core.redis import get_cache_redis
 from app.core.s3 import generate_presigned_url
 from app.core.schemas import BaseResponse
 from app.db.session import get_db
+from app.domains.checklist.exceptions import RegistryReissueNotReadyException
 from app.domains.checklist.schemas import (
     IssuanceData,
     IssuanceStatusData,
@@ -19,6 +20,9 @@ from app.domains.checklist.schemas import (
     ManualUploadCompleteRequest,
     ManualUploadPresignData,
     OcrStatusData,
+    RegistryReissueData,
+    RegistryReissueReadinessData,
+    RegistryReissueRequest,
     RegistryLlmReadinessData,
 )
 from app.domains.checklist.services.issuance_service import (
@@ -30,6 +34,11 @@ from app.domains.checklist.services.llm_service import analyze_registry_with_llm
 from app.domains.checklist.services.manual_upload_service import (
     complete_manual_upload,
     create_manual_upload_url,
+)
+from app.domains.checklist.services.reissue_service import (
+    SOURCE_TARGET_ITEM_KEY_MAP,
+    get_registry_reissue_readiness,
+    request_registry_reissue,
 )
 from app.domains.checklist.services.report_service import get_registry_llm_readiness
 from app.models.analysis import File as FileModel
@@ -87,6 +96,62 @@ async def issue_registry(
         data=IssuanceData(
             task_id=issuance_task.id,
             status=issuance_task.status,
+        ),
+    )
+
+
+@router.get(
+    "/registry/reissue/readiness",
+    response_model=BaseResponse[RegistryReissueReadinessData],
+    status_code=status.HTTP_200_OK,
+)
+async def get_registry_reissue_readiness_endpoint(
+    nestId: uuid.UUID,
+    sourceStatusId: uuid.UUID,
+    db: AsyncSession = Depends(get_db),
+    user_id: uuid.UUID = Depends(get_current_user_uuid),
+) -> BaseResponse[RegistryReissueReadinessData]:
+    readiness = await get_registry_reissue_readiness(
+        db=db,
+        nest_id=nestId,
+        user_id=user_id,
+        source_status_id=sourceStatusId,
+    )
+    return BaseResponse(data=readiness)
+
+
+@router.post(
+    "/registry/reissue",
+    response_model=BaseResponse[RegistryReissueData],
+    status_code=status.HTTP_202_ACCEPTED,
+)
+async def reissue_registry(
+    nestId: uuid.UUID,
+    body: RegistryReissueRequest,
+    db: AsyncSession = Depends(get_db),
+    user_id: uuid.UUID = Depends(get_current_user_uuid),
+) -> BaseResponse[RegistryReissueData]:
+    issuance_task = await request_registry_reissue(
+        db=db,
+        nest_id=nestId,
+        user_id=user_id,
+        source_status_id=body.source_status_id,
+    )
+
+    source_item_key = issuance_task.source_item_key
+    if source_item_key is None or source_item_key not in SOURCE_TARGET_ITEM_KEY_MAP:
+        raise RegistryReissueNotReadyException()
+
+    return BaseResponse(
+        status=status.HTTP_202_ACCEPTED,
+        message="Accepted",
+        data=RegistryReissueData(
+            task_id=issuance_task.id,
+            status=issuance_task.status,
+            change_status=issuance_task.change_status,
+            source_status_id=body.source_status_id,
+            source_item_key=source_item_key,
+            target_item_key=SOURCE_TARGET_ITEM_KEY_MAP[source_item_key],
         ),
     )
 

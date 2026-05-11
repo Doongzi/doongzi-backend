@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.celery_app import celery_app
 from app.core.exceptions import InternalServerErrorException
 from app.domains.checklist.exceptions import (
+    ActiveRegistryIssuanceExistsException,
     IssuanceTaskNotFoundException,
     OcrTaskNotFoundException,
 )
@@ -256,6 +257,13 @@ async def request_issuance(
     )
     active_task = active_task_result.scalar_one_or_none()
     if active_task is not None:
+        if (
+            doc_type == DocumentTypeEnum.REGISTRY
+            and active_task.source_status_id is not None
+            and active_task.change_status is not None
+        ):
+            raise ActiveRegistryIssuanceExistsException()
+
         if active_task.status == TaskStatusEnum.PROCESSING:
             if _mark_visible_to_user(
                 active_task,
