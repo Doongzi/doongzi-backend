@@ -20,7 +20,9 @@ depends_on: Union[str, Sequence[str], None] = None
 
 def upgrade() -> None:
     """Upgrade schema."""
-    op.add_column("issuance_task", sa.Column("previous_file_id", sa.UUID(), nullable=True))
+    op.add_column(
+        "issuance_task", sa.Column("previous_file_id", sa.UUID(), nullable=True)
+    )
     op.add_column(
         "issuance_task", sa.Column("previous_report_id", sa.UUID(), nullable=True)
     )
@@ -28,7 +30,8 @@ def upgrade() -> None:
         "issuance_task", sa.Column("source_status_id", sa.UUID(), nullable=True)
     )
     op.add_column(
-        "issuance_task", sa.Column("source_item_key", sa.String(length=50), nullable=True)
+        "issuance_task",
+        sa.Column("source_item_key", sa.String(length=50), nullable=True),
     )
     op.add_column(
         "issuance_task",

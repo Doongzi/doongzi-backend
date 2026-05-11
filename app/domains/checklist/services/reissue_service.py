@@ -229,7 +229,9 @@ def _canonicalize_registry_ocr(ocr_text: object) -> tuple:
 
     for section in sections:
         if not isinstance(section, dict):
-            canonical_sections.append(("unknown", 0, (("raw", _normalize_ocr_text(section)),)))
+            canonical_sections.append(
+                ("unknown", 0, (("raw", _normalize_ocr_text(section)),))
+            )
             continue
 
         section_meta = section.get("section")
@@ -258,9 +260,7 @@ def _canonicalize_registry_ocr(ocr_text: object) -> tuple:
 
                 canonical_rows.append((row.get("row_status"), tuple(cells)))
 
-        canonical_sections.append(
-            (section_name, section_index, tuple(canonical_rows))
-        )
+        canonical_sections.append((section_name, section_index, tuple(canonical_rows)))
 
     return tuple(canonical_sections)
 
@@ -326,7 +326,9 @@ async def _mark_checklist_success(
                 )
             )
         ).all()
-        if all(status.status == ChecklistStatusEnum.SUCCESS for status in other_statuses):
+        if all(
+            status.status == ChecklistStatusEnum.SUCCESS for status in other_statuses
+        ):
             dependent.status = ChecklistStatusEnum.TODO
 
 
@@ -335,9 +337,7 @@ async def _maybe_compare_registry_reissue(
     task_id: uuid.UUID,
 ) -> None:
     result = await db.execute(
-        select(IssuanceTask)
-        .where(IssuanceTask.id == task_id)
-        .with_for_update()
+        select(IssuanceTask).where(IssuanceTask.id == task_id).with_for_update()
     )
     task = result.scalar_one_or_none()
     if task is None or not _is_reissue_task(task):

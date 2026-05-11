@@ -249,8 +249,12 @@ async def test_lazy_compare_changed_keeps_target_waiting_for_reanalysis(
 ) -> None:
     user = await _create_user(db_session)
     nest = await _create_nest(db_session, user.id)
-    previous_file = await _create_file(db_session, nest.id, _registry_ocr(owner="홍길동"))
-    current_file = await _create_file(db_session, nest.id, _registry_ocr(owner="김철수"))
+    previous_file = await _create_file(
+        db_session, nest.id, _registry_ocr(owner="홍길동")
+    )
+    current_file = await _create_file(
+        db_session, nest.id, _registry_ocr(owner="김철수")
+    )
     source_status = await _create_status(
         db_session,
         nest.id,
