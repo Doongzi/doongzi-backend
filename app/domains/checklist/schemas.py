@@ -124,6 +124,24 @@ class RegistryReissueData(BaseModel):
     target_item_key: str
 
 
+class RegistryReissueStatusData(BaseModel):
+    """Registry reissue status response schema."""
+
+    task_id: uuid.UUID
+    issuance_status: TaskStatusEnum
+    file_url: str | None = None
+    error_code: str | None = None
+    ocr_task_id: uuid.UUID | None = None
+    ocr_status: TaskStatusEnum | None = None
+    ocr_error_code: str | None = None
+    change_status: RegistryChangeStatusEnum | None = None
+    previous_report_id: uuid.UUID | None = None
+    source_status_id: uuid.UUID | None = None
+    source_item_key: str | None = None
+    target_item_key: str | None = None
+    issued_at: datetime | None = None
+
+
 class OcrStatusData(BaseModel):
     """
     OCR 상태 조회 응답 스키마입니다.

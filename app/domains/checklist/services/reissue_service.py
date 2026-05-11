@@ -1,5 +1,7 @@
 import logging
+import re
 import uuid
+from datetime import datetime, timezone
 
 from sqlalchemy import case, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -8,8 +10,10 @@ from app.core.celery_app import celery_app
 from app.core.exceptions import InternalServerErrorException
 from app.domains.checklist.exceptions import (
     ActiveRegistryIssuanceExistsException,
+    IssuanceTaskNotFoundException,
     RegistryReissueNotReadyException,
 )
+from app.domains.checklist.factory.pipeline import PREREQUISITE_MAP
 from app.domains.checklist.factory.item_keys import (
     REGISTRY_FINAL_ANALYZE,
     REGISTRY_FINAL_ISSUE,
@@ -22,6 +26,7 @@ from app.models.analysis import File, LLMReport
 from app.models.checklist import ChecklistStatus
 from app.models.enums import (
     DocumentTypeEnum,
+    ChecklistStatusEnum,
     IssuanceErrorCodeEnum,
     IssuanceTriggeredByEnum,
     RegistryChangeStatusEnum,
@@ -29,6 +34,7 @@ from app.models.enums import (
 )
 from app.models.issuance import IssuanceTask
 from app.models.nest import Nest
+from app.models.ocr import OcrTask
 
 logger = logging.getLogger("checklist.reissue.service")
 
@@ -147,6 +153,245 @@ async def _get_active_registry_task(
         .limit(1)
     )
     return result.scalar_one_or_none()
+
+
+async def _get_latest_ocr_task(
+    db: AsyncSession,
+    file_id: uuid.UUID,
+) -> OcrTask | None:
+    result = await db.execute(
+        select(OcrTask)
+        .where(OcrTask.file_id == file_id)
+        .order_by(OcrTask.created_at.desc())
+        .limit(1)
+    )
+    return result.scalar_one_or_none()
+
+
+def _normalize_ocr_text(value: object) -> str:
+    if value is None:
+        return ""
+
+    text = str(value)
+    text = re.sub(r"<\s*br\s*/?\s*>", "\n", text, flags=re.IGNORECASE)
+    text = re.sub(
+        r"<\s*del\s*>(.*?)<\s*/\s*del\s*>",
+        r"[deleted]\1[/deleted]",
+        text,
+        flags=re.IGNORECASE | re.DOTALL,
+    )
+    text = re.sub(
+        r"<\s*sup\s*>\s*2\s*<\s*/\s*sup\s*>",
+        "2",
+        text,
+        flags=re.IGNORECASE,
+    )
+    text = re.sub(r"\\(?:mathrm|text)\s*\{\s*m\s*\}", "m", text)
+    text = re.sub(r"\\[,\s]+", " ", text)
+    text = re.sub(r"[{}]", "", text)
+    text = re.sub(r"\^\s*2", "2", text)
+    text = re.sub(r"<[^>]+>", "", text)
+    text = text.replace("\r\n", "\n").replace("\r", "\n")
+    text = text.replace("\u33a1", "m2").replace("m\u00b2", "m2")
+    text = re.sub(r"\s+", " ", text)
+    return text.strip()
+
+
+def _canonicalize_ocr_cell(value: object) -> tuple:
+    if isinstance(value, dict):
+        return (
+            _normalize_ocr_text(value.get("text_active")),
+            _normalize_ocr_text(value.get("text_canceled")),
+            bool(value.get("canceled")),
+        )
+    return (_normalize_ocr_text(value), "", False)
+
+
+def _canonicalize_registry_ocr(ocr_text: object) -> tuple:
+    if not isinstance(ocr_text, dict):
+        return (("raw", _normalize_ocr_text(ocr_text)),)
+
+    sections = ocr_text.get("sections")
+    if not isinstance(sections, list):
+        return (("raw", _normalize_ocr_text(ocr_text)),)
+
+    canonical_sections: list[tuple] = []
+    section_counts: dict[str, int] = {}
+
+    for section in sections:
+        if not isinstance(section, dict):
+            canonical_sections.append(("unknown", 0, (("raw", _normalize_ocr_text(section)),)))
+            continue
+
+        section_meta = section.get("section")
+        if isinstance(section_meta, dict):
+            section_name = _normalize_ocr_text(section_meta.get("name"))
+        else:
+            section_name = _normalize_ocr_text(section_meta)
+        section_index = section_counts.get(section_name, 0)
+        section_counts[section_name] = section_index + 1
+
+        rows = section.get("rows")
+        canonical_rows: list[tuple] = []
+        if isinstance(rows, list):
+            for row in rows:
+                if not isinstance(row, dict):
+                    canonical_rows.append((None, (("raw", _normalize_ocr_text(row)),)))
+                    continue
+
+                data = row.get("data")
+                cells: list[tuple] = []
+                if isinstance(data, dict):
+                    cells = [
+                        (key, _canonicalize_ocr_cell(data[key]))
+                        for key in sorted(data.keys())
+                    ]
+
+                canonical_rows.append((row.get("row_status"), tuple(cells)))
+
+        canonical_sections.append(
+            (section_name, section_index, tuple(canonical_rows))
+        )
+
+    return tuple(canonical_sections)
+
+
+def _has_registry_ocr_changed(
+    previous_ocr_text: object,
+    current_ocr_text: object,
+) -> bool:
+    return _canonicalize_registry_ocr(previous_ocr_text) != _canonicalize_registry_ocr(
+        current_ocr_text
+    )
+
+
+async def _mark_checklist_success(
+    db: AsyncSession,
+    nest_id: uuid.UUID,
+    status_id: uuid.UUID,
+) -> None:
+    checklist_status = await db.scalar(
+        select(ChecklistStatus).where(
+            ChecklistStatus.id == status_id,
+            ChecklistStatus.nest_id == nest_id,
+        )
+    )
+    if checklist_status is None:
+        raise RegistryReissueNotReadyException()
+
+    checklist_status.status = ChecklistStatusEnum.SUCCESS
+    toggled_key = checklist_status.item_key
+    dependent_keys = [
+        key for key, prereqs in PREREQUISITE_MAP.items() if toggled_key in prereqs
+    ]
+    if not dependent_keys:
+        return
+
+    dependents = (
+        await db.scalars(
+            select(ChecklistStatus).where(
+                ChecklistStatus.nest_id == nest_id,
+                ChecklistStatus.item_key.in_(dependent_keys),
+            )
+        )
+    ).all()
+
+    for dependent in dependents:
+        if dependent.status != ChecklistStatusEnum.LOCKED:
+            continue
+
+        other_prereqs = [
+            prereq
+            for prereq in PREREQUISITE_MAP[dependent.item_key]
+            if prereq != toggled_key
+        ]
+        if not other_prereqs:
+            dependent.status = ChecklistStatusEnum.TODO
+            continue
+
+        other_statuses = (
+            await db.scalars(
+                select(ChecklistStatus).where(
+                    ChecklistStatus.nest_id == nest_id,
+                    ChecklistStatus.item_key.in_(other_prereqs),
+                )
+            )
+        ).all()
+        if all(status.status == ChecklistStatusEnum.SUCCESS for status in other_statuses):
+            dependent.status = ChecklistStatusEnum.TODO
+
+
+async def _maybe_compare_registry_reissue(
+    db: AsyncSession,
+    task_id: uuid.UUID,
+) -> None:
+    result = await db.execute(
+        select(IssuanceTask)
+        .where(IssuanceTask.id == task_id)
+        .with_for_update()
+    )
+    task = result.scalar_one_or_none()
+    if task is None or not _is_reissue_task(task):
+        return
+
+    if (
+        task.status != TaskStatusEnum.SUCCESS
+        or task.file_id is None
+        or task.previous_file_id is None
+        or task.source_status_id is None
+        or task.change_status != RegistryChangeStatusEnum.PENDING
+    ):
+        return
+
+    current_ocr_task = await _get_latest_ocr_task(db, task.file_id)
+    if current_ocr_task is None or current_ocr_task.status != TaskStatusEnum.SUCCESS:
+        return
+
+    previous_file = await db.get(File, task.previous_file_id)
+    current_file = await db.get(File, task.file_id)
+    if (
+        previous_file is None
+        or current_file is None
+        or not previous_file.ocr_text
+        or not current_file.ocr_text
+    ):
+        return
+
+    try:
+        has_changed = _has_registry_ocr_changed(
+            previous_file.ocr_text,
+            current_file.ocr_text,
+        )
+    except Exception:
+        logger.exception("Registry reissue OCR compare failed: task_id=%s", task.id)
+        task.change_status = RegistryChangeStatusEnum.FAILED
+        task.change_checked_at = datetime.now(timezone.utc)
+        await db.commit()
+        return
+
+    task.change_status = (
+        RegistryChangeStatusEnum.CHANGED
+        if has_changed
+        else RegistryChangeStatusEnum.UNCHANGED
+    )
+    task.change_checked_at = datetime.now(timezone.utc)
+
+    await _mark_checklist_success(db, task.nest_id, task.source_status_id)
+    if not has_changed:
+        source_item_key = task.source_item_key
+        if source_item_key is None or source_item_key not in SOURCE_TARGET_ITEM_KEY_MAP:
+            raise RegistryReissueNotReadyException()
+        target_status = await db.scalar(
+            select(ChecklistStatus).where(
+                ChecklistStatus.nest_id == task.nest_id,
+                ChecklistStatus.item_key == SOURCE_TARGET_ITEM_KEY_MAP[source_item_key],
+            )
+        )
+        if target_status is not None:
+            await _mark_checklist_success(db, task.nest_id, target_status.id)
+
+    await db.commit()
+    await db.refresh(task)
 
 
 async def get_registry_reissue_readiness(
@@ -289,6 +534,7 @@ async def request_registry_reissue(
         source_status_id=source_status_id,
         source_item_key=readiness.source_item_key,
         change_status=RegistryChangeStatusEnum.PENDING,
+        visible_to_user_at=datetime.now(timezone.utc),
     )
     db.add(issuance_task)
     await db.commit()
@@ -319,3 +565,37 @@ async def request_registry_reissue(
         source_status_id,
     )
     return issuance_task
+
+
+async def get_registry_reissue_status(
+    db: AsyncSession,
+    nest_id: uuid.UUID,
+    user_id: uuid.UUID,
+    task_id: uuid.UUID,
+) -> tuple[IssuanceTask, OcrTask | None]:
+    await _ensure_nest_owner(db, nest_id, user_id)
+
+    result = await db.execute(
+        select(IssuanceTask).where(
+            IssuanceTask.id == task_id,
+            IssuanceTask.nest_id == nest_id,
+            IssuanceTask.document_type == DocumentTypeEnum.REGISTRY,
+        )
+    )
+    issuance_task = result.scalar_one_or_none()
+    if issuance_task is None or not _is_reissue_task(issuance_task):
+        raise IssuanceTaskNotFoundException()
+
+    if (
+        issuance_task.status == TaskStatusEnum.SUCCESS
+        and issuance_task.file_id is not None
+        and issuance_task.change_status == RegistryChangeStatusEnum.PENDING
+    ):
+        await _maybe_compare_registry_reissue(db, issuance_task.id)
+        await db.refresh(issuance_task)
+
+    ocr_task = None
+    if issuance_task.file_id is not None:
+        ocr_task = await _get_latest_ocr_task(db, issuance_task.file_id)
+
+    return issuance_task, ocr_task
