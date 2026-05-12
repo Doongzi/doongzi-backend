@@ -52,6 +52,10 @@ SOURCE_TARGET_ITEM_KEY_MAP = {
     REGISTRY_REISSUE: REGISTRY_REANALYZE,
     REGISTRY_FINAL_ISSUE: REGISTRY_FINAL_ANALYZE,
 }
+TARGET_SOURCE_ITEM_KEY_MAP = {
+    target_item_key: source_item_key
+    for source_item_key, target_item_key in SOURCE_TARGET_ITEM_KEY_MAP.items()
+}
 
 
 def _is_reissue_task(task: IssuanceTask) -> bool:
@@ -138,6 +142,33 @@ async def _get_latest_report_for_file(
         .limit(1)
     )
     return result.scalar_one_or_none()
+
+
+async def _get_latest_visible_registry_task_with_report(
+    db: AsyncSession,
+    nest_id: uuid.UUID,
+) -> tuple[IssuanceTask, File, LLMReport] | None:
+    result = await db.execute(
+        select(IssuanceTask, File, LLMReport)
+        .join(File, File.id == IssuanceTask.file_id)
+        .join(LLMReport, LLMReport.file_id == File.id)
+        .where(
+            IssuanceTask.nest_id == nest_id,
+            IssuanceTask.document_type == DocumentTypeEnum.REGISTRY,
+            IssuanceTask.status == TaskStatusEnum.SUCCESS,
+            IssuanceTask.file_id.is_not(None),
+            IssuanceTask.visible_to_user_at.is_not(None),
+            LLMReport.nest_id == nest_id,
+        )
+        .order_by(
+            IssuanceTask.issued_at.desc().nullslast(),
+            IssuanceTask.visible_to_user_at.desc(),
+            LLMReport.created_at.desc(),
+            IssuanceTask.created_at.desc(),
+        )
+        .limit(1)
+    )
+    return result.one_or_none()
 
 
 async def _get_active_registry_task(
@@ -461,22 +492,33 @@ async def get_registry_reissue_readiness(
             target_item_key=_target_item_key(source_status.item_key),
         )
 
-    previous_file = await db.get(File, previous_task.file_id)
-    if previous_file is None or not previous_file.ocr_text:
+    baseline = await _get_latest_visible_registry_task_with_report(db, nest_id)
+    if baseline is None:
+        previous_file = await db.get(File, previous_task.file_id)
+        if previous_file is None or not previous_file.ocr_text:
+            return RegistryReissueReadinessData(
+                can_reissue=False,
+                reason="OCR_NOT_READY",
+                previous_file_id=previous_task.file_id,
+                source_status_id=source_status.id,
+                source_item_key=source_status.item_key,
+                target_item_key=_target_item_key(source_status.item_key),
+            )
+
         return RegistryReissueReadinessData(
             can_reissue=False,
-            reason="OCR_NOT_READY",
-            previous_file_id=previous_task.file_id,
+            reason="NO_PREVIOUS_REPORT",
+            previous_file_id=previous_file.id,
             source_status_id=source_status.id,
             source_item_key=source_status.item_key,
             target_item_key=_target_item_key(source_status.item_key),
         )
 
-    previous_report = await _get_latest_report_for_file(db, nest_id, previous_file.id)
-    if previous_report is None:
+    _, previous_file, previous_report = baseline
+    if not previous_file.ocr_text:
         return RegistryReissueReadinessData(
             can_reissue=False,
-            reason="NO_PREVIOUS_REPORT",
+            reason="OCR_NOT_READY",
             previous_file_id=previous_file.id,
             source_status_id=source_status.id,
             source_item_key=source_status.item_key,
@@ -727,9 +769,66 @@ async def get_registry_reissue_status(
 
     if (
         issuance_task.status == TaskStatusEnum.SUCCESS
-        and issuance_task.file_id is not None
-        and issuance_task.change_status == RegistryChangeStatusEnum.PENDING
+        and issuance_task.source_status_id is not None
     ):
+        await _mark_checklist_success(
+            db,
+            issuance_task.nest_id,
+            issuance_task.source_status_id,
+        )
+        await db.commit()
+        await db.refresh(issuance_task)
+
+    ocr_task = None
+    if issuance_task.file_id is not None:
+        ocr_task = await _get_latest_ocr_task(db, issuance_task.file_id)
+
+    return issuance_task, ocr_task
+
+
+async def get_registry_reissue_analysis_status(
+    db: AsyncSession,
+    nest_id: uuid.UUID,
+    user_id: uuid.UUID,
+    target_status_id: uuid.UUID,
+) -> tuple[IssuanceTask, OcrTask | None]:
+    await _ensure_nest_owner(db, nest_id, user_id)
+
+    target_status = await db.scalar(
+        select(ChecklistStatus).where(
+            ChecklistStatus.id == target_status_id,
+            ChecklistStatus.nest_id == nest_id,
+        )
+    )
+    if target_status is None:
+        raise RegistryReissueNotReadyException()
+
+    source_item_key = TARGET_SOURCE_ITEM_KEY_MAP.get(target_status.item_key)
+    if source_item_key is None:
+        raise RegistryReissueNotReadyException()
+
+    result = await db.execute(
+        select(IssuanceTask)
+        .where(
+            IssuanceTask.nest_id == nest_id,
+            IssuanceTask.document_type == DocumentTypeEnum.REGISTRY,
+            IssuanceTask.source_item_key == source_item_key,
+            IssuanceTask.status == TaskStatusEnum.SUCCESS,
+            IssuanceTask.file_id.is_not(None),
+            IssuanceTask.change_status.is_not(None),
+        )
+        .order_by(
+            IssuanceTask.issued_at.desc().nullslast(),
+            IssuanceTask.visible_to_user_at.desc().nullslast(),
+            IssuanceTask.created_at.desc(),
+        )
+        .limit(1)
+    )
+    issuance_task = result.scalar_one_or_none()
+    if issuance_task is None:
+        raise RegistryReissueNotReadyException()
+
+    if issuance_task.change_status == RegistryChangeStatusEnum.PENDING:
         await _maybe_compare_registry_reissue(db, issuance_task.id)
         await db.refresh(issuance_task)
 

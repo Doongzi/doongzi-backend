@@ -43,6 +43,7 @@ from app.domains.checklist.services.reissue_service import (
     SOURCE_TARGET_ITEM_KEY_MAP,
     complete_registry_reissue_manual_upload,
     create_registry_reissue_manual_upload_url,
+    get_registry_reissue_analysis_status,
     get_registry_reissue_readiness,
     get_registry_reissue_status,
     request_registry_reissue,
@@ -221,6 +222,53 @@ async def complete_registry_reissue_manual_upload_endpoint(
             source_item_key=source_item_key,
             target_item_key=SOURCE_TARGET_ITEM_KEY_MAP[source_item_key],
         ),
+    )
+
+
+@router.get(
+    "/registry/reissue/analysis",
+    response_model=BaseResponse[RegistryReissueStatusData],
+    status_code=status.HTTP_200_OK,
+)
+async def get_registry_reissue_analysis_status_endpoint(
+    nestId: uuid.UUID,
+    targetStatusId: uuid.UUID,
+    db: AsyncSession = Depends(get_db),
+    user_id: uuid.UUID = Depends(get_current_user_uuid),
+) -> BaseResponse[RegistryReissueStatusData]:
+    issuance_task, ocr_task = await get_registry_reissue_analysis_status(
+        db=db,
+        nest_id=nestId,
+        user_id=user_id,
+        target_status_id=targetStatusId,
+    )
+
+    file_url: str | None = None
+    if issuance_task.status == TaskStatusEnum.SUCCESS and issuance_task.file_id:
+        file_record = await db.get(FileModel, issuance_task.file_id)
+        if file_record:
+            file_url = generate_presigned_url(file_record.s3_url)
+
+    target_item_key = None
+    if issuance_task.source_item_key in SOURCE_TARGET_ITEM_KEY_MAP:
+        target_item_key = SOURCE_TARGET_ITEM_KEY_MAP[issuance_task.source_item_key]
+
+    return BaseResponse(
+        data=RegistryReissueStatusData(
+            task_id=issuance_task.id,
+            issuance_status=issuance_task.status,
+            file_url=file_url,
+            error_code=issuance_task.error_code,
+            ocr_task_id=ocr_task.id if ocr_task else None,
+            ocr_status=ocr_task.status if ocr_task else None,
+            ocr_error_code=ocr_task.error_code if ocr_task else None,
+            change_status=issuance_task.change_status,
+            previous_report_id=issuance_task.previous_report_id,
+            source_status_id=issuance_task.source_status_id,
+            source_item_key=issuance_task.source_item_key,
+            target_item_key=target_item_key,
+            issued_at=issuance_task.issued_at,
+        )
     )
 
 

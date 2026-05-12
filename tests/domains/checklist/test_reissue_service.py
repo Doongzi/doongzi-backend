@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import pytest
 from sqlalchemy import select
@@ -14,8 +14,11 @@ from app.domains.checklist.factory.item_keys import (
 from app.domains.checklist.services.reissue_service import (
     _has_registry_ocr_changed,
     _maybe_compare_registry_reissue,
+    get_registry_reissue_analysis_status,
+    get_registry_reissue_readiness,
+    get_registry_reissue_status,
 )
-from app.models.analysis import File as FileModel
+from app.models.analysis import File as FileModel, LLMReport
 from app.models.checklist import ChecklistStatus
 from app.models.enums import (
     ChecklistStatusEnum,
@@ -120,6 +123,24 @@ async def _create_file(
     return file_record
 
 
+async def _create_report(
+    db_session: AsyncSession,
+    nest_id: uuid.UUID,
+    file_id: uuid.UUID,
+) -> LLMReport:
+    report = LLMReport(
+        nest_id=nest_id,
+        file_id=file_id,
+        output_report={"sections": []},
+        summary={"status": "ok"},
+        ai_model="test-model",
+    )
+    db_session.add(report)
+    await db_session.commit()
+    await db_session.refresh(report)
+    return report
+
+
 async def _create_status(
     db_session: AsyncSession,
     nest_id: uuid.UUID,
@@ -135,6 +156,28 @@ async def _create_status(
     await db_session.commit()
     await db_session.refresh(checklist_status)
     return checklist_status
+
+
+async def _create_visible_registry_task(
+    db_session: AsyncSession,
+    nest_id: uuid.UUID,
+    file_id: uuid.UUID,
+    *,
+    issued_at: datetime,
+) -> IssuanceTask:
+    task = IssuanceTask(
+        nest_id=nest_id,
+        document_type=DocumentTypeEnum.REGISTRY,
+        status=TaskStatusEnum.SUCCESS,
+        triggered_by=IssuanceTriggeredByEnum.MANUAL_UPLOAD,
+        file_id=file_id,
+        visible_to_user_at=issued_at,
+        issued_at=issued_at,
+    )
+    db_session.add(task)
+    await db_session.commit()
+    await db_session.refresh(task)
+    return task
 
 
 async def _create_reissue_task(
@@ -195,6 +238,112 @@ def test_registry_ocr_compare_detects_cell_change() -> None:
     current = _registry_ocr(owner="김철수")
 
     assert _has_registry_ocr_changed(previous, current) is True
+
+
+@pytest.mark.asyncio
+@pytest.mark.integration
+async def test_reissue_readiness_uses_latest_report_backed_registry_baseline(
+    db_session: AsyncSession,
+) -> None:
+    user = await _create_user(db_session)
+    nest = await _create_nest(db_session, user.id)
+    report_backed_file = await _create_file(db_session, nest.id, _registry_ocr())
+    report = await _create_report(db_session, nest.id, report_backed_file.id)
+    newer_file_without_report = await _create_file(
+        db_session,
+        nest.id,
+        _registry_ocr(owner="源泥좎닔"),
+    )
+    source_status = await _create_status(
+        db_session,
+        nest.id,
+        REGISTRY_REISSUE,
+        ChecklistStatusEnum.TODO,
+    )
+    now = datetime.now(timezone.utc)
+    await _create_visible_registry_task(
+        db_session,
+        nest.id,
+        report_backed_file.id,
+        issued_at=now - timedelta(days=1),
+    )
+    await _create_visible_registry_task(
+        db_session,
+        nest.id,
+        newer_file_without_report.id,
+        issued_at=now,
+    )
+
+    readiness = await get_registry_reissue_readiness(
+        db_session,
+        nest.id,
+        user.id,
+        source_status.id,
+    )
+
+    assert readiness.can_reissue is True
+    assert readiness.reason == "READY"
+    assert readiness.previous_file_id == report_backed_file.id
+    assert readiness.previous_report_id == report.id
+
+
+@pytest.mark.asyncio
+@pytest.mark.integration
+async def test_reissue_status_marks_issuance_only_without_compare(
+    db_session: AsyncSession,
+) -> None:
+    user = await _create_user(db_session)
+    nest = await _create_nest(db_session, user.id)
+    previous_file = await _create_file(db_session, nest.id, _registry_ocr())
+    current_file = await _create_file(
+        db_session,
+        nest.id,
+        _registry_ocr(area="84.12 m<sup>2</sup>"),
+    )
+    source_status = await _create_status(
+        db_session,
+        nest.id,
+        REGISTRY_REISSUE,
+        ChecklistStatusEnum.TODO,
+    )
+    target_status = await _create_status(
+        db_session,
+        nest.id,
+        REGISTRY_REANALYZE,
+        ChecklistStatusEnum.LOCKED,
+    )
+    await _create_success_ocr_task(db_session, nest.id, current_file.id)
+    reissue_task = await _create_reissue_task(
+        db_session,
+        nest.id,
+        previous_file_id=previous_file.id,
+        current_file_id=current_file.id,
+        source_status_id=source_status.id,
+    )
+
+    await get_registry_reissue_status(
+        db_session,
+        nest.id,
+        user.id,
+        reissue_task.id,
+    )
+
+    await db_session.refresh(reissue_task)
+    await db_session.refresh(source_status)
+    await db_session.refresh(target_status)
+    assert reissue_task.change_status == RegistryChangeStatusEnum.PENDING
+    assert source_status.status == ChecklistStatusEnum.SUCCESS
+    assert target_status.status == ChecklistStatusEnum.TODO
+
+    await get_registry_reissue_analysis_status(
+        db_session,
+        nest.id,
+        user.id,
+        target_status.id,
+    )
+
+    await db_session.refresh(reissue_task)
+    assert reissue_task.change_status == RegistryChangeStatusEnum.UNCHANGED
 
 
 @pytest.mark.asyncio
