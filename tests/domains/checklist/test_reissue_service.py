@@ -13,6 +13,7 @@ from app.domains.checklist.factory.item_keys import (
 )
 from app.domains.checklist.services.reissue_service import (
     _has_registry_ocr_changed,
+    _get_manual_upload_context,
     _maybe_compare_registry_reissue,
     get_registry_reissue_analysis_status,
     get_registry_reissue_readiness,
@@ -185,6 +186,7 @@ async def _create_reissue_task(
     nest_id: uuid.UUID,
     *,
     previous_file_id: uuid.UUID,
+    previous_report_id: uuid.UUID | None = None,
     current_file_id: uuid.UUID,
     source_status_id: uuid.UUID,
 ) -> IssuanceTask:
@@ -195,6 +197,7 @@ async def _create_reissue_task(
         triggered_by=IssuanceTriggeredByEnum.MANUAL_UPLOAD,
         file_id=current_file_id,
         previous_file_id=previous_file_id,
+        previous_report_id=previous_report_id,
         source_status_id=source_status_id,
         source_item_key=REGISTRY_REISSUE,
         visible_to_user_at=datetime.now(timezone.utc),
@@ -376,6 +379,48 @@ async def test_reissue_readiness_allows_retry_when_pending_change_ocr_failed(
     assert readiness.active_task_id is None
     assert readiness.previous_file_id == previous_file.id
     assert readiness.previous_report_id == report.id
+
+
+@pytest.mark.asyncio
+@pytest.mark.integration
+async def test_manual_upload_context_allows_replace_after_reissue_success(
+    db_session: AsyncSession,
+) -> None:
+    user = await _create_user(db_session)
+    nest = await _create_nest(db_session, user.id)
+    previous_file = await _create_file(db_session, nest.id, _registry_ocr())
+    previous_report = await _create_report(db_session, nest.id, previous_file.id)
+    current_file = await _create_file(
+        db_session, nest.id, _registry_ocr(owner="김철수")
+    )
+    source_status = await _create_status(
+        db_session,
+        nest.id,
+        REGISTRY_REISSUE,
+        ChecklistStatusEnum.SUCCESS,
+    )
+    reissue_task = await _create_reissue_task(
+        db_session,
+        nest.id,
+        previous_file_id=previous_file.id,
+        previous_report_id=previous_report.id,
+        current_file_id=current_file.id,
+        source_status_id=source_status.id,
+    )
+
+    readiness = await get_registry_reissue_readiness(
+        db_session,
+        nest.id,
+        user.id,
+        source_status.id,
+    )
+
+    assert readiness.active_task_id == reissue_task.id
+    assert await _get_manual_upload_context(db_session, readiness) == (
+        previous_file.id,
+        previous_report.id,
+        REGISTRY_REISSUE,
+    )
 
 
 @pytest.mark.asyncio

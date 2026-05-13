@@ -567,18 +567,49 @@ def _raise_not_ready(readiness: RegistryReissueReadinessData) -> None:
     raise RegistryReissueNotReadyException()
 
 
-def _ensure_manual_upload_readiness(
+async def _get_manual_upload_context(
+    db: AsyncSession,
     readiness: RegistryReissueReadinessData,
-) -> None:
-    if not readiness.can_reissue or readiness.active_task_id is not None:
+) -> tuple[uuid.UUID, uuid.UUID, str]:
+    if not readiness.can_reissue:
         _raise_not_ready(readiness)
+
+    if readiness.active_task_id is not None:
+        result = await db.execute(
+            select(IssuanceTask).where(IssuanceTask.id == readiness.active_task_id)
+        )
+        active_task = result.scalar_one_or_none()
+        if active_task is None:
+            raise RegistryReissueNotReadyException()
+
+        if not _is_pending_change_reissue_task(active_task):
+            _raise_not_ready(readiness)
+
+        if (
+            active_task.previous_file_id is None
+            or active_task.previous_report_id is None
+            or active_task.source_item_key is None
+        ):
+            raise RegistryReissueNotReadyException()
+
+        return (
+            active_task.previous_file_id,
+            active_task.previous_report_id,
+            active_task.source_item_key,
+        )
+
     if (
         readiness.previous_file_id is None
         or readiness.previous_report_id is None
-        or readiness.source_status_id is None
         or readiness.source_item_key is None
     ):
         raise RegistryReissueNotReadyException()
+
+    return (
+        readiness.previous_file_id,
+        readiness.previous_report_id,
+        readiness.source_item_key,
+    )
 
 
 async def request_registry_reissue(
@@ -671,7 +702,7 @@ async def create_registry_reissue_manual_upload_url(
         user_id=user_id,
         source_status_id=source_status_id,
     )
-    _ensure_manual_upload_readiness(readiness)
+    await _get_manual_upload_context(db, readiness)
 
     return await create_manual_upload_url(
         db=db,
@@ -696,7 +727,11 @@ async def complete_registry_reissue_manual_upload(
         user_id=user_id,
         source_status_id=source_status_id,
     )
-    _ensure_manual_upload_readiness(readiness)
+    (
+        previous_file_id,
+        previous_report_id,
+        source_item_key,
+    ) = await _get_manual_upload_context(db, readiness)
 
     _verify_s3_key_ownership(
         s3_key,
@@ -741,10 +776,10 @@ async def complete_registry_reissue_manual_upload(
             file_id=file_record.id,
             visible_to_user_at=now,
             issued_at=now,
-            previous_file_id=readiness.previous_file_id,
-            previous_report_id=readiness.previous_report_id,
+            previous_file_id=previous_file_id,
+            previous_report_id=previous_report_id,
             source_status_id=source_status_id,
-            source_item_key=readiness.source_item_key,
+            source_item_key=source_item_key,
             change_status=RegistryChangeStatusEnum.PENDING,
         )
         db.add(issuance_task)
