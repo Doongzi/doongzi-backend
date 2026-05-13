@@ -182,6 +182,7 @@ async def _get_latest_visible_registry_task_with_report(
 async def _get_active_registry_task(
     db: AsyncSession,
     nest_id: uuid.UUID,
+    source_status_id: uuid.UUID,
 ) -> IssuanceTask | None:
     result = await db.execute(
         select(IssuanceTask)
@@ -215,6 +216,13 @@ async def _get_active_registry_task(
                 and latest_ocr_task.status == TaskStatusEnum.FAILED
             ):
                 continue
+
+        if (
+            _is_pending_change_reissue_task(task)
+            and task.source_status_id != source_status_id
+        ):
+            continue
+
         return task
     return None
 
@@ -483,7 +491,7 @@ async def get_registry_reissue_readiness(
             source_item_key=source_status.item_key,
         )
 
-    active_task = await _get_active_registry_task(db, nest_id)
+    active_task = await _get_active_registry_task(db, nest_id, source_status.id)
     if active_task is not None:
         if (
             _is_reissue_task(active_task)
@@ -629,6 +637,10 @@ async def request_registry_reissue(
     if not readiness.can_reissue:
         _raise_not_ready(readiness)
 
+    previous_file_id = readiness.previous_file_id
+    previous_report_id = readiness.previous_report_id
+    source_item_key = readiness.source_item_key
+
     if readiness.active_task_id is not None:
         result = await db.execute(
             select(IssuanceTask).where(IssuanceTask.id == readiness.active_task_id)
@@ -636,12 +648,18 @@ async def request_registry_reissue(
         active_task = result.scalar_one_or_none()
         if active_task is None:
             raise RegistryReissueNotReadyException()
-        return active_task
+
+        if not _is_pending_change_reissue_task(active_task):
+            return active_task
+
+        previous_file_id = active_task.previous_file_id
+        previous_report_id = active_task.previous_report_id
+        source_item_key = active_task.source_item_key
 
     if (
-        readiness.previous_file_id is None
-        or readiness.previous_report_id is None
-        or readiness.source_item_key is None
+        previous_file_id is None
+        or previous_report_id is None
+        or source_item_key is None
     ):
         raise RegistryReissueNotReadyException()
 
@@ -650,10 +668,10 @@ async def request_registry_reissue(
         document_type=DocumentTypeEnum.REGISTRY,
         status=TaskStatusEnum.PENDING,
         triggered_by=IssuanceTriggeredByEnum.MANUAL,
-        previous_file_id=readiness.previous_file_id,
-        previous_report_id=readiness.previous_report_id,
+        previous_file_id=previous_file_id,
+        previous_report_id=previous_report_id,
         source_status_id=source_status_id,
-        source_item_key=readiness.source_item_key,
+        source_item_key=source_item_key,
         change_status=RegistryChangeStatusEnum.PENDING,
         visible_to_user_at=datetime.now(timezone.utc),
     )

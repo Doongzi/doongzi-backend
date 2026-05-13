@@ -8,6 +8,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.domains.checklist.factory.item_keys import (
+    REGISTRY_FINAL_ISSUE,
     REGISTRY_REANALYZE,
     REGISTRY_REISSUE,
 )
@@ -18,6 +19,7 @@ from app.domains.checklist.services.reissue_service import (
     get_registry_reissue_analysis_status,
     get_registry_reissue_readiness,
     get_registry_reissue_status,
+    request_registry_reissue,
 )
 from app.models.analysis import File as FileModel, LLMReport
 from app.models.checklist import ChecklistStatus
@@ -189,6 +191,7 @@ async def _create_reissue_task(
     previous_report_id: uuid.UUID | None = None,
     current_file_id: uuid.UUID,
     source_status_id: uuid.UUID,
+    source_item_key: str = REGISTRY_REISSUE,
 ) -> IssuanceTask:
     task = IssuanceTask(
         nest_id=nest_id,
@@ -199,7 +202,7 @@ async def _create_reissue_task(
         previous_file_id=previous_file_id,
         previous_report_id=previous_report_id,
         source_status_id=source_status_id,
-        source_item_key=REGISTRY_REISSUE,
+        source_item_key=source_item_key,
         visible_to_user_at=datetime.now(timezone.utc),
         issued_at=datetime.now(timezone.utc),
         change_status=RegistryChangeStatusEnum.PENDING,
@@ -329,6 +332,62 @@ async def test_reissue_readiness_reuses_success_task_until_change_check_finishes
 
 @pytest.mark.asyncio
 @pytest.mark.integration
+async def test_final_issue_readiness_ignores_other_pending_change_task(
+    db_session: AsyncSession,
+) -> None:
+    user = await _create_user(db_session)
+    nest = await _create_nest(db_session, user.id)
+    previous_file = await _create_file(db_session, nest.id, _registry_ocr())
+    previous_report = await _create_report(db_session, nest.id, previous_file.id)
+    await _create_visible_registry_task(
+        db_session,
+        nest.id,
+        previous_file.id,
+        issued_at=datetime.now(timezone.utc) - timedelta(days=1),
+    )
+    current_file = await _create_file(
+        db_session,
+        nest.id,
+        _registry_ocr(owner="김철수"),
+    )
+    reissue_status = await _create_status(
+        db_session,
+        nest.id,
+        REGISTRY_REISSUE,
+        ChecklistStatusEnum.SUCCESS,
+    )
+    await _create_reissue_task(
+        db_session,
+        nest.id,
+        previous_file_id=previous_file.id,
+        previous_report_id=previous_report.id,
+        current_file_id=current_file.id,
+        source_status_id=reissue_status.id,
+    )
+    final_issue_status = await _create_status(
+        db_session,
+        nest.id,
+        REGISTRY_FINAL_ISSUE,
+        ChecklistStatusEnum.TODO,
+    )
+
+    readiness = await get_registry_reissue_readiness(
+        db_session,
+        nest.id,
+        user.id,
+        final_issue_status.id,
+    )
+
+    assert readiness.can_reissue is True
+    assert readiness.reason == "READY"
+    assert readiness.active_task_id is None
+    assert readiness.previous_file_id == previous_file.id
+    assert readiness.previous_report_id == previous_report.id
+    assert readiness.source_item_key == REGISTRY_FINAL_ISSUE
+
+
+@pytest.mark.asyncio
+@pytest.mark.integration
 async def test_reissue_readiness_allows_retry_when_pending_change_ocr_failed(
     db_session: AsyncSession,
 ) -> None:
@@ -421,6 +480,104 @@ async def test_manual_upload_context_allows_replace_after_reissue_success(
         previous_report.id,
         REGISTRY_REISSUE,
     )
+
+
+@pytest.mark.asyncio
+@pytest.mark.integration
+async def test_manual_upload_context_allows_replace_after_final_issue_success(
+    db_session: AsyncSession,
+) -> None:
+    user = await _create_user(db_session)
+    nest = await _create_nest(db_session, user.id)
+    previous_file = await _create_file(db_session, nest.id, _registry_ocr())
+    previous_report = await _create_report(db_session, nest.id, previous_file.id)
+    current_file = await _create_file(
+        db_session,
+        nest.id,
+        _registry_ocr(owner="김철수"),
+    )
+    source_status = await _create_status(
+        db_session,
+        nest.id,
+        REGISTRY_FINAL_ISSUE,
+        ChecklistStatusEnum.SUCCESS,
+    )
+    final_issue_task = await _create_reissue_task(
+        db_session,
+        nest.id,
+        previous_file_id=previous_file.id,
+        previous_report_id=previous_report.id,
+        current_file_id=current_file.id,
+        source_status_id=source_status.id,
+        source_item_key=REGISTRY_FINAL_ISSUE,
+    )
+
+    readiness = await get_registry_reissue_readiness(
+        db_session,
+        nest.id,
+        user.id,
+        source_status.id,
+    )
+
+    assert readiness.active_task_id == final_issue_task.id
+    assert await _get_manual_upload_context(db_session, readiness) == (
+        previous_file.id,
+        previous_report.id,
+        REGISTRY_FINAL_ISSUE,
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.integration
+async def test_request_registry_issue_creates_new_task_after_pending_change_success(
+    db_session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    user = await _create_user(db_session)
+    nest = await _create_nest(db_session, user.id)
+    previous_file = await _create_file(db_session, nest.id, _registry_ocr())
+    previous_report = await _create_report(db_session, nest.id, previous_file.id)
+    current_file = await _create_file(
+        db_session,
+        nest.id,
+        _registry_ocr(owner="김철수"),
+    )
+    source_status = await _create_status(
+        db_session,
+        nest.id,
+        REGISTRY_FINAL_ISSUE,
+        ChecklistStatusEnum.SUCCESS,
+    )
+    existing_task = await _create_reissue_task(
+        db_session,
+        nest.id,
+        previous_file_id=previous_file.id,
+        previous_report_id=previous_report.id,
+        current_file_id=current_file.id,
+        source_status_id=source_status.id,
+        source_item_key=REGISTRY_FINAL_ISSUE,
+    )
+
+    class _CeleryResult:
+        id = "celery-new-registry-issue"
+
+    monkeypatch.setattr(
+        "app.domains.checklist.services.reissue_service.celery_app.send_task",
+        lambda *args, **kwargs: _CeleryResult(),
+    )
+
+    new_task = await request_registry_reissue(
+        db_session,
+        nest.id,
+        user.id,
+        source_status.id,
+    )
+
+    assert new_task.id != existing_task.id
+    assert new_task.status == TaskStatusEnum.PENDING
+    assert new_task.previous_file_id == previous_file.id
+    assert new_task.previous_report_id == previous_report.id
+    assert new_task.source_item_key == REGISTRY_FINAL_ISSUE
 
 
 @pytest.mark.asyncio
