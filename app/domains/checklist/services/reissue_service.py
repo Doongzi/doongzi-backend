@@ -66,6 +66,14 @@ def _is_reissue_task(task: IssuanceTask) -> bool:
     )
 
 
+def _is_pending_change_reissue_task(task: IssuanceTask) -> bool:
+    return (
+        _is_reissue_task(task)
+        and task.status == TaskStatusEnum.SUCCESS
+        and task.change_status == RegistryChangeStatusEnum.PENDING
+    )
+
+
 def _target_item_key(source_item_key: str) -> str:
     return SOURCE_TARGET_ITEM_KEY_MAP[source_item_key]
 
@@ -180,18 +188,35 @@ async def _get_active_registry_task(
         .where(
             IssuanceTask.nest_id == nest_id,
             IssuanceTask.document_type == DocumentTypeEnum.REGISTRY,
-            IssuanceTask.status.in_(ACTIVE_STATUSES),
+            (
+                IssuanceTask.status.in_(ACTIVE_STATUSES)
+                | (
+                    (IssuanceTask.status == TaskStatusEnum.SUCCESS)
+                    & IssuanceTask.source_status_id.is_not(None)
+                    & (IssuanceTask.change_status == RegistryChangeStatusEnum.PENDING)
+                )
+            ),
         )
         .order_by(
             case(
                 (IssuanceTask.status == TaskStatusEnum.PROCESSING, 0),
-                else_=1,
+                (IssuanceTask.status == TaskStatusEnum.PENDING, 1),
+                else_=2,
             ),
             IssuanceTask.created_at.desc(),
         )
-        .limit(1)
     )
-    return result.scalar_one_or_none()
+    candidates = result.scalars().all()
+    for task in candidates:
+        if _is_pending_change_reissue_task(task) and task.file_id is not None:
+            latest_ocr_task = await _get_latest_ocr_task(db, task.file_id)
+            if (
+                latest_ocr_task is not None
+                and latest_ocr_task.status == TaskStatusEnum.FAILED
+            ):
+                continue
+        return task
+    return None
 
 
 async def _get_latest_ocr_task(

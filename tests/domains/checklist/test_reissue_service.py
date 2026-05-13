@@ -289,6 +289,97 @@ async def test_reissue_readiness_uses_latest_report_backed_registry_baseline(
 
 @pytest.mark.asyncio
 @pytest.mark.integration
+async def test_reissue_readiness_reuses_success_task_until_change_check_finishes(
+    db_session: AsyncSession,
+) -> None:
+    user = await _create_user(db_session)
+    nest = await _create_nest(db_session, user.id)
+    previous_file = await _create_file(db_session, nest.id, _registry_ocr())
+    current_file = await _create_file(
+        db_session, nest.id, _registry_ocr(owner="源泥좎닔")
+    )
+    source_status = await _create_status(
+        db_session,
+        nest.id,
+        REGISTRY_REISSUE,
+        ChecklistStatusEnum.SUCCESS,
+    )
+    reissue_task = await _create_reissue_task(
+        db_session,
+        nest.id,
+        previous_file_id=previous_file.id,
+        current_file_id=current_file.id,
+        source_status_id=source_status.id,
+    )
+
+    readiness = await get_registry_reissue_readiness(
+        db_session,
+        nest.id,
+        user.id,
+        source_status.id,
+    )
+
+    assert readiness.can_reissue is True
+    assert readiness.reason == "READY"
+    assert readiness.active_task_id == reissue_task.id
+
+
+@pytest.mark.asyncio
+@pytest.mark.integration
+async def test_reissue_readiness_allows_retry_when_pending_change_ocr_failed(
+    db_session: AsyncSession,
+) -> None:
+    user = await _create_user(db_session)
+    nest = await _create_nest(db_session, user.id)
+    previous_file = await _create_file(db_session, nest.id, _registry_ocr())
+    report = await _create_report(db_session, nest.id, previous_file.id)
+    await _create_visible_registry_task(
+        db_session,
+        nest.id,
+        previous_file.id,
+        issued_at=datetime.now(timezone.utc) - timedelta(days=1),
+    )
+    current_file = await _create_file(
+        db_session, nest.id, _registry_ocr(owner="源泥좎닔")
+    )
+    source_status = await _create_status(
+        db_session,
+        nest.id,
+        REGISTRY_REISSUE,
+        ChecklistStatusEnum.SUCCESS,
+    )
+    await _create_reissue_task(
+        db_session,
+        nest.id,
+        previous_file_id=previous_file.id,
+        current_file_id=current_file.id,
+        source_status_id=source_status.id,
+    )
+    failed_ocr_task = OcrTask(
+        nest_id=nest.id,
+        file_id=current_file.id,
+        celery_task_id="ocr-failed",
+        status=TaskStatusEnum.FAILED,
+    )
+    db_session.add(failed_ocr_task)
+    await db_session.commit()
+
+    readiness = await get_registry_reissue_readiness(
+        db_session,
+        nest.id,
+        user.id,
+        source_status.id,
+    )
+
+    assert readiness.can_reissue is True
+    assert readiness.reason == "READY"
+    assert readiness.active_task_id is None
+    assert readiness.previous_file_id == previous_file.id
+    assert readiness.previous_report_id == report.id
+
+
+@pytest.mark.asyncio
+@pytest.mark.integration
 async def test_reissue_status_marks_issuance_only_without_compare(
     db_session: AsyncSession,
 ) -> None:

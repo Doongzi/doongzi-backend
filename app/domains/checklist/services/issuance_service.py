@@ -19,6 +19,7 @@ from app.models.enums import (
     DocumentTypeEnum,
     IssuanceErrorCodeEnum,
     IssuanceTriggeredByEnum,
+    RegistryChangeStatusEnum,
     TaskStatusEnum,
 )
 from app.models.issuance import IssuanceTask
@@ -242,20 +243,48 @@ async def request_issuance(
         .where(
             IssuanceTask.nest_id == nest_id,
             IssuanceTask.document_type == doc_type,
-            IssuanceTask.status.in_(
-                (TaskStatusEnum.PROCESSING, TaskStatusEnum.PENDING)
+            (
+                IssuanceTask.status.in_(
+                    (TaskStatusEnum.PROCESSING, TaskStatusEnum.PENDING)
+                )
+                | (
+                    (IssuanceTask.status == TaskStatusEnum.SUCCESS)
+                    & IssuanceTask.source_status_id.is_not(None)
+                    & (IssuanceTask.change_status == RegistryChangeStatusEnum.PENDING)
+                )
             ),
         )
         .order_by(
             case(
                 (IssuanceTask.status == TaskStatusEnum.PROCESSING, 0),
-                else_=1,
+                (IssuanceTask.status == TaskStatusEnum.PENDING, 1),
+                else_=2,
             ),
             IssuanceTask.created_at.desc(),
         )
-        .limit(1)
     )
-    active_task = active_task_result.scalar_one_or_none()
+    active_task = None
+    for candidate in active_task_result.scalars().all():
+        if (
+            candidate.status == TaskStatusEnum.SUCCESS
+            and candidate.source_status_id is not None
+            and candidate.change_status == RegistryChangeStatusEnum.PENDING
+            and candidate.file_id is not None
+        ):
+            latest_ocr_task = await db.scalar(
+                select(OcrTask)
+                .where(OcrTask.file_id == candidate.file_id)
+                .order_by(OcrTask.created_at.desc())
+                .limit(1)
+            )
+            if (
+                latest_ocr_task is not None
+                and latest_ocr_task.status == TaskStatusEnum.FAILED
+            ):
+                continue
+        active_task = candidate
+        break
+
     if active_task is not None:
         if (
             doc_type == DocumentTypeEnum.REGISTRY
