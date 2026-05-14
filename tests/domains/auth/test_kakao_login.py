@@ -189,8 +189,32 @@ def _patch_kakao_jwt(idinfo: dict):
     return jwks_patch, decode_patch
 
 
+def _patch_kakao_token_api(
+    id_token: str | None = "exchanged-kakao-id-token", status_code: int = 200
+):
+    token_mock = MagicMock()
+    token_mock.status_code = status_code
+    token_mock.json.return_value = {"id_token": id_token} if id_token else {}
+
+    mock_client = AsyncMock()
+    mock_client.post = AsyncMock(return_value=token_mock)
+    mock_client.__aenter__ = AsyncMock(return_value=mock_client)
+    mock_client.__aexit__ = AsyncMock(return_value=None)
+
+    return (
+        patch("app.domains.auth.service.httpx.AsyncClient", return_value=mock_client),
+        mock_client,
+    )
+
+
 VALID_PAYLOAD = {
     "id_token": "valid-kakao-id-token",
+    "terms_agreed": True,
+    "privacy_agreed": True,
+}
+VALID_CODE_PAYLOAD = {
+    "code": "mocked-kakao-auth-code",
+    "redirect_uri": "http://localhost:3000/oauth/kakao/callback",
     "terms_agreed": True,
     "privacy_agreed": True,
 }
@@ -298,6 +322,35 @@ async def test_kakao_login_existing_user_without_nest(client: AsyncClient) -> No
     assert not data["has_nest"]
 
 
+@pytest.mark.asyncio
+async def test_kakao_code_login_exchanges_id_token(client: AsyncClient) -> None:
+    """
+    Description:
+        카카오 인가 코드 요청은 서버에서 ID 토큰으로 교환한 뒤 기존 JWT 검증 흐름으로 로그인합니다.
+    """
+    existing_user = _FakeKakaoUser()
+    redis_override, _ = _redis_override()
+    app.dependency_overrides[get_db] = _db_override_for_kakao_login(
+        user=existing_user, has_nest=False
+    )
+    app.dependency_overrides[get_cache_redis] = redis_override
+
+    exchanged_id_token = "exchanged-kakao-id-token"
+    token_patch, mock_client = _patch_kakao_token_api(exchanged_id_token)
+    jwks_patch, decode_patch = _patch_kakao_jwt(_kakao_idinfo())
+
+    with token_patch, jwks_patch, decode_patch as mock_decode:
+        response = await client.post(KAKAO_LOGIN_URL, json=VALID_CODE_PAYLOAD)
+
+    assert response.status_code == status.HTTP_200_OK
+    mock_client.post.assert_called_once()
+    token_call = mock_client.post.call_args
+    assert token_call.args[0] == "https://kauth.kakao.com/oauth/token"
+    assert token_call.kwargs["data"]["code"] == VALID_CODE_PAYLOAD["code"]
+    assert token_call.kwargs["data"]["redirect_uri"] == VALID_CODE_PAYLOAD["redirect_uri"]
+    assert mock_decode.call_args.args[0] == exchanged_id_token
+
+
 # ---------------------------------------------------------------------------
 # 실패 케이스
 # ---------------------------------------------------------------------------
@@ -329,6 +382,23 @@ async def test_kakao_login_invalid_token(client: AsyncClient) -> None:
             side_effect=jwt.PyJWTError("Invalid token"),
         ):
             response = await client.post(KAKAO_LOGIN_URL, json=VALID_PAYLOAD)
+
+    assert response.status_code == status.HTTP_401_UNAUTHORIZED
+
+
+@pytest.mark.asyncio
+async def test_kakao_code_login_token_exchange_failed(client: AsyncClient) -> None:
+    """
+    Description:
+        카카오 인가 코드 토큰 교환이 실패하면 401 Unauthorized를 반환합니다.
+    """
+    redis_override, _ = _redis_override()
+    app.dependency_overrides[get_db] = _db_override_for_kakao_login(user=None)
+    app.dependency_overrides[get_cache_redis] = redis_override
+
+    token_patch, _ = _patch_kakao_token_api(id_token=None, status_code=401)
+    with token_patch:
+        response = await client.post(KAKAO_LOGIN_URL, json=VALID_CODE_PAYLOAD)
 
     assert response.status_code == status.HTTP_401_UNAUTHORIZED
 

@@ -89,6 +89,8 @@ LOGIN_FAILURE_WINDOW_SECONDS = 300
 REFRESH_TOKEN_TTL = (
     get_settings().refresh_token_expire_seconds
 )  # Redis 리프레시 토큰의 TTL (초 단위)
+KAKAO_TOKEN_URL = "https://kauth.kakao.com/oauth/token"
+KAKAO_JWKS_URL = "https://kauth.kakao.com/.well-known/jwks.json"
 
 
 def _login_failure_key(email: str, client_ip: str | None) -> str:
@@ -128,6 +130,40 @@ async def _clear_login_failures(redis: Redis, email: str, client_ip: str | None)
         await redis.delete(_login_failure_key(email, client_ip))
     except RedisError as exc:
         logger.warning("로그인 실패 카운터 삭제 실패 - fail-open: %s", exc)
+
+
+async def _exchange_kakao_code_for_id_token(payload: SocialLoginRequest) -> str:
+    if not payload.code or not payload.redirect_uri:
+        raise OAuthPermissionDeniedException()
+
+    settings = get_settings()
+    try:
+        async with httpx.AsyncClient(follow_redirects=True) as client:
+            token_response = await client.post(
+                KAKAO_TOKEN_URL,
+                data={
+                    "grant_type": "authorization_code",
+                    "client_id": settings.KAKAO_CLIENT_ID,
+                    "redirect_uri": payload.redirect_uri,
+                    "code": payload.code,
+                },
+                headers={"Content-Type": "application/x-www-form-urlencoded"},
+            )
+    except httpx.HTTPError:
+        raise OAuthSessionExpiredException()
+
+    if token_response.status_code != 200:
+        raise OAuthSessionExpiredException()
+
+    try:
+        token_data = token_response.json()
+    except ValueError:
+        raise OAuthSessionExpiredException()
+    kakao_id_token = token_data.get("id_token")
+    if not kakao_id_token:
+        raise OAuthSessionExpiredException()
+
+    return kakao_id_token
 
 
 async def process_email_sending(
@@ -673,14 +709,17 @@ async def process_kakao_login(
         - 카카오 공개키(JWKS)를 조회하여 ID 토큰의 RS256 서명을 직접 검증합니다.
         - 페이로드에서 이메일, 닉네임(nickname), 프로필 사진(picture)을 추출해 공통 함수로 넘깁니다.
     """
-    KAKAO_JWKS_URL = "https://kauth.kakao.com/.well-known/jwks.json"
+    kakao_id_token = payload.id_token
+    if not kakao_id_token:
+        kakao_id_token = await _exchange_kakao_code_for_id_token(payload)
+
     kakao_jwks_client = PyJWKClient(KAKAO_JWKS_URL)
 
     try:
-        signing_key = kakao_jwks_client.get_signing_key_from_jwt(payload.id_token)
+        signing_key = kakao_jwks_client.get_signing_key_from_jwt(kakao_id_token)
 
         idinfo = jwt.decode(
-            payload.id_token,
+            kakao_id_token,
             signing_key.key,
             algorithms=["RS256"],
             audience=get_settings().KAKAO_CLIENT_ID,

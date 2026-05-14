@@ -86,13 +86,15 @@ class SocialLoginRequest(BaseModel):
     nonce: Optional[str] = Field(
         default=None, description="OIDC nonce 파라미터 (Google ID 토큰 검증용)"
     )
-    code: Optional[str] = Field(default=None, description="OAuth2.0 인가 코드 (Naver)")
+    code: Optional[str] = Field(
+        default=None, description="OAuth2.0 인가 코드 (Kakao, Naver)"
+    )
     state: Optional[str] = Field(
         default=None, description="OAuth2.0 state 파라미터 (Naver 토큰 교환 시 필요)"
     )
     redirect_uri: Optional[str] = Field(
         default=None,
-        description="OAuth2.0 redirect_uri (Naver 토큰 교환 시 인가 요청과 동일해야 함)",
+        description="OAuth2.0 redirect_uri (Kakao, Naver 토큰 교환 시 인가 요청과 동일해야 함)",
     )
     terms_agreed: bool = Field(
         default=False, description="서비스 이용약관 동의 여부 (신규 가입 시 필수)"
