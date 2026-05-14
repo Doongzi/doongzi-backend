@@ -450,6 +450,7 @@ async def _maybe_compare_registry_reissue(
     task.change_checked_at = datetime.now(timezone.utc)
 
     try:
+        # 발급 상태 조회 시 처리되지만, 분석 상태 조회만 하는 경우에 대비하여 한 번 더 보정
         await _mark_checklist_success(db, task.nest_id, task.source_status_id)
         if not has_changed:
             source_item_key = task.source_item_key
