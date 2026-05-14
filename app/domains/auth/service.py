@@ -56,6 +56,10 @@ from app.core.config import get_settings
 
 logger = logging.getLogger("auth.service")
 
+_DUMMY_PASSWORD_HASH = (
+    "$2b$12$CtQH64hsPt/TMSAzCMT0M.5j7/ssDG8O2Ay5lA6y7QyP8h.N1Y.Na"
+)
+
 # Lua 스크립트: 저장된 토큰 검증 + 새 토큰 저장을 원자적으로 처리 (경쟁 상태 방지)
 _ROTATE_TOKEN_SCRIPT = """
 local stored = redis.call('GET', KEYS[1])
@@ -407,6 +411,7 @@ async def process_login(
 
     # 이메일 없음
     if not user:
+        verify_password(payload.password, _DUMMY_PASSWORD_HASH)
         raise InvalidCredentialsException()
 
     # 탈퇴한 계정 (defense-in-depth: 정상 탈퇴 계정은 email=None으로 위에서 이미 차단됨)

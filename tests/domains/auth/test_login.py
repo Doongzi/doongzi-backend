@@ -2,7 +2,7 @@ import uuid
 import pytest
 from httpx import AsyncClient
 from fastapi import status
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 from app.main import app
 from app.db.session import get_db
@@ -194,6 +194,27 @@ async def test_login_email_not_found(client: AsyncClient) -> None:
     response = await client.post("/api/v1/auth/login", json=VALID_PAYLOAD)
 
     assert response.status_code == status.HTTP_401_UNAUTHORIZED
+
+
+@pytest.mark.asyncio
+async def test_login_email_not_found_runs_dummy_password_verify(
+    client: AsyncClient,
+) -> None:
+    """
+    Description:
+        존재하지 않는 이메일도 dummy bcrypt 검증을 실행해 비밀번호 오답 경로와
+        응답 시간 차이가 과도하게 벌어지지 않도록 합니다.
+    """
+    app.dependency_overrides[get_db] = _db_override_for_login(user=None)
+
+    with patch(
+        "app.domains.auth.service.verify_password", return_value=False
+    ) as mock_verify:
+        response = await client.post("/api/v1/auth/login", json=VALID_PAYLOAD)
+
+    assert response.status_code == status.HTTP_401_UNAUTHORIZED
+    mock_verify.assert_called_once()
+    assert mock_verify.call_args.args[0] == VALID_PAYLOAD["password"]
 
 
 @pytest.mark.asyncio
