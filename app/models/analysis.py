@@ -37,7 +37,10 @@ class File(Base, TimestampMixin):
 
     # 특정 파일에 속한 둥지 정보와 AI 보고서 정보 (양방향)
     nest: Mapped["Nest | None"] = relationship(back_populates="files")
-    issuance_tasks: Mapped[list["IssuanceTask"]] = relationship(back_populates="file")
+    issuance_tasks: Mapped[list["IssuanceTask"]] = relationship(
+        back_populates="file",
+        foreign_keys="IssuanceTask.file_id",
+    )
     ocr_tasks: Mapped[list["OcrTask"]] = relationship(back_populates="file")
     reports: Mapped[list["LLMReport"]] = relationship(
         back_populates="file", cascade="all, delete-orphan"

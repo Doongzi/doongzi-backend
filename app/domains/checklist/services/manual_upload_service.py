@@ -289,13 +289,15 @@ async def complete_manual_upload(
         db.add(file_record)
         await db.flush()
 
+        now = datetime.now(timezone.utc)
         issuance_task = IssuanceTask(
             nest_id=nest_id,
             document_type=doc_type,
             status=TaskStatusEnum.SUCCESS,
             triggered_by=IssuanceTriggeredByEnum.MANUAL_UPLOAD,
             file_id=file_record.id,
-            visible_to_user_at=datetime.now(timezone.utc),
+            visible_to_user_at=now,
+            issued_at=now,
         )
         db.add(issuance_task)
         await db.commit()
