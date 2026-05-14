@@ -454,12 +454,16 @@ async def _maybe_compare_registry_reissue(
         await _mark_checklist_success(db, task.nest_id, task.source_status_id)
         if not has_changed:
             source_item_key = task.source_item_key
-            if source_item_key is None or source_item_key not in SOURCE_TARGET_ITEM_KEY_MAP:
+            if (
+                source_item_key is None
+                or source_item_key not in SOURCE_TARGET_ITEM_KEY_MAP
+            ):
                 raise RegistryReissueNotReadyException()
             target_status = await db.scalar(
                 select(ChecklistStatus).where(
                     ChecklistStatus.nest_id == task.nest_id,
-                    ChecklistStatus.item_key == SOURCE_TARGET_ITEM_KEY_MAP[source_item_key],
+                    ChecklistStatus.item_key
+                    == SOURCE_TARGET_ITEM_KEY_MAP[source_item_key],
                 )
             )
             if target_status is not None:
