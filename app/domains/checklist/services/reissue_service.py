@@ -449,19 +449,29 @@ async def _maybe_compare_registry_reissue(
     )
     task.change_checked_at = datetime.now(timezone.utc)
 
-    await _mark_checklist_success(db, task.nest_id, task.source_status_id)
-    if not has_changed:
-        source_item_key = task.source_item_key
-        if source_item_key is None or source_item_key not in SOURCE_TARGET_ITEM_KEY_MAP:
-            raise RegistryReissueNotReadyException()
-        target_status = await db.scalar(
-            select(ChecklistStatus).where(
-                ChecklistStatus.nest_id == task.nest_id,
-                ChecklistStatus.item_key == SOURCE_TARGET_ITEM_KEY_MAP[source_item_key],
+    try:
+        await _mark_checklist_success(db, task.nest_id, task.source_status_id)
+        if not has_changed:
+            source_item_key = task.source_item_key
+            if source_item_key is None or source_item_key not in SOURCE_TARGET_ITEM_KEY_MAP:
+                raise RegistryReissueNotReadyException()
+            target_status = await db.scalar(
+                select(ChecklistStatus).where(
+                    ChecklistStatus.nest_id == task.nest_id,
+                    ChecklistStatus.item_key == SOURCE_TARGET_ITEM_KEY_MAP[source_item_key],
+                )
             )
+            if target_status is not None:
+                await _mark_checklist_success(db, task.nest_id, target_status.id)
+    except Exception:
+        logger.exception(
+            "Registry reissue compare post-processing failed: task_id=%s",
+            task.id,
         )
-        if target_status is not None:
-            await _mark_checklist_success(db, task.nest_id, target_status.id)
+        task.change_status = RegistryChangeStatusEnum.FAILED
+        task.change_checked_at = datetime.now(timezone.utc)
+        await db.commit()
+        return
 
     await db.commit()
     await db.refresh(task)

@@ -727,3 +727,60 @@ async def test_lazy_compare_changed_keeps_target_waiting_for_reanalysis(
     assert reissue_task.change_checked_at is not None
     assert source_status.status == ChecklistStatusEnum.SUCCESS
     assert target_status.status == ChecklistStatusEnum.TODO
+
+
+@pytest.mark.asyncio
+@pytest.mark.integration
+async def test_lazy_compare_missing_source_status_marks_failed(
+    db_session: AsyncSession,
+) -> None:
+    user = await _create_user(db_session)
+    nest = await _create_nest(db_session, user.id)
+    previous_file = await _create_file(db_session, nest.id, _registry_ocr())
+    current_file = await _create_file(db_session, nest.id, _registry_ocr())
+    await _create_success_ocr_task(db_session, nest.id, current_file.id)
+    reissue_task = await _create_reissue_task(
+        db_session,
+        nest.id,
+        previous_file_id=previous_file.id,
+        current_file_id=current_file.id,
+        source_status_id=uuid.uuid4(),
+    )
+
+    await _maybe_compare_registry_reissue(db_session, reissue_task.id)
+
+    await db_session.refresh(reissue_task)
+    assert reissue_task.change_status == RegistryChangeStatusEnum.FAILED
+    assert reissue_task.change_checked_at is not None
+
+
+@pytest.mark.asyncio
+@pytest.mark.integration
+async def test_lazy_compare_invalid_source_item_key_marks_failed(
+    db_session: AsyncSession,
+) -> None:
+    user = await _create_user(db_session)
+    nest = await _create_nest(db_session, user.id)
+    previous_file = await _create_file(db_session, nest.id, _registry_ocr())
+    current_file = await _create_file(db_session, nest.id, _registry_ocr())
+    source_status = await _create_status(
+        db_session,
+        nest.id,
+        REGISTRY_REISSUE,
+        ChecklistStatusEnum.TODO,
+    )
+    await _create_success_ocr_task(db_session, nest.id, current_file.id)
+    reissue_task = await _create_reissue_task(
+        db_session,
+        nest.id,
+        previous_file_id=previous_file.id,
+        current_file_id=current_file.id,
+        source_status_id=source_status.id,
+        source_item_key="UNKNOWN_SOURCE_ITEM",
+    )
+
+    await _maybe_compare_registry_reissue(db_session, reissue_task.id)
+
+    await db_session.refresh(reissue_task)
+    assert reissue_task.change_status == RegistryChangeStatusEnum.FAILED
+    assert reissue_task.change_checked_at is not None
