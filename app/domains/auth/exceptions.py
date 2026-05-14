@@ -181,3 +181,14 @@ class EmailRateLimitException(TooManyRequestsException):
 
     def __init__(self, detail: str = "이메일 발송은 1분에 1회만 가능합니다."):
         super().__init__(detail=detail)
+
+
+class LoginRateLimitException(TooManyRequestsException):
+    """
+    로그인 시도 제한(Rate Limit) 초과 시 발생합니다.
+    """
+
+    def __init__(
+        self, detail: str = "로그인 시도가 너무 많습니다. 잠시 후 다시 시도해주세요."
+    ):
+        super().__init__(detail=detail)

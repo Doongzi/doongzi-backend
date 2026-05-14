@@ -84,6 +84,9 @@ def _redis_override(stored_token: str | None = None, eval_result: int = 1):
     mock_redis = AsyncMock()
     mock_redis.get.return_value = stored_token
     mock_redis.set.return_value = True
+    mock_redis.incr.return_value = 1
+    mock_redis.expire.return_value = True
+    mock_redis.delete.return_value = 1
     mock_redis.eval.return_value = eval_result
 
     def _override():
@@ -169,6 +172,23 @@ async def test_login_success_without_nest(client: AsyncClient) -> None:
     assert not data["has_nest"]
 
 
+@pytest.mark.asyncio
+async def test_login_success_clears_failure_counter(client: AsyncClient) -> None:
+    """
+    Description:
+        로그인 성공 시 같은 IP+이메일 조합의 실패 카운터를 삭제합니다.
+    """
+    user = _FakeUser()
+    redis_override, mock_redis = _redis_override()
+    app.dependency_overrides[get_db] = _db_override_for_login(user=user)
+    app.dependency_overrides[get_cache_redis] = redis_override
+
+    response = await client.post("/api/v1/auth/login", json=VALID_PAYLOAD)
+
+    assert response.status_code == status.HTTP_200_OK
+    mock_redis.delete.assert_called_once()
+
+
 # ---------------------------------------------------------------------------
 # 로그인 실패 케이스
 # ---------------------------------------------------------------------------
@@ -239,6 +259,43 @@ async def test_login_wrong_password(client: AsyncClient) -> None:
     response = await client.post("/api/v1/auth/login", json=payload)
 
     assert response.status_code == status.HTTP_401_UNAUTHORIZED
+
+
+@pytest.mark.asyncio
+async def test_login_wrong_password_records_failure(client: AsyncClient) -> None:
+    """
+    Description:
+        비밀번호 오답 시 IP+이메일 조합의 실패 카운터를 증가시킵니다.
+    """
+    user = _FakeUser()
+    redis_override, mock_redis = _redis_override()
+    app.dependency_overrides[get_db] = _db_override_for_login(user=user)
+    app.dependency_overrides[get_cache_redis] = redis_override
+
+    payload = {**VALID_PAYLOAD, "password": "WrongPassword123!"}
+    response = await client.post("/api/v1/auth/login", json=payload)
+
+    assert response.status_code == status.HTTP_401_UNAUTHORIZED
+    mock_redis.incr.assert_called_once()
+    mock_redis.expire.assert_called_once()
+
+
+@pytest.mark.asyncio
+async def test_login_rate_limit_blocks_when_failure_count_reached(
+    client: AsyncClient,
+) -> None:
+    """
+    Description:
+        같은 IP+이메일 조합의 실패 횟수가 제한에 도달하면 429 Too Many Requests를 반환합니다.
+    """
+    redis_override, mock_redis = _redis_override(stored_token="5")
+    app.dependency_overrides[get_db] = _db_override_for_login(user=_FakeUser())
+    app.dependency_overrides[get_cache_redis] = redis_override
+
+    response = await client.post("/api/v1/auth/login", json=VALID_PAYLOAD)
+
+    assert response.status_code == status.HTTP_429_TOO_MANY_REQUESTS
+    mock_redis.incr.assert_not_called()
 
 
 @pytest.mark.asyncio

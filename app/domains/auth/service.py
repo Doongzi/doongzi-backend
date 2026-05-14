@@ -1,3 +1,4 @@
+import hashlib
 import hmac
 import logging
 import secrets
@@ -30,6 +31,7 @@ from app.core.security import (
 )
 from app.domains.auth.exceptions import (
     EmailRateLimitException,
+    LoginRateLimitException,
     EmailAlreadyExistsException,
     UserNotFoundByEmailException,
     SocialUserPasswordResetException,
@@ -82,9 +84,50 @@ EMAIL_SEND_RATE_LIMIT = 60  # 1분(60초) 동안 동일 이메일로 발송 제�
 EMAIL_VERIFY_TTL = 180  # 이메일 인증 코드의 TTL(Time To Live, 유효 기간) (3분)
 PASSWORD_RESET_TTL = 1800  # 비밀번호 재설정 토큰의 TTL(Time To Live, 유효 기간) (30분)
 SIGNUP_VERIFY_TTL = 1800  # 이메일 인증 후 회원가입 시 유효시간
+LOGIN_FAILURE_LIMIT = 5
+LOGIN_FAILURE_WINDOW_SECONDS = 300
 REFRESH_TOKEN_TTL = (
     get_settings().refresh_token_expire_seconds
 )  # Redis 리프레시 토큰의 TTL (초 단위)
+
+
+def _login_failure_key(email: str, client_ip: str | None) -> str:
+    normalized_email = email.strip().lower()
+    normalized_ip = (client_ip or "unknown").strip() or "unknown"
+    key_material = f"{normalized_ip}:{normalized_email}".encode()
+    return f"auth:login_fail:{hashlib.sha256(key_material).hexdigest()}"
+
+
+async def _ensure_login_rate_limit_allowed(
+    redis: Redis, email: str, client_ip: str | None
+) -> None:
+    try:
+        current = await redis.get(_login_failure_key(email, client_ip))
+        if current is not None and int(current) >= LOGIN_FAILURE_LIMIT:
+            raise LoginRateLimitException()
+    except LoginRateLimitException:
+        raise
+    except (RedisError, TypeError, ValueError) as exc:
+        logger.warning("로그인 rate limit 확인 실패 - fail-open: %s", exc)
+
+
+async def _record_login_failure(
+    redis: Redis, email: str, client_ip: str | None
+) -> None:
+    try:
+        key = _login_failure_key(email, client_ip)
+        count = await redis.incr(key)
+        if count == 1:
+            await redis.expire(key, LOGIN_FAILURE_WINDOW_SECONDS)
+    except RedisError as exc:
+        logger.warning("로그인 실패 카운터 기록 실패 - fail-open: %s", exc)
+
+
+async def _clear_login_failures(redis: Redis, email: str, client_ip: str | None) -> None:
+    try:
+        await redis.delete(_login_failure_key(email, client_ip))
+    except RedisError as exc:
+        logger.warning("로그인 실패 카운터 삭제 실패 - fail-open: %s", exc)
 
 
 async def process_email_sending(
@@ -382,7 +425,7 @@ async def process_signup(
 
 
 async def process_login(
-    db: AsyncSession, redis: Redis, payload: LoginRequest
+    db: AsyncSession, redis: Redis, payload: LoginRequest, client_ip: str | None = None
 ) -> tuple[str, str, bool]:
     """
     로컬 로그인 전용
@@ -391,6 +434,7 @@ async def process_login(
         - db (AsyncSession): 데이터베이스 비동기 세션
         - redis (Redis): 비동기 레디스 클라이언트
         - payload (LoginRequest): 로그인 요청 데이터 (이메일, 비밀번호)
+        - client_ip (str | None): 로그인 시도 출처 IP
 
     Output:
         - tuple[str, str, bool]: (access_token, refresh_token, has_nest)
@@ -403,7 +447,10 @@ async def process_login(
         - 이메일/비밀번호 검증 후 JWT 액세스 토큰과 리프레시 토큰을 발급합니다.
         - 발급한 리프레시 토큰을 Redis 화이트리스트(auth:refresh_token:{user_id})에 저장합니다.
         - Nest 존재 여부를 반환하며, 라우팅은 프론트엔드가 결정합니다.
+        - IP와 이메일 조합별 실패 횟수를 제한해 brute force 시도를 완화합니다.
     """
+    await _ensure_login_rate_limit_allowed(redis, payload.email, client_ip)
+
     # 유저 조회
     stmt = select(User).where(User.email == payload.email)
     result = await db.execute(stmt)
@@ -412,18 +459,22 @@ async def process_login(
     # 이메일 없음
     if not user:
         verify_password(payload.password, _DUMMY_PASSWORD_HASH)
+        await _record_login_failure(redis, payload.email, client_ip)
         raise InvalidCredentialsException()
 
     # 탈퇴한 계정 (defense-in-depth: 정상 탈퇴 계정은 email=None으로 위에서 이미 차단됨)
     if user.deleted_at is not None:
+        await _record_login_failure(redis, payload.email, client_ip)
         raise AlreadyWithdrawnException()
 
     # 소셜 로그인 계정 로컬 로그인 시도
     if user.provider != ProviderEnum.LOCAL:
+        await _record_login_failure(redis, payload.email, client_ip)
         raise SocialLoginAttemptException()
 
     # 비밀번호 불일치
     if not verify_password(payload.password, user.password):
+        await _record_login_failure(redis, payload.email, client_ip)
         raise InvalidCredentialsException()
 
     # Nest 존재 여부 확인
@@ -440,6 +491,7 @@ async def process_login(
     await redis.set(
         f"auth:refresh_token:{user_id}", refresh_token, ex=REFRESH_TOKEN_TTL
     )
+    await _clear_login_failures(redis, payload.email, client_ip)
 
     return access_token, refresh_token, has_nest
 

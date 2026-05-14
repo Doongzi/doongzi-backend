@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, status
+from fastapi import APIRouter, Depends, Request, status
 from redis.asyncio import Redis
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -39,6 +39,11 @@ from app.domains.auth.service import (
 from app.models.enums import EmailPurposeEnum, ProviderEnum
 
 router = APIRouter()
+
+
+def _get_client_ip(request: Request) -> str | None:
+    # Proxy header normalization should be handled by the trusted ASGI/proxy layer.
+    return request.client.host if request.client else None
 
 
 @router.post(
@@ -176,6 +181,7 @@ async def signup(
     status_code=status.HTTP_200_OK,
 )
 async def login(
+    http_request: Request,
     request: LoginRequest,
     db: AsyncSession = Depends(get_db),
     redis: Redis = Depends(get_cache_redis),
@@ -198,7 +204,7 @@ async def login(
         - 리프레시 토큰은 Redis 화이트리스트에 저장됩니다.
     """
     access_token, refresh_token, has_nest = await process_login(
-        db=db, redis=redis, payload=request
+        db=db, redis=redis, payload=request, client_ip=_get_client_ip(http_request)
     )
 
     return BaseResponse(
