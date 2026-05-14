@@ -196,6 +196,7 @@ class RegistryLlmAnalyzeRequest(BaseModel):
     """
 
     reissue_task_id: uuid.UUID | None = None
+    source_status_id: uuid.UUID | None = None
 
 
 class RegistryLlmReadinessData(BaseModel):

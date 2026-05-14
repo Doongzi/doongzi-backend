@@ -532,6 +532,7 @@ async def analyze_registry_llm(
         nest_id=nestId,
         user_id=user_id,
         reissue_task_id=body.reissue_task_id if body else None,
+        source_status_id=body.source_status_id if body else None,
     )
     return BaseResponse(
         status=status.HTTP_201_CREATED,

@@ -32,6 +32,7 @@ from app.domains.checklist.exceptions import (
     OcrNotReadyException,
     RegistryReissueNotReadyException,
 )
+from app.domains.checklist.factory.item_keys import REGISTRY_ANALYZE
 from app.domains.checklist.llm.client import get_llm_client
 from app.domains.checklist.schemas import LLMReportData
 from app.domains.checklist.services.checklist_service import toggle_checklist_item
@@ -121,6 +122,44 @@ async def _mark_reissue_reanalysis_success(
         nest_id=nest_id,
         user_id=user_id,
         status_id=target_status.id,
+        status=ChecklistStatusEnum.SUCCESS,
+    )
+
+
+async def _mark_registry_analysis_success(
+    db: AsyncSession,
+    *,
+    nest_id: uuid.UUID,
+    user_id: uuid.UUID,
+    source_status_id: uuid.UUID,
+) -> None:
+    source_status = await db.scalar(
+        select(ChecklistStatus).where(
+            ChecklistStatus.id == source_status_id,
+            ChecklistStatus.nest_id == nest_id,
+        )
+    )
+    if source_status is None:
+        logger.warning(
+            "Registry analysis source status missing: source_status_id=%s",
+            source_status_id,
+        )
+        return
+    if source_status.item_key != REGISTRY_ANALYZE:
+        logger.warning(
+            "Registry analysis source status item mismatch: source_status_id=%s, item_key=%s",
+            source_status_id,
+            source_status.item_key,
+        )
+        return
+    if source_status.status == ChecklistStatusEnum.SUCCESS:
+        return
+
+    await toggle_checklist_item(
+        db=db,
+        nest_id=nest_id,
+        user_id=user_id,
+        status_id=source_status.id,
         status=ChecklistStatusEnum.SUCCESS,
     )
 
@@ -666,6 +705,7 @@ async def analyze_registry_with_llm(
     nest_id: uuid.UUID,
     user_id: uuid.UUID,
     reissue_task_id: uuid.UUID | None = None,
+    source_status_id: uuid.UUID | None = None,
 ) -> LLMReportData:
     """
     Input:
@@ -839,6 +879,13 @@ async def analyze_registry_with_llm(
             nest_id=nest_id,
             user_id=user_id,
             reissue_task=reissue_task,
+        )
+    elif source_status_id is not None:
+        await _mark_registry_analysis_success(
+            db,
+            nest_id=nest_id,
+            user_id=user_id,
+            source_status_id=source_status_id,
         )
 
     return report_data
