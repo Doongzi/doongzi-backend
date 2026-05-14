@@ -10,6 +10,7 @@ import pytest
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.domains.checklist.exceptions import ActiveRegistryIssuanceExistsException
 from app.domains.checklist.services.issuance_service import (
     PENDING_ISSUANCE_TASK_TIMEOUT,
     _is_stale_pending_task,
@@ -24,6 +25,7 @@ from app.models.enums import (
     IssuanceTriggeredByEnum,
     PropertyTypeEnum,
     ProviderEnum,
+    RegistryChangeStatusEnum,
     TaskStatusEnum,
 )
 from app.models.issuance import IssuanceTask
@@ -414,6 +416,33 @@ class TestRequestIssuance:
 
         assert result.id == existing.id
         assert result.status == TaskStatusEnum.PENDING
+
+    @pytest.mark.asyncio
+    async def test_registry_reissue_success_pending_change_blocks_new_registry_issue(
+        self,
+        db_session: AsyncSession,
+    ) -> None:
+        user = await _create_user(db_session)
+        nest = await _create_nest(db_session, user.id)
+        existing = await _create_issuance_task(
+            db_session,
+            nest.id,
+            DocumentTypeEnum.REGISTRY,
+            TaskStatusEnum.SUCCESS,
+            triggered_by=IssuanceTriggeredByEnum.MANUAL,
+        )
+        existing.source_status_id = uuid.uuid4()
+        existing.source_item_key = "REGISTRY_REISSUE"
+        existing.change_status = RegistryChangeStatusEnum.PENDING
+        await db_session.commit()
+
+        with pytest.raises(ActiveRegistryIssuanceExistsException):
+            await request_issuance(
+                db_session,
+                nest.id,
+                user.id,
+                DocumentTypeEnum.REGISTRY,
+            )
 
     @pytest.mark.asyncio
     async def test_stale_pending_task_gets_failed_and_new_task_created(

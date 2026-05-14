@@ -1,6 +1,6 @@
 import uuid
 
-from fastapi import APIRouter, Depends, status
+from fastapi import APIRouter, Body, Depends, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -11,6 +11,7 @@ from app.core.redis import get_cache_redis
 from app.core.s3 import generate_presigned_url
 from app.core.schemas import BaseResponse
 from app.db.session import get_db
+from app.domains.checklist.exceptions import RegistryReissueNotReadyException
 from app.domains.checklist.schemas import (
     IssuanceData,
     IssuanceStatusData,
@@ -19,6 +20,13 @@ from app.domains.checklist.schemas import (
     ManualUploadCompleteRequest,
     ManualUploadPresignData,
     OcrStatusData,
+    RegistryReissueData,
+    RegistryReissueReadinessData,
+    RegistryReissueManualUploadCompleteRequest,
+    RegistryReissueManualUploadUrlRequest,
+    RegistryReissueRequest,
+    RegistryReissueStatusData,
+    RegistryLlmAnalyzeRequest,
     RegistryLlmReadinessData,
 )
 from app.domains.checklist.services.issuance_service import (
@@ -30,6 +38,15 @@ from app.domains.checklist.services.llm_service import analyze_registry_with_llm
 from app.domains.checklist.services.manual_upload_service import (
     complete_manual_upload,
     create_manual_upload_url,
+)
+from app.domains.checklist.services.reissue_service import (
+    SOURCE_TARGET_ITEM_KEY_MAP,
+    complete_registry_reissue_manual_upload,
+    create_registry_reissue_manual_upload_url,
+    get_registry_reissue_analysis_status,
+    get_registry_reissue_readiness,
+    get_registry_reissue_status,
+    request_registry_reissue,
 )
 from app.domains.checklist.services.report_service import get_registry_llm_readiness
 from app.models.analysis import File as FileModel
@@ -88,6 +105,217 @@ async def issue_registry(
             task_id=issuance_task.id,
             status=issuance_task.status,
         ),
+    )
+
+
+@router.get(
+    "/registry/reissue/readiness",
+    response_model=BaseResponse[RegistryReissueReadinessData],
+    status_code=status.HTTP_200_OK,
+)
+async def get_registry_reissue_readiness_endpoint(
+    nestId: uuid.UUID,
+    sourceStatusId: uuid.UUID,
+    db: AsyncSession = Depends(get_db),
+    user_id: uuid.UUID = Depends(get_current_user_uuid),
+) -> BaseResponse[RegistryReissueReadinessData]:
+    readiness = await get_registry_reissue_readiness(
+        db=db,
+        nest_id=nestId,
+        user_id=user_id,
+        source_status_id=sourceStatusId,
+    )
+    return BaseResponse(data=readiness)
+
+
+@router.post(
+    "/registry/reissue",
+    response_model=BaseResponse[RegistryReissueData],
+    status_code=status.HTTP_202_ACCEPTED,
+)
+async def reissue_registry(
+    nestId: uuid.UUID,
+    body: RegistryReissueRequest,
+    db: AsyncSession = Depends(get_db),
+    user_id: uuid.UUID = Depends(get_current_user_uuid),
+) -> BaseResponse[RegistryReissueData]:
+    issuance_task = await request_registry_reissue(
+        db=db,
+        nest_id=nestId,
+        user_id=user_id,
+        source_status_id=body.source_status_id,
+    )
+
+    source_item_key = issuance_task.source_item_key
+    if source_item_key is None or source_item_key not in SOURCE_TARGET_ITEM_KEY_MAP:
+        raise RegistryReissueNotReadyException()
+
+    return BaseResponse(
+        status=status.HTTP_202_ACCEPTED,
+        message="Accepted",
+        data=RegistryReissueData(
+            task_id=issuance_task.id,
+            status=issuance_task.status,
+            change_status=issuance_task.change_status,
+            source_status_id=body.source_status_id,
+            source_item_key=source_item_key,
+            target_item_key=SOURCE_TARGET_ITEM_KEY_MAP[source_item_key],
+        ),
+    )
+
+
+@router.post(
+    "/registry/reissue/manual-upload-url",
+    response_model=BaseResponse[ManualUploadPresignData],
+    status_code=status.HTTP_201_CREATED,
+)
+async def create_registry_reissue_manual_upload_url_endpoint(
+    nestId: uuid.UUID,
+    body: RegistryReissueManualUploadUrlRequest,
+    db: AsyncSession = Depends(get_db),
+    user_id: uuid.UUID = Depends(get_current_user_uuid),
+) -> BaseResponse[ManualUploadPresignData]:
+    upload_url, s3_key = await create_registry_reissue_manual_upload_url(
+        db=db,
+        nest_id=nestId,
+        user_id=user_id,
+        source_status_id=body.source_status_id,
+    )
+    return BaseResponse(
+        status=status.HTTP_201_CREATED,
+        message="Created",
+        data=ManualUploadPresignData(upload_url=upload_url, s3_key=s3_key),
+    )
+
+
+@router.post(
+    "/registry/reissue/manual-upload-complete",
+    response_model=BaseResponse[RegistryReissueData],
+    status_code=status.HTTP_201_CREATED,
+)
+async def complete_registry_reissue_manual_upload_endpoint(
+    nestId: uuid.UUID,
+    body: RegistryReissueManualUploadCompleteRequest,
+    db: AsyncSession = Depends(get_db),
+    user_id: uuid.UUID = Depends(get_current_user_uuid),
+) -> BaseResponse[RegistryReissueData]:
+    issuance_task = await complete_registry_reissue_manual_upload(
+        db=db,
+        nest_id=nestId,
+        user_id=user_id,
+        source_status_id=body.source_status_id,
+        s3_key=body.s3_key,
+    )
+
+    source_item_key = issuance_task.source_item_key
+    if source_item_key is None or source_item_key not in SOURCE_TARGET_ITEM_KEY_MAP:
+        raise RegistryReissueNotReadyException()
+
+    return BaseResponse(
+        status=status.HTTP_201_CREATED,
+        message="Created",
+        data=RegistryReissueData(
+            task_id=issuance_task.id,
+            status=issuance_task.status,
+            change_status=issuance_task.change_status,
+            source_status_id=body.source_status_id,
+            source_item_key=source_item_key,
+            target_item_key=SOURCE_TARGET_ITEM_KEY_MAP[source_item_key],
+        ),
+    )
+
+
+@router.get(
+    "/registry/reissue/analysis",
+    response_model=BaseResponse[RegistryReissueStatusData],
+    status_code=status.HTTP_200_OK,
+)
+async def get_registry_reissue_analysis_status_endpoint(
+    nestId: uuid.UUID,
+    targetStatusId: uuid.UUID,
+    db: AsyncSession = Depends(get_db),
+    user_id: uuid.UUID = Depends(get_current_user_uuid),
+) -> BaseResponse[RegistryReissueStatusData]:
+    issuance_task, ocr_task = await get_registry_reissue_analysis_status(
+        db=db,
+        nest_id=nestId,
+        user_id=user_id,
+        target_status_id=targetStatusId,
+    )
+
+    file_url: str | None = None
+    if issuance_task.status == TaskStatusEnum.SUCCESS and issuance_task.file_id:
+        file_record = await db.get(FileModel, issuance_task.file_id)
+        if file_record:
+            file_url = generate_presigned_url(file_record.s3_url)
+
+    target_item_key = None
+    if issuance_task.source_item_key in SOURCE_TARGET_ITEM_KEY_MAP:
+        target_item_key = SOURCE_TARGET_ITEM_KEY_MAP[issuance_task.source_item_key]
+
+    return BaseResponse(
+        data=RegistryReissueStatusData(
+            task_id=issuance_task.id,
+            issuance_status=issuance_task.status,
+            file_url=file_url,
+            error_code=issuance_task.error_code,
+            ocr_task_id=ocr_task.id if ocr_task else None,
+            ocr_status=ocr_task.status if ocr_task else None,
+            ocr_error_code=ocr_task.error_code if ocr_task else None,
+            change_status=issuance_task.change_status,
+            previous_report_id=issuance_task.previous_report_id,
+            source_status_id=issuance_task.source_status_id,
+            source_item_key=issuance_task.source_item_key,
+            target_item_key=target_item_key,
+            issued_at=issuance_task.issued_at,
+        )
+    )
+
+
+@router.get(
+    "/registry/reissue/{taskId}",
+    response_model=BaseResponse[RegistryReissueStatusData],
+    status_code=status.HTTP_200_OK,
+)
+async def get_registry_reissue_status_endpoint(
+    nestId: uuid.UUID,
+    taskId: uuid.UUID,
+    db: AsyncSession = Depends(get_db),
+    user_id: uuid.UUID = Depends(get_current_user_uuid),
+) -> BaseResponse[RegistryReissueStatusData]:
+    issuance_task, ocr_task = await get_registry_reissue_status(
+        db=db,
+        nest_id=nestId,
+        user_id=user_id,
+        task_id=taskId,
+    )
+
+    file_url: str | None = None
+    if issuance_task.status == TaskStatusEnum.SUCCESS and issuance_task.file_id:
+        file_record = await db.get(FileModel, issuance_task.file_id)
+        if file_record:
+            file_url = generate_presigned_url(file_record.s3_url)
+
+    target_item_key = None
+    if issuance_task.source_item_key in SOURCE_TARGET_ITEM_KEY_MAP:
+        target_item_key = SOURCE_TARGET_ITEM_KEY_MAP[issuance_task.source_item_key]
+
+    return BaseResponse(
+        data=RegistryReissueStatusData(
+            task_id=issuance_task.id,
+            issuance_status=issuance_task.status,
+            file_url=file_url,
+            error_code=issuance_task.error_code,
+            ocr_task_id=ocr_task.id if ocr_task else None,
+            ocr_status=ocr_task.status if ocr_task else None,
+            ocr_error_code=ocr_task.error_code if ocr_task else None,
+            change_status=issuance_task.change_status,
+            previous_report_id=issuance_task.previous_report_id,
+            source_status_id=issuance_task.source_status_id,
+            source_item_key=issuance_task.source_item_key,
+            target_item_key=target_item_key,
+            issued_at=issuance_task.issued_at,
+        )
     )
 
 
@@ -268,6 +496,7 @@ async def get_registry_ocr_status(
 )
 async def analyze_registry_llm(
     nestId: uuid.UUID,
+    body: RegistryLlmAnalyzeRequest | None = Body(default=None),
     db: AsyncSession = Depends(get_db),
     redis: Redis = Depends(get_cache_redis),
     user_id: uuid.UUID = Depends(get_current_user_uuid),
@@ -298,7 +527,12 @@ async def analyze_registry_llm(
         - 생성된 보고서는 LLMReport 테이블에 저장됩니다.
     """
     report = await analyze_registry_with_llm(
-        db=db, redis=redis, nest_id=nestId, user_id=user_id
+        db=db,
+        redis=redis,
+        nest_id=nestId,
+        user_id=user_id,
+        reissue_task_id=body.reissue_task_id if body else None,
+        source_status_id=body.source_status_id if body else None,
     )
     return BaseResponse(
         status=status.HTTP_201_CREATED,
