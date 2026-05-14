@@ -1,3 +1,4 @@
+import hmac
 import logging
 import secrets
 import uuid
@@ -570,6 +571,14 @@ async def process_google_login(
         )
     except ValueError:
         # 서명 검증 실패, 만료 등
+        raise OAuthSessionExpiredException()
+
+    token_nonce = idinfo.get("nonce")
+    if (
+        not isinstance(payload.nonce, str)
+        or not isinstance(token_nonce, str)
+        or not hmac.compare_digest(token_nonce, payload.nonce)
+    ):
         raise OAuthSessionExpiredException()
 
     # 이메일 미인증 계정 차단 (Account Takeover 방지)

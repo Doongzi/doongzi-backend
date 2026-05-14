@@ -31,6 +31,7 @@ def _google_idinfo(
     email: str = "google@example.com",
     email_verified: bool = True,
     sub: str = "google-sub-12345",
+    nonce: str = "google-nonce",
 ) -> dict:
     """
     Input:
@@ -46,7 +47,7 @@ def _google_idinfo(
     Description:
         Google ID Token 검증 결과를 모킹하기 위한 딕셔너리를 반환합니다.
     """
-    return {"email": email, "email_verified": email_verified, "sub": sub}
+    return {"email": email, "email_verified": email_verified, "sub": sub, "nonce": nonce}
 
 
 def _db_override_for_google_login(user=None, has_nest: bool = False):
@@ -154,6 +155,7 @@ def _redis_override():
 
 VALID_PAYLOAD = {
     "id_token": "valid-google-id-token",
+    "nonce": "google-nonce",
     "terms_agreed": True,
     "privacy_agreed": True,
 }
@@ -285,6 +287,40 @@ async def test_google_login_invalid_token(client: AsyncClient) -> None:
         side_effect=ValueError("Invalid token"),
     ):
         response = await client.post(GOOGLE_LOGIN_URL, json=VALID_PAYLOAD)
+
+    assert response.status_code == status.HTTP_401_UNAUTHORIZED
+
+
+@pytest.mark.asyncio
+async def test_google_login_nonce_missing(client: AsyncClient) -> None:
+    """
+    Description:
+        Google ID Token은 유효하지만 요청 nonce가 없으면 401 Unauthorized를 반환합니다.
+    """
+    idinfo = _google_idinfo()
+    payload = {key: value for key, value in VALID_PAYLOAD.items() if key != "nonce"}
+
+    with patch(
+        "app.domains.auth.service.id_token.verify_oauth2_token", return_value=idinfo
+    ):
+        response = await client.post(GOOGLE_LOGIN_URL, json=payload)
+
+    assert response.status_code == status.HTTP_401_UNAUTHORIZED
+
+
+@pytest.mark.asyncio
+async def test_google_login_nonce_mismatch(client: AsyncClient) -> None:
+    """
+    Description:
+        요청 nonce와 Google ID Token의 nonce가 다르면 401 Unauthorized를 반환합니다.
+    """
+    idinfo = _google_idinfo(nonce="google-token-nonce")
+    payload = {**VALID_PAYLOAD, "nonce": "google-request-nonce"}
+
+    with patch(
+        "app.domains.auth.service.id_token.verify_oauth2_token", return_value=idinfo
+    ):
+        response = await client.post(GOOGLE_LOGIN_URL, json=payload)
 
     assert response.status_code == status.HTTP_401_UNAUTHORIZED
 
