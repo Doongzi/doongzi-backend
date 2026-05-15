@@ -47,7 +47,12 @@ def _google_idinfo(
     Description:
         Google ID Token 검증 결과를 모킹하기 위한 딕셔너리를 반환합니다.
     """
-    return {"email": email, "email_verified": email_verified, "sub": sub, "nonce": nonce}
+    return {
+        "email": email,
+        "email_verified": email_verified,
+        "sub": sub,
+        "nonce": nonce,
+    }
 
 
 def _db_override_for_google_login(user=None, has_nest: bool = False):

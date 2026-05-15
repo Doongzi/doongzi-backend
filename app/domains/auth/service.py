@@ -58,9 +58,7 @@ from app.core.config import get_settings
 
 logger = logging.getLogger("auth.service")
 
-_DUMMY_PASSWORD_HASH = (
-    "$2b$12$CtQH64hsPt/TMSAzCMT0M.5j7/ssDG8O2Ay5lA6y7QyP8h.N1Y.Na"
-)
+_DUMMY_PASSWORD_HASH = "$2b$12$CtQH64hsPt/TMSAzCMT0M.5j7/ssDG8O2Ay5lA6y7QyP8h.N1Y.Na"
 
 # Lua 스크립트: 저장된 토큰 검증 + 새 토큰 저장을 원자적으로 처리 (경쟁 상태 방지)
 _ROTATE_TOKEN_SCRIPT = """
@@ -125,7 +123,9 @@ async def _record_login_failure(
         logger.warning("로그인 실패 카운터 기록 실패 - fail-open: %s", exc)
 
 
-async def _clear_login_failures(redis: Redis, email: str, client_ip: str | None) -> None:
+async def _clear_login_failures(
+    redis: Redis, email: str, client_ip: str | None
+) -> None:
     try:
         await redis.delete(_login_failure_key(email, client_ip))
     except RedisError as exc:

@@ -36,7 +36,12 @@ def _google_idinfo(
         실제 Google API 호출 없이 ID Token 검증 결과를 모킹합니다.
         DB/Redis는 실제 인프라를 사용합니다.
     """
-    return {"email": email, "email_verified": email_verified, "sub": sub, "nonce": nonce}
+    return {
+        "email": email,
+        "email_verified": email_verified,
+        "sub": sub,
+        "nonce": nonce,
+    }
 
 
 async def _create_google_user(

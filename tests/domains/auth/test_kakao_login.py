@@ -356,7 +356,9 @@ async def test_kakao_code_login_exchanges_id_token(client: AsyncClient) -> None:
     token_call = mock_client.post.call_args
     assert token_call.args[0] == "https://kauth.kakao.com/oauth/token"
     assert token_call.kwargs["data"]["code"] == VALID_CODE_PAYLOAD["code"]
-    assert token_call.kwargs["data"]["redirect_uri"] == VALID_CODE_PAYLOAD["redirect_uri"]
+    assert (
+        token_call.kwargs["data"]["redirect_uri"] == VALID_CODE_PAYLOAD["redirect_uri"]
+    )
     assert mock_decode.call_args.args[0] == exchanged_id_token
 
 
@@ -419,9 +421,7 @@ async def test_kakao_login_nonce_mismatch(client: AsyncClient) -> None:
     """
     payload = {**VALID_PAYLOAD, "nonce": "request-nonce"}
 
-    jwks_patch, decode_patch = _patch_kakao_jwt(
-        _kakao_idinfo(nonce="token-nonce")
-    )
+    jwks_patch, decode_patch = _patch_kakao_jwt(_kakao_idinfo(nonce="token-nonce"))
     with jwks_patch, decode_patch:
         response = await client.post(KAKAO_LOGIN_URL, json=payload)
 
