@@ -87,6 +87,7 @@ async def send_email(
     status_code=status.HTTP_200_OK,
 )
 async def verify_email(
+    http_request: Request,
     request: EmailVerifyRequest,
     redis: Redis = Depends(get_cache_redis),
 ) -> BaseResponse[None]:
@@ -105,7 +106,12 @@ async def verify_email(
     Description:
         - 사용자가 입력한 6자리 코드를 Redis에 저장된 코드와 비교하여 이메일 인증을 완료하는 API입니다.
     """
-    await verify_email_code(redis=redis, email=request.email, code=request.code)
+    await verify_email_code(
+        redis=redis,
+        email=request.email,
+        code=request.code,
+        client_ip=_get_client_ip(http_request),
+    )
     return BaseResponse()
 
 
@@ -339,6 +345,7 @@ async def logout(
     status_code=status.HTTP_200_OK,
 )
 async def verify_password_token(
+    http_request: Request,
     request: PasswordResetTokenVerifyRequest,
     redis: Redis = Depends(get_cache_redis),
 ) -> BaseResponse[None]:
@@ -359,7 +366,10 @@ async def verify_password_token(
         - 토큰을 삭제하지 않으므로 이후 /password/reset 요청에서 재사용 가능합니다.
     """
     await verify_password_reset_token(
-        redis=redis, email=request.email, token=request.token
+        redis=redis,
+        email=request.email,
+        token=request.token,
+        client_ip=_get_client_ip(http_request),
     )
     return BaseResponse()
 
@@ -370,6 +380,7 @@ async def verify_password_token(
     status_code=status.HTTP_200_OK,
 )
 async def reset_password(
+    http_request: Request,
     request: PasswordResetRequest,
     db: AsyncSession = Depends(get_db),
     redis: Redis = Depends(get_cache_redis),
@@ -396,5 +407,6 @@ async def reset_password(
         email=request.email,
         token=request.token,
         new_password=request.new_password,
+        client_ip=_get_client_ip(http_request),
     )
     return BaseResponse()

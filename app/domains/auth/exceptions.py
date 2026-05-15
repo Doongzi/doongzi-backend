@@ -192,3 +192,15 @@ class LoginRateLimitException(TooManyRequestsException):
         self, detail: str = "로그인 시도가 너무 많습니다. 잠시 후 다시 시도해주세요."
     ):
         super().__init__(detail=detail)
+
+
+class VerificationRateLimitException(TooManyRequestsException):
+    """
+    인증/검증 시도 제한(Rate Limit) 초과 시 발생합니다.
+    """
+
+    def __init__(
+        self,
+        detail: str = "인증 시도가 너무 많습니다. 잠시 후 다시 시도해주세요.",
+    ):
+        super().__init__(detail=detail)
