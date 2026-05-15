@@ -35,6 +35,7 @@ def _kakao_idinfo(
     sub: str = "kakao-sub-12345",
     nickname: str = "카카오유저",
     picture: str = "https://example.com/profile.jpg",
+    nonce: str = "mocked-kakao-nonce",
 ) -> dict:
     """
     Input:
@@ -51,7 +52,13 @@ def _kakao_idinfo(
     Description:
         카카오 ID Token 검증 결과를 모킹하기 위한 딕셔너리를 반환합니다.
     """
-    return {"email": email, "sub": sub, "nickname": nickname, "picture": picture}
+    return {
+        "email": email,
+        "sub": sub,
+        "nickname": nickname,
+        "picture": picture,
+        "nonce": nonce,
+    }
 
 
 def _db_override_for_kakao_login(user=None, has_nest: bool = False):
@@ -209,11 +216,13 @@ def _patch_kakao_token_api(
 
 VALID_PAYLOAD = {
     "id_token": "valid-kakao-id-token",
+    "nonce": "mocked-kakao-nonce",
     "terms_agreed": True,
     "privacy_agreed": True,
 }
 VALID_CODE_PAYLOAD = {
     "code": "mocked-kakao-auth-code",
+    "nonce": "mocked-kakao-nonce",
     "redirect_uri": "http://localhost:3000/oauth/kakao/callback",
     "terms_agreed": True,
     "privacy_agreed": True,
@@ -382,6 +391,39 @@ async def test_kakao_login_invalid_token(client: AsyncClient) -> None:
             side_effect=jwt.PyJWTError("Invalid token"),
         ):
             response = await client.post(KAKAO_LOGIN_URL, json=VALID_PAYLOAD)
+
+    assert response.status_code == status.HTTP_401_UNAUTHORIZED
+
+
+@pytest.mark.asyncio
+async def test_kakao_login_missing_nonce(client: AsyncClient) -> None:
+    """
+    Description:
+        카카오 로그인 요청에 nonce가 없으면 401 Unauthorized를 반환합니다.
+    """
+    payload = {**VALID_PAYLOAD}
+    payload.pop("nonce")
+
+    jwks_patch, decode_patch = _patch_kakao_jwt(_kakao_idinfo())
+    with jwks_patch, decode_patch:
+        response = await client.post(KAKAO_LOGIN_URL, json=payload)
+
+    assert response.status_code == status.HTTP_401_UNAUTHORIZED
+
+
+@pytest.mark.asyncio
+async def test_kakao_login_nonce_mismatch(client: AsyncClient) -> None:
+    """
+    Description:
+        요청 nonce와 카카오 ID 토큰 nonce가 다르면 401 Unauthorized를 반환합니다.
+    """
+    payload = {**VALID_PAYLOAD, "nonce": "request-nonce"}
+
+    jwks_patch, decode_patch = _patch_kakao_jwt(
+        _kakao_idinfo(nonce="token-nonce")
+    )
+    with jwks_patch, decode_patch:
+        response = await client.post(KAKAO_LOGIN_URL, json=payload)
 
     assert response.status_code == status.HTTP_401_UNAUTHORIZED
 

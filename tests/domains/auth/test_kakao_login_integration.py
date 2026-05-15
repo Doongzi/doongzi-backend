@@ -23,6 +23,7 @@ def _kakao_idinfo(
     sub: str = "kakao-sub-integration-001",
     nickname: str = "카카오통합유저",
     picture: str = "https://example.com/profile.jpg",
+    nonce: str = "mocked-kakao-nonce",
 ) -> dict:
     """
     Input:
@@ -40,7 +41,13 @@ def _kakao_idinfo(
         실제 카카오 API 호출 없이 ID Token 검증 결과를 모킹합니다.
         DB/Redis는 실제 인프라를 사용합니다.
     """
-    return {"email": email, "sub": sub, "nickname": nickname, "picture": picture}
+    return {
+        "email": email,
+        "sub": sub,
+        "nickname": nickname,
+        "picture": picture,
+        "nonce": nonce,
+    }
 
 
 def _patch_kakao_jwt_verify(idinfo: dict):
@@ -181,6 +188,7 @@ async def _create_nest(db_session: AsyncSession, user_id) -> Nest:
 KAKAO_LOGIN_URL = "/api/v1/auth/login/KAKAO"
 VALID_PAYLOAD = {
     "id_token": "mocked-kakao-id-token",
+    "nonce": "mocked-kakao-nonce",
     "terms_agreed": True,
     "privacy_agreed": True,
 }
@@ -439,11 +447,13 @@ async def test_kakao_login_integration_unsupported_provider(
 # 실제 카카오 API 호출 테스트 (환경변수 필요)
 # - KAKAO_TEST_ID_TOKEN: 카카오 개발자 콘솔에서 발급한 ID Token (OIDC)
 # - KAKAO_TEST_CLIENT_ID: 토큰 발급에 사용한 카카오 REST API 키
+# - KAKAO_TEST_NONCE: ID Token 발급 시 사용한 nonce
 #
 # 실행:
 #   docker compose exec \
 #     -e KAKAO_TEST_ID_TOKEN="eyJ..." \
 #     -e KAKAO_TEST_CLIENT_ID="<REST_API_KEY>" \
+#     -e KAKAO_TEST_NONCE="<NONCE>" \
 #     app pytest tests/domains/auth/test_kakao_login_integration.py -m integration -v
 # ---------------------------------------------------------------------------
 
@@ -508,9 +518,14 @@ async def test_kakao_login_real_token_new_user(
     token = os.getenv("KAKAO_TEST_ID_TOKEN")
     if not token:
         pytest.skip("KAKAO_TEST_ID_TOKEN 환경변수가 설정되지 않음")
+    nonce = os.getenv("KAKAO_TEST_NONCE")
+    if not nonce:
+        pytest.skip("KAKAO_TEST_NONCE 환경변수가 설정되지 않음")
 
     with _patch_kakao_client_id():
-        response = await client_with_db.post(KAKAO_LOGIN_URL, json={"id_token": token})
+        response = await client_with_db.post(
+            KAKAO_LOGIN_URL, json={"id_token": token, "nonce": nonce}
+        )
 
     assert response.status_code == 200
 
@@ -554,7 +569,8 @@ async def test_kakao_login_real_token_invalid(
         KAKAO_TEST_ID_TOKEN 환경변수 유무와 무관하게 항상 실행됩니다.
     """
     response = await client_with_db.post(
-        KAKAO_LOGIN_URL, json={"id_token": "invalid.token.string"}
+        KAKAO_LOGIN_URL,
+        json={"id_token": "invalid.token.string", "nonce": "invalid-nonce"},
     )
 
     assert response.status_code == 401
@@ -585,18 +601,21 @@ async def test_kakao_login_real_token_existing_user(
     token = os.getenv("KAKAO_TEST_ID_TOKEN")
     if not token:
         pytest.skip("KAKAO_TEST_ID_TOKEN 환경변수가 설정되지 않음")
+    nonce = os.getenv("KAKAO_TEST_NONCE")
+    if not nonce:
+        pytest.skip("KAKAO_TEST_NONCE 환경변수가 설정되지 않음")
 
     with _patch_kakao_client_id():
         # 1차 로그인으로 유저 생성
         first_response = await client_with_db.post(
-            KAKAO_LOGIN_URL, json={"id_token": token}
+            KAKAO_LOGIN_URL, json={"id_token": token, "nonce": nonce}
         )
         assert first_response.status_code == 200
         first_refresh_token = first_response.json()["data"]["refresh_token"]
 
         # 2차 로그인 (재로그인)
         second_response = await client_with_db.post(
-            KAKAO_LOGIN_URL, json={"id_token": token}
+            KAKAO_LOGIN_URL, json={"id_token": token, "nonce": nonce}
         )
 
     assert second_response.status_code == 200

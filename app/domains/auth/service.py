@@ -728,6 +728,14 @@ async def process_kakao_login(
     except jwt.PyJWTError:
         raise OAuthSessionExpiredException()
 
+    token_nonce = idinfo.get("nonce")
+    if (
+        not isinstance(payload.nonce, str)
+        or not isinstance(token_nonce, str)
+        or not hmac.compare_digest(token_nonce, payload.nonce)
+    ):
+        raise OAuthSessionExpiredException()
+
     return await _register_or_login_social_user(
         db=db,
         redis=redis,

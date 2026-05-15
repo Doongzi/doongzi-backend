@@ -84,7 +84,7 @@ class SocialLoginRequest(BaseModel):
         default=None, description="OIDC ID 토큰 (Google, Kakao)"
     )
     nonce: Optional[str] = Field(
-        default=None, description="OIDC nonce 파라미터 (Google ID 토큰 검증용)"
+        default=None, description="OIDC nonce 파라미터 (Google, Kakao ID 토큰 검증용)"
     )
     code: Optional[str] = Field(
         default=None, description="OAuth2.0 인가 코드 (Kakao, Naver)"
