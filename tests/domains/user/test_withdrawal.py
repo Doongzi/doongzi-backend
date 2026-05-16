@@ -612,6 +612,7 @@ async def test_login_blocked_for_withdrawn_kakao_user(client: AsyncClient) -> No
         "sub": withdrawn_user.social_id,
         "nickname": "탈퇴유저",
         "picture": None,
+        "nonce": "withdrawn-kakao-nonce",
     }
 
     with patch("app.domains.auth.service.PyJWKClient") as mock_jwks_client_cls:
@@ -625,6 +626,7 @@ async def test_login_blocked_for_withdrawn_kakao_user(client: AsyncClient) -> No
                 "/api/v1/auth/login/KAKAO",
                 json={
                     "id_token": "fake.kakao.id_token",
+                    "nonce": "withdrawn-kakao-nonce",
                     "terms_agreed": True,
                     "privacy_agreed": True,
                 },

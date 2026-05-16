@@ -82,7 +82,7 @@ services:
     volumes:
       - ../:/app          # 로컬 코드를 컨테이너에 연결 (hot reload)
       - venv_data:/app/.venv  # named volume: 패키지 캐시 유지 (재시작해도 재설치 안 함)
-    command: uv run uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
+    command: uv run uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload --forwarded-allow-ips=*
     networks:
       - appnet
     ports:
