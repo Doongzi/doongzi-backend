@@ -32,6 +32,7 @@ from app.domains.nest.exceptions import NestNotFoundException, NestPermissionExc
 from app.models.analysis import File
 from app.models.enums import (
     DocumentTypeEnum,
+    FileRoleEnum,
     IssuanceTriggeredByEnum,
     TaskStatusEnum,
 )
@@ -284,6 +285,8 @@ async def complete_manual_upload(
         file_record = File(
             nest_id=nest_id,
             document_type=doc_type,
+            ledger_type=None,
+            file_role=FileRoleEnum.PRIMARY,
             s3_url=s3_key,
         )
         db.add(file_record)
