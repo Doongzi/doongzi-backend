@@ -1,7 +1,7 @@
 """add_ledger_file_metadata
 
 Revision ID: a9d4e6f8b2c1
-Revises: f0a1b2c3d4e5
+Revises: c7d8e9f0a1b2
 Create Date: 2026-05-08 00:00:00.000000
 
 """
@@ -13,7 +13,7 @@ import sqlalchemy as sa
 
 
 revision: str = "a9d4e6f8b2c1"
-down_revision: Union[str, Sequence[str], None] = "f0a1b2c3d4e5"
+down_revision: Union[str, Sequence[str], None] = "c7d8e9f0a1b2"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 
@@ -23,6 +23,7 @@ ledger_type_enum = sa.Enum(
     "TITLE",
     "GENERAL",
     "MULTI_FAMILY",
+    "SUMMARY_TITLE",
     "DORMITORY",
     name="ledgertypeenum",
     native_enum=False,
