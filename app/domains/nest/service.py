@@ -600,9 +600,13 @@ async def _build_issuance_map_for_nests(
 
         if include_file_url and row.file_id:
             file_record = await db.get(File, row.file_id)
-            if file_record and file_record.s3_url and (
-                row.document_type != DocumentTypeEnum.LEDGER
-                or file_record.file_role == FileRoleEnum.PRIMARY
+            if (
+                file_record
+                and file_record.s3_url
+                and (
+                    row.document_type != DocumentTypeEnum.LEDGER
+                    or file_record.file_role == FileRoleEnum.PRIMARY
+                )
             ):
                 entry["file_url"] = generate_presigned_url(file_record.s3_url)
 

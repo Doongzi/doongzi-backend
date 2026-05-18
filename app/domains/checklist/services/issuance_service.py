@@ -120,10 +120,7 @@ async def _get_latest_document_file(
         conditions.append(File.file_role == FileRoleEnum.PRIMARY)
 
     result = await db.execute(
-        select(File)
-        .where(*conditions)
-        .order_by(File.created_at.desc())
-        .limit(1)
+        select(File).where(*conditions).order_by(File.created_at.desc()).limit(1)
     )
     return result.scalar_one_or_none()
 
