@@ -38,13 +38,25 @@ file_role_enum = sa.Enum(
 )
 
 
+def _has_column(table_name: str, column_name: str) -> bool:
+    inspector = sa.inspect(op.get_bind())
+    return any(
+        column["name"] == column_name for column in inspector.get_columns(table_name)
+    )
+
+
+def _ensure_column(table_name: str, column: sa.Column) -> None:
+    if not _has_column(table_name, column.name):
+        op.add_column(table_name, column)
+
+
 def upgrade() -> None:
     """Upgrade schema."""
-    op.add_column(
+    _ensure_column(
         "file",
         sa.Column("ledger_type", ledger_type_enum, nullable=True),
     )
-    op.add_column(
+    _ensure_column(
         "file",
         sa.Column(
             "file_role",
@@ -57,5 +69,7 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     """Downgrade schema."""
-    op.drop_column("file", "file_role")
-    op.drop_column("file", "ledger_type")
+    if _has_column("file", "file_role"):
+        op.drop_column("file", "file_role")
+    if _has_column("file", "ledger_type"):
+        op.drop_column("file", "ledger_type")
