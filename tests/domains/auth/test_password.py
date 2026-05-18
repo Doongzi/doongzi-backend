@@ -70,8 +70,11 @@ def _redis_override(eval_result: int = 1):
         - redis.delete: refresh token 세션 무효화 모킹
     """
     mock_redis = AsyncMock()
+    mock_redis.get.return_value = None
     mock_redis.eval.return_value = eval_result
     mock_redis.delete.return_value = 1
+    mock_redis.incr.return_value = 1
+    mock_redis.expire.return_value = True
 
     def _override():
         return mock_redis
@@ -95,8 +98,10 @@ def _redis_verify_override(saved_token: str | None = None):
         - redis.delete: 호출 여부 검증용 (삭제하지 않아야 함)
     """
     mock_redis = AsyncMock()
-    mock_redis.get.return_value = saved_token
+    mock_redis.get.side_effect = [None, saved_token]
     mock_redis.delete.return_value = 1
+    mock_redis.incr.return_value = 1
+    mock_redis.expire.return_value = True
 
     def _override():
         return mock_redis
@@ -150,7 +155,7 @@ async def test_password_reset_success(client: AsyncClient) -> None:
     assert eval_args.args[3] == VALID_TOKEN  # token
 
     # 기존 세션 무효화를 위해 refresh token이 삭제되었는지 검증
-    mock_redis.delete.assert_called_once_with(f"auth:refresh_token:{user.id}")
+    mock_redis.delete.assert_any_call(f"auth:refresh_token:{user.id}")
 
 
 # ---------------------------------------------------------------------------
@@ -358,4 +363,46 @@ async def test_verify_password_token_does_not_delete_token(client: AsyncClient) 
     )
 
     assert response.status_code == status.HTTP_200_OK
-    mock_redis.delete.assert_not_called()
+    reset_key = f"auth:password_reset:{VERIFY_PAYLOAD['email']}"
+    assert all(call.args[0] != reset_key for call in mock_redis.delete.call_args_list)
+
+
+@pytest.mark.asyncio
+async def test_verify_password_token_mismatch_records_failure(
+    client: AsyncClient,
+) -> None:
+    """
+    Description:
+        비밀번호 재설정 토큰 검증 실패 시 같은 IP+이메일 조합의 실패 카운터를 증가시킵니다.
+    """
+    redis_override, mock_redis = _redis_verify_override(saved_token=str(uuid.uuid4()))
+    app.dependency_overrides[get_cache_redis] = redis_override
+
+    response = await client.post(
+        "/api/v1/auth/password/token/verify", json=VERIFY_PAYLOAD
+    )
+
+    assert response.status_code == status.HTTP_401_UNAUTHORIZED
+    mock_redis.incr.assert_called_once()
+    mock_redis.expire.assert_called_once()
+
+
+@pytest.mark.asyncio
+async def test_verify_password_token_rate_limit_blocks_when_failure_count_reached(
+    client: AsyncClient,
+) -> None:
+    """
+    Description:
+        같은 IP+이메일 조합의 토큰 검증 실패 횟수가 제한에 도달하면 429를 반환합니다.
+    """
+    redis_override, mock_redis = _redis_verify_override(saved_token=VALID_TOKEN)
+    mock_redis.get.side_effect = ["5"]
+    app.dependency_overrides[get_cache_redis] = redis_override
+
+    response = await client.post(
+        "/api/v1/auth/password/token/verify", json=VERIFY_PAYLOAD
+    )
+
+    assert response.status_code == status.HTTP_429_TOO_MANY_REQUESTS
+    reset_key = f"auth:password_reset:{VERIFY_PAYLOAD['email']}"
+    assert all(call.args[0] != reset_key for call in mock_redis.get.call_args_list)

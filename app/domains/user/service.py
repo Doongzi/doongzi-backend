@@ -10,10 +10,17 @@ from sqlalchemy import select
 
 from app.core.config import get_settings
 from app.core.exceptions import InternalServerErrorException
-from app.core.s3 import delete_object, generate_presigned_upload_url
+from app.core.s3 import (
+    S3ObjectNotFoundError,
+    delete_object,
+    generate_presigned_upload_url,
+    get_object_range,
+    head_object,
+)
 from app.core.security import get_password_hash, verify_password
 from app.domains.user.exceptions import (
     AlreadyWithdrawnException,
+    InvalidImageTypeException,
     InvalidCurrentPasswordException,
     NicknameDuplicateException,
     SocialUserPasswordChangeException,
@@ -24,6 +31,11 @@ from app.models.enums import ProviderEnum
 from app.models.user import User
 
 logger = logging.getLogger("user.service")
+
+PROFILE_IMAGE_KEY_PREFIX = "profile"
+PROFILE_IMAGE_MAX_BYTES = 5 * 1024 * 1024
+PROFILE_IMAGE_CONTENT_TYPES = {"image/jpeg", "image/png", "image/webp"}
+PROFILE_IMAGE_MAGIC_BYTES_MAX_LENGTH = 12
 
 
 async def get_user_profile(db: AsyncSession, user_id: uuid.UUID) -> User:
@@ -159,6 +171,78 @@ def generate_profile_image_presigned_url(
     return upload_url, profile_url, s3_key
 
 
+def _build_profile_image_url(s3_key: str) -> str:
+    settings = get_settings()
+    return (
+        f"https://{settings.S3_BUCKET_NAME}.s3."
+        f"{settings.AWS_REGION}.amazonaws.com/{s3_key}"
+    )
+
+
+def _verify_profile_image_s3_key(s3_key: str, user_id: uuid.UUID) -> None:
+    expected_prefix = f"{PROFILE_IMAGE_KEY_PREFIX}/{user_id}/"
+    if not s3_key.startswith(expected_prefix):
+        raise InvalidImageTypeException("유효하지 않은 프로필 이미지 경로입니다.")
+
+    tail = s3_key[len(expected_prefix) :]
+    if "/" in tail or ".." in tail or "." not in tail:
+        raise InvalidImageTypeException("유효하지 않은 프로필 이미지 경로입니다.")
+
+
+def _verify_profile_image_url(profile_url: str, s3_key: str) -> None:
+    if profile_url != _build_profile_image_url(s3_key):
+        raise InvalidImageTypeException("유효하지 않은 프로필 이미지 URL입니다.")
+
+
+def _is_valid_profile_image_magic(content_type: str, head_bytes: bytes) -> bool:
+    if content_type == "image/jpeg":
+        return head_bytes.startswith(b"\xff\xd8\xff")
+    if content_type == "image/png":
+        return head_bytes.startswith(b"\x89PNG\r\n\x1a\n")
+    if content_type == "image/webp":
+        return (
+            len(head_bytes) >= 12
+            and head_bytes[:4] == b"RIFF"
+            and head_bytes[8:12] == b"WEBP"
+        )
+    return False
+
+
+def _verify_uploaded_profile_image_object(s3_key: str) -> None:
+    try:
+        meta = head_object(s3_key)
+    except S3ObjectNotFoundError as e:
+        raise InvalidImageTypeException(
+            "업로드된 프로필 이미지를 찾을 수 없습니다."
+        ) from e
+
+    size = meta.get("ContentLength", 0)
+    if size > PROFILE_IMAGE_MAX_BYTES:
+        raise InvalidImageTypeException("이미지 크기는 5MB 이하만 가능합니다.")
+
+    content_type = meta.get("ContentType", "").partition(";")[0].strip().lower()
+    if content_type not in PROFILE_IMAGE_CONTENT_TYPES:
+        raise InvalidImageTypeException(
+            "지원하지 않는 이미지 형식입니다. (image/jpeg, image/png, image/webp)"
+        )
+
+    head_bytes = get_object_range(s3_key, PROFILE_IMAGE_MAGIC_BYTES_MAX_LENGTH)
+    if not _is_valid_profile_image_magic(content_type, head_bytes):
+        raise InvalidImageTypeException("유효한 이미지 파일이 아닙니다.")
+
+
+def _best_effort_delete_profile_image(s3_key: str, *, reason: str) -> None:
+    try:
+        delete_object(s3_key)
+        logger.info("프로필 이미지 S3 오브젝트 정리 완료: %s (%s)", s3_key, reason)
+    except RuntimeError:
+        logger.warning(
+            "프로필 이미지 S3 오브젝트 정리 실패 (best-effort) — s3_key=%s, reason=%s",
+            s3_key,
+            reason,
+        )
+
+
 async def update_profile_image(
     db: AsyncSession, user_id: uuid.UUID, profile_url: str, s3_key: str
 ) -> None:
@@ -182,6 +266,14 @@ async def update_profile_image(
         DB 커밋 성공 후 기존 프로필 이미지가 있으면 해당 S3 오브젝트를 best-effort로 삭제합니다.
     """
     user = await get_user_profile(db=db, user_id=user_id)
+    _verify_profile_image_s3_key(s3_key, user_id)
+    _verify_profile_image_url(profile_url, s3_key)
+
+    try:
+        _verify_uploaded_profile_image_object(s3_key)
+    except Exception:
+        _best_effort_delete_profile_image(s3_key, reason="verification failed")
+        raise
 
     # 기존 프로필 이미지 S3 키 추출 (교체 후 best-effort 삭제에 사용)
     old_s3_key: str | None = None
@@ -196,12 +288,7 @@ async def update_profile_image(
     try:
         await db.commit()
     except Exception:
-        try:
-            delete_object(s3_key)
-        except RuntimeError:
-            logger.warning(
-                "S3 고아 오브젝트 삭제 실패 (best-effort) — s3_key=%s", s3_key
-            )
+        _best_effort_delete_profile_image(s3_key, reason="db commit failed")
         raise
 
     # DB 커밋 성공 후 기존 S3 오브젝트 best-effort 삭제

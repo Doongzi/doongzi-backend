@@ -6,6 +6,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from app.models.enums import (
     ChecklistStatusEnum,
+    RegistryChangeStatusEnum,
     StageEnum,
     TaskStatusEnum,
 )
@@ -79,6 +80,81 @@ class IssuanceStatusData(BaseModel):
     ocr_task_id: uuid.UUID | None = None
 
 
+class RegistryReissueReadinessData(BaseModel):
+    """
+    등기부등본 재발급 진입 가능 여부 응답 스키마입니다.
+    """
+
+    can_reissue: bool
+    reason: Literal[
+        "READY",
+        "NO_REGISTRY_FILE",
+        "NO_PREVIOUS_REPORT",
+        "OCR_NOT_READY",
+        "SOURCE_STATUS_NOT_FOUND",
+        "SOURCE_STATUS_NOT_ALLOWED",
+        "ACTIVE_REGISTRY_ISSUANCE_EXISTS",
+    ]
+    previous_file_id: uuid.UUID | None = None
+    previous_report_id: uuid.UUID | None = None
+    source_status_id: uuid.UUID | None = None
+    source_item_key: str | None = None
+    target_item_key: str | None = None
+    active_task_id: uuid.UUID | None = None
+
+
+class RegistryReissueRequest(BaseModel):
+    """
+    등기부등본 재발급 요청 스키마입니다.
+    """
+
+    source_status_id: uuid.UUID
+
+
+class RegistryReissueData(BaseModel):
+    """
+    등기부등본 재발급 요청 생성 응답 스키마입니다.
+    """
+
+    task_id: uuid.UUID
+    status: TaskStatusEnum
+    change_status: RegistryChangeStatusEnum | None = None
+    source_status_id: uuid.UUID
+    source_item_key: str
+    target_item_key: str
+
+
+class RegistryReissueManualUploadUrlRequest(BaseModel):
+    """Registry reissue manual upload URL request schema."""
+
+    source_status_id: uuid.UUID
+
+
+class RegistryReissueManualUploadCompleteRequest(BaseModel):
+    """Registry reissue manual upload completion request schema."""
+
+    source_status_id: uuid.UUID
+    s3_key: str = Field(..., max_length=500)
+
+
+class RegistryReissueStatusData(BaseModel):
+    """Registry reissue status response schema."""
+
+    task_id: uuid.UUID
+    issuance_status: TaskStatusEnum
+    file_url: str | None = None
+    error_code: str | None = None
+    ocr_task_id: uuid.UUID | None = None
+    ocr_status: TaskStatusEnum | None = None
+    ocr_error_code: str | None = None
+    change_status: RegistryChangeStatusEnum | None = None
+    previous_report_id: uuid.UUID | None = None
+    source_status_id: uuid.UUID | None = None
+    source_item_key: str | None = None
+    target_item_key: str | None = None
+    issued_at: datetime | None = None
+
+
 class OcrStatusData(BaseModel):
     """
     OCR 상태 조회 응답 스키마입니다.
@@ -108,6 +184,19 @@ class LLMReportData(BaseModel):
     summary: dict[str, Any] | None
     ai_model: str
     created_at: datetime
+
+
+class RegistryLlmAnalyzeRequest(BaseModel):
+    """
+    REGISTRY LLM 분석 요청 스키마입니다.
+
+    Description:
+        - reissue_task_id가 없으면 기존 최초 분석 흐름을 유지합니다.
+        - reissue_task_id가 있으면 재발급 후 재분석 완료 처리를 백엔드에서 수행합니다.
+    """
+
+    reissue_task_id: uuid.UUID | None = None
+    source_status_id: uuid.UUID | None = None
 
 
 class RegistryLlmReadinessData(BaseModel):

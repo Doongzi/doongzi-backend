@@ -4,6 +4,8 @@ from fastapi import status
 from unittest.mock import patch
 from redis.asyncio import Redis
 
+from app.domains.auth.service import _verification_failure_key
+
 
 @pytest.mark.asyncio
 async def test_send_email_success(client: AsyncClient, redis: Redis) -> None:
@@ -184,6 +186,48 @@ async def test_verify_email_invalid_code(client: AsyncClient, redis: Redis) -> N
     response = await client.post("/api/v1/auth/email/verify", json=payload)
 
     assert response.status_code == status.HTTP_400_BAD_REQUEST
+
+
+@pytest.mark.asyncio
+async def test_verify_email_invalid_code_records_failure(
+    client: AsyncClient, redis: Redis
+) -> None:
+    """
+    Description:
+        인증 코드가 틀리면 같은 IP+이메일 조합의 검증 실패 카운터를 증가시킵니다.
+    """
+    email = "wrong-record@example.com"
+    await redis.set(f"auth:email_verify:{email}", "123456", ex=180)
+
+    response = await client.post(
+        "/api/v1/auth/email/verify",
+        json={"email": email, "code": "999999"},
+    )
+
+    assert response.status_code == status.HTTP_400_BAD_REQUEST
+    failure_key = _verification_failure_key("email_verify", email, "127.0.0.1")
+    assert await redis.get(failure_key) == "1"
+
+
+@pytest.mark.asyncio
+async def test_verify_email_rate_limit_blocks_when_failure_count_reached(
+    client: AsyncClient, redis: Redis
+) -> None:
+    """
+    Description:
+        같은 IP+이메일 조합의 인증 실패 횟수가 제한에 도달하면 429를 반환합니다.
+    """
+    email = "verify-limit@example.com"
+    failure_key = _verification_failure_key("email_verify", email, "127.0.0.1")
+    await redis.set(failure_key, "5", ex=300)
+    await redis.set(f"auth:email_verify:{email}", "123456", ex=180)
+
+    response = await client.post(
+        "/api/v1/auth/email/verify",
+        json={"email": email, "code": "123456"},
+    )
+
+    assert response.status_code == status.HTTP_429_TOO_MANY_REQUESTS
 
 
 @pytest.mark.asyncio

@@ -1,3 +1,5 @@
+import hashlib
+import hmac
 import logging
 import secrets
 import uuid
@@ -29,6 +31,8 @@ from app.core.security import (
 )
 from app.domains.auth.exceptions import (
     EmailRateLimitException,
+    LoginRateLimitException,
+    VerificationRateLimitException,
     EmailAlreadyExistsException,
     UserNotFoundByEmailException,
     SocialUserPasswordResetException,
@@ -55,6 +59,8 @@ from app.core.config import get_settings
 
 logger = logging.getLogger("auth.service")
 
+_DUMMY_PASSWORD_HASH = "$2b$12$CtQH64hsPt/TMSAzCMT0M.5j7/ssDG8O2Ay5lA6y7QyP8h.N1Y.Na"
+
 # Lua 스크립트: 저장된 토큰 검증 + 새 토큰 저장을 원자적으로 처리 (경쟁 상태 방지)
 _ROTATE_TOKEN_SCRIPT = """
 local stored = redis.call('GET', KEYS[1])
@@ -77,9 +83,132 @@ EMAIL_SEND_RATE_LIMIT = 60  # 1분(60초) 동안 동일 이메일로 발송 제�
 EMAIL_VERIFY_TTL = 180  # 이메일 인증 코드의 TTL(Time To Live, 유효 기간) (3분)
 PASSWORD_RESET_TTL = 1800  # 비밀번호 재설정 토큰의 TTL(Time To Live, 유효 기간) (30분)
 SIGNUP_VERIFY_TTL = 1800  # 이메일 인증 후 회원가입 시 유효시간
+LOGIN_FAILURE_LIMIT = 5
+LOGIN_FAILURE_WINDOW_SECONDS = 300
+VERIFICATION_FAILURE_LIMIT = 5
+VERIFICATION_FAILURE_WINDOW_SECONDS = 300
 REFRESH_TOKEN_TTL = (
     get_settings().refresh_token_expire_seconds
 )  # Redis 리프레시 토큰의 TTL (초 단위)
+KAKAO_TOKEN_URL = "https://kauth.kakao.com/oauth/token"
+KAKAO_JWKS_URL = "https://kauth.kakao.com/.well-known/jwks.json"
+
+
+def _login_failure_key(email: str, client_ip: str | None) -> str:
+    normalized_email = email.strip().lower()
+    normalized_ip = (client_ip or "unknown").strip() or "unknown"
+    key_material = f"{normalized_ip}:{normalized_email}".encode()
+    return f"auth:login_fail:{hashlib.sha256(key_material).hexdigest()}"
+
+
+def _verification_failure_key(scope: str, email: str, client_ip: str | None) -> str:
+    normalized_scope = scope.strip().lower()
+    normalized_email = email.strip().lower()
+    normalized_ip = (client_ip or "unknown").strip() or "unknown"
+    key_material = f"{normalized_scope}:{normalized_ip}:{normalized_email}".encode()
+    return f"auth:verification_fail:{hashlib.sha256(key_material).hexdigest()}"
+
+
+async def _ensure_login_rate_limit_allowed(
+    redis: Redis, email: str, client_ip: str | None
+) -> None:
+    try:
+        current = await redis.get(_login_failure_key(email, client_ip))
+        if current is not None and int(current) >= LOGIN_FAILURE_LIMIT:
+            raise LoginRateLimitException()
+    except LoginRateLimitException:
+        raise
+    except (RedisError, TypeError, ValueError) as exc:
+        logger.warning("로그인 rate limit 확인 실패 - fail-open: %s", exc)
+
+
+async def _record_login_failure(
+    redis: Redis, email: str, client_ip: str | None
+) -> None:
+    try:
+        key = _login_failure_key(email, client_ip)
+        count = await redis.incr(key)
+        if count == 1:
+            await redis.expire(key, LOGIN_FAILURE_WINDOW_SECONDS)
+    except RedisError as exc:
+        logger.warning("로그인 실패 카운터 기록 실패 - fail-open: %s", exc)
+
+
+async def _clear_login_failures(
+    redis: Redis, email: str, client_ip: str | None
+) -> None:
+    try:
+        await redis.delete(_login_failure_key(email, client_ip))
+    except RedisError as exc:
+        logger.warning("로그인 실패 카운터 삭제 실패 - fail-open: %s", exc)
+
+
+async def _ensure_verification_rate_limit_allowed(
+    redis: Redis, scope: str, email: str, client_ip: str | None
+) -> None:
+    try:
+        current = await redis.get(_verification_failure_key(scope, email, client_ip))
+        if current is not None and int(current) >= VERIFICATION_FAILURE_LIMIT:
+            raise VerificationRateLimitException()
+    except VerificationRateLimitException:
+        raise
+    except (RedisError, TypeError, ValueError) as exc:
+        logger.warning("인증 rate limit 확인 실패 - fail-open: %s", exc)
+
+
+async def _record_verification_failure(
+    redis: Redis, scope: str, email: str, client_ip: str | None
+) -> None:
+    try:
+        key = _verification_failure_key(scope, email, client_ip)
+        count = await redis.incr(key)
+        if count == 1:
+            await redis.expire(key, VERIFICATION_FAILURE_WINDOW_SECONDS)
+    except RedisError as exc:
+        logger.warning("인증 실패 카운터 기록 실패 - fail-open: %s", exc)
+
+
+async def _clear_verification_failures(
+    redis: Redis, scope: str, email: str, client_ip: str | None
+) -> None:
+    try:
+        await redis.delete(_verification_failure_key(scope, email, client_ip))
+    except RedisError as exc:
+        logger.warning("인증 실패 카운터 제거 실패 - fail-open: %s", exc)
+
+
+async def _exchange_kakao_code_for_id_token(payload: SocialLoginRequest) -> str:
+    if not payload.code or not payload.redirect_uri:
+        raise OAuthPermissionDeniedException()
+
+    settings = get_settings()
+    try:
+        async with httpx.AsyncClient(follow_redirects=True) as client:
+            token_response = await client.post(
+                KAKAO_TOKEN_URL,
+                data={
+                    "grant_type": "authorization_code",
+                    "client_id": settings.KAKAO_CLIENT_ID,
+                    "redirect_uri": payload.redirect_uri,
+                    "code": payload.code,
+                },
+                headers={"Content-Type": "application/x-www-form-urlencoded"},
+            )
+    except httpx.HTTPError:
+        raise OAuthSessionExpiredException()
+
+    if token_response.status_code != 200:
+        raise OAuthSessionExpiredException()
+
+    try:
+        token_data = token_response.json()
+    except ValueError:
+        raise OAuthSessionExpiredException()
+    kakao_id_token = token_data.get("id_token")
+    if not kakao_id_token:
+        raise OAuthSessionExpiredException()
+
+    return kakao_id_token
 
 
 async def process_email_sending(
@@ -181,7 +310,9 @@ async def process_email_sending(
         )
 
 
-async def verify_email_code(redis: Redis, email: str, code: str) -> None:
+async def verify_email_code(
+    redis: Redis, email: str, code: str, client_ip: str | None = None
+) -> None:
     """
     Input:
         - redis (Redis): 비동기 레디스 클라이언트
@@ -199,17 +330,24 @@ async def verify_email_code(redis: Redis, email: str, code: str) -> None:
         - Redis에서 이메일에 해당하는 인증 코드를 조회하여 일치 여부를 검증합니다.
         - 인증 성공 시 기존 코드 키를 삭제하고 인증 완료 키(auth:email_verified)를 원자적으로 적재합니다.
     """
+    failure_scope = "email_verify"
+    await _ensure_verification_rate_limit_allowed(
+        redis, failure_scope, email, client_ip
+    )
+
     verify_key = f"auth:email_verify:{email}"
     saved_code = await redis.get(verify_key)
 
     # 코드가 존재하지 않거나 만료된 경우
     if not saved_code:
+        await _record_verification_failure(redis, failure_scope, email, client_ip)
         raise VerificationCodeNotFoundException()
 
     # 코드가 일치하지 않는 경우
     if isinstance(saved_code, bytes):
         saved_code = saved_code.decode("utf-8")
     if saved_code != code:
+        await _record_verification_failure(redis, failure_scope, email, client_ip)
         raise InvalidVerificationCodeException()
 
     # 인증 성공 시 기존 키 삭제 및 인증 완료 키 적재
@@ -217,6 +355,7 @@ async def verify_email_code(redis: Redis, email: str, code: str) -> None:
 
     async with redis.pipeline(transaction=True) as pipe:
         pipe.delete(verify_key)
+        pipe.delete(_verification_failure_key(failure_scope, email, client_ip))
         pipe.set(verified_key, "1", ex=SIGNUP_VERIFY_TTL)
         await pipe.execute()
 
@@ -377,7 +516,7 @@ async def process_signup(
 
 
 async def process_login(
-    db: AsyncSession, redis: Redis, payload: LoginRequest
+    db: AsyncSession, redis: Redis, payload: LoginRequest, client_ip: str | None = None
 ) -> tuple[str, str, bool]:
     """
     로컬 로그인 전용
@@ -386,6 +525,7 @@ async def process_login(
         - db (AsyncSession): 데이터베이스 비동기 세션
         - redis (Redis): 비동기 레디스 클라이언트
         - payload (LoginRequest): 로그인 요청 데이터 (이메일, 비밀번호)
+        - client_ip (str | None): 로그인 시도 출처 IP
 
     Output:
         - tuple[str, str, bool]: (access_token, refresh_token, has_nest)
@@ -398,7 +538,10 @@ async def process_login(
         - 이메일/비밀번호 검증 후 JWT 액세스 토큰과 리프레시 토큰을 발급합니다.
         - 발급한 리프레시 토큰을 Redis 화이트리스트(auth:refresh_token:{user_id})에 저장합니다.
         - Nest 존재 여부를 반환하며, 라우팅은 프론트엔드가 결정합니다.
+        - IP와 이메일 조합별 실패 횟수를 제한해 brute force 시도를 완화합니다.
     """
+    await _ensure_login_rate_limit_allowed(redis, payload.email, client_ip)
+
     # 유저 조회
     stmt = select(User).where(User.email == payload.email)
     result = await db.execute(stmt)
@@ -406,18 +549,23 @@ async def process_login(
 
     # 이메일 없음
     if not user:
+        verify_password(payload.password, _DUMMY_PASSWORD_HASH)
+        await _record_login_failure(redis, payload.email, client_ip)
         raise InvalidCredentialsException()
 
     # 탈퇴한 계정 (defense-in-depth: 정상 탈퇴 계정은 email=None으로 위에서 이미 차단됨)
     if user.deleted_at is not None:
+        await _record_login_failure(redis, payload.email, client_ip)
         raise AlreadyWithdrawnException()
 
     # 소셜 로그인 계정 로컬 로그인 시도
     if user.provider != ProviderEnum.LOCAL:
+        await _record_login_failure(redis, payload.email, client_ip)
         raise SocialLoginAttemptException()
 
     # 비밀번호 불일치
     if not verify_password(payload.password, user.password):
+        await _record_login_failure(redis, payload.email, client_ip)
         raise InvalidCredentialsException()
 
     # Nest 존재 여부 확인
@@ -434,6 +582,7 @@ async def process_login(
     await redis.set(
         f"auth:refresh_token:{user_id}", refresh_token, ex=REFRESH_TOKEN_TTL
     )
+    await _clear_login_failures(redis, payload.email, client_ip)
 
     return access_token, refresh_token, has_nest
 
@@ -572,6 +721,14 @@ async def process_google_login(
         # 서명 검증 실패, 만료 등
         raise OAuthSessionExpiredException()
 
+    token_nonce = idinfo.get("nonce")
+    if (
+        not isinstance(payload.nonce, str)
+        or not isinstance(token_nonce, str)
+        or not hmac.compare_digest(token_nonce, payload.nonce)
+    ):
+        raise OAuthSessionExpiredException()
+
     # 이메일 미인증 계정 차단 (Account Takeover 방지)
     email_verified = idinfo.get("email_verified", False)
     if not email_verified:
@@ -607,20 +764,31 @@ async def process_kakao_login(
         - 카카오 공개키(JWKS)를 조회하여 ID 토큰의 RS256 서명을 직접 검증합니다.
         - 페이로드에서 이메일, 닉네임(nickname), 프로필 사진(picture)을 추출해 공통 함수로 넘깁니다.
     """
-    KAKAO_JWKS_URL = "https://kauth.kakao.com/.well-known/jwks.json"
+    kakao_id_token = payload.id_token
+    if not kakao_id_token:
+        kakao_id_token = await _exchange_kakao_code_for_id_token(payload)
+
     kakao_jwks_client = PyJWKClient(KAKAO_JWKS_URL)
 
     try:
-        signing_key = kakao_jwks_client.get_signing_key_from_jwt(payload.id_token)
+        signing_key = kakao_jwks_client.get_signing_key_from_jwt(kakao_id_token)
 
         idinfo = jwt.decode(
-            payload.id_token,
+            kakao_id_token,
             signing_key.key,
             algorithms=["RS256"],
             audience=get_settings().KAKAO_CLIENT_ID,
             issuer="https://kauth.kakao.com",
         )
     except jwt.PyJWTError:
+        raise OAuthSessionExpiredException()
+
+    token_nonce = idinfo.get("nonce")
+    if (
+        not isinstance(payload.nonce, str)
+        or not isinstance(token_nonce, str)
+        or not hmac.compare_digest(token_nonce, payload.nonce)
+    ):
         raise OAuthSessionExpiredException()
 
     return await _register_or_login_social_user(
@@ -761,7 +929,9 @@ async def reissue_access_token(redis: Redis, refresh_token: str) -> tuple[str, s
     return new_access_token, new_refresh_token
 
 
-async def verify_password_reset_token(redis: Redis, email: str, token: str) -> None:
+async def verify_password_reset_token(
+    redis: Redis, email: str, token: str, client_ip: str | None = None
+) -> None:
     """
     Input:
         - redis (Redis): 비동기 레디스 클라이언트
@@ -779,21 +949,35 @@ async def verify_password_reset_token(redis: Redis, email: str, token: str) -> N
         - Redis에서 토큰을 조회하여 일치 여부만 확인합니다. 토큰은 삭제하지 않습니다.
         - 실제 비밀번호 변경은 reset_password_by_token에서 토큰을 원자적으로 검증·삭제합니다.
     """
+    failure_scope = "password_reset_verify"
+    await _ensure_verification_rate_limit_allowed(
+        redis, failure_scope, email, client_ip
+    )
+
     reset_key = f"auth:password_reset:{email}"
     saved_token = await redis.get(reset_key)
 
     if not saved_token:
+        await _record_verification_failure(redis, failure_scope, email, client_ip)
         raise PasswordResetTokenNotFoundException()
 
     if isinstance(saved_token, bytes):
         saved_token = saved_token.decode("utf-8")
 
     if saved_token != token:
+        await _record_verification_failure(redis, failure_scope, email, client_ip)
         raise InvalidPasswordResetTokenException()
+
+    await _clear_verification_failures(redis, failure_scope, email, client_ip)
 
 
 async def reset_password_by_token(
-    db: AsyncSession, redis: Redis, email: str, token: str, new_password: str
+    db: AsyncSession,
+    redis: Redis,
+    email: str,
+    token: str,
+    new_password: str,
+    client_ip: str | None = None,
 ) -> None:
     """
     Input:
@@ -819,6 +1003,11 @@ async def reset_password_by_token(
         - 비밀번호 변경 성공 후 기존 세션(refresh token)을 무효화하여
           공격자가 이전 세션을 재사용하는 것을 방지합니다.
     """
+    failure_scope = "password_reset_verify"
+    await _ensure_verification_rate_limit_allowed(
+        redis, failure_scope, email, client_ip
+    )
+
     reset_key = f"auth:password_reset:{email}"
 
     try:
@@ -833,10 +1022,12 @@ async def reset_password_by_token(
 
     # 토큰이 존재하지 않거나 만료된 경우
     if result == 0:
+        await _record_verification_failure(redis, failure_scope, email, client_ip)
         raise PasswordResetTokenNotFoundException()
 
     # 토큰이 일치하지 않는 경우 (삭제하지 않아 정상 사용자의 재시도 허용)
     if result == -1:
+        await _record_verification_failure(redis, failure_scope, email, client_ip)
         raise InvalidPasswordResetTokenException()
 
     stmt = select(User).where(User.email == email)
@@ -849,6 +1040,8 @@ async def reset_password_by_token(
 
     user.password = get_password_hash(new_password)
     await db.commit()
+
+    await _clear_verification_failures(redis, failure_scope, email, client_ip)
 
     # 비밀번호 변경 성공 후 기존 세션 무효화 (refresh token 화이트리스트 삭제)
     # Redis 장애 시에도 비밀번호 변경 자체는 성공으로 처리

@@ -11,12 +11,13 @@ from .enums import (
     TaskStatusEnum,
     IssuanceErrorCodeEnum,
     IssuanceTriggeredByEnum,
+    RegistryChangeStatusEnum,
 )
 from .base import TimestampMixin, Base
 
 if TYPE_CHECKING:
     from .nest import Nest
-    from .analysis import File
+    from .analysis import File, LLMReport
 
 
 class IssuanceTask(Base, TimestampMixin):
@@ -59,6 +60,19 @@ class IssuanceTask(Base, TimestampMixin):
     file_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("file.id", ondelete="SET NULL")
     )
+    previous_file_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("file.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    previous_report_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("llm_report.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    source_status_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("checklist_status.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    source_item_key: Mapped[str | None] = mapped_column(String(50), nullable=True)
     error_code: Mapped[IssuanceErrorCodeEnum | None] = mapped_column(
         Enum(IssuanceErrorCodeEnum, native_enum=False)
     )
@@ -76,6 +90,27 @@ class IssuanceTask(Base, TimestampMixin):
         DateTime(timezone=True),
         nullable=True,
     )
+    issued_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
+    change_status: Mapped[RegistryChangeStatusEnum | None] = mapped_column(
+        Enum(RegistryChangeStatusEnum, native_enum=False, length=20),
+        nullable=True,
+    )
+    change_checked_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
 
     nest: Mapped["Nest"] = relationship(back_populates="issuance_tasks")
-    file: Mapped["File | None"] = relationship(back_populates="issuance_tasks")
+    file: Mapped["File | None"] = relationship(
+        back_populates="issuance_tasks",
+        foreign_keys=[file_id],
+    )
+    previous_file: Mapped["File | None"] = relationship(
+        foreign_keys=[previous_file_id],
+    )
+    previous_report: Mapped["LLMReport | None"] = relationship(
+        foreign_keys=[previous_report_id],
+    )
