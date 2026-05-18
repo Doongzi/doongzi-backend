@@ -17,6 +17,7 @@ from app.models.ocr import OcrTask
 from app.domains.nest.exceptions import NestNotFoundException, NestPermissionException
 from app.models.enums import (
     DocumentTypeEnum,
+    FileRoleEnum,
     IssuanceErrorCodeEnum,
     IssuanceTriggeredByEnum,
     RegistryChangeStatusEnum,
@@ -110,13 +111,17 @@ async def _get_latest_document_file(
         - 발급 task의 file_id 연결이 누락된 과거 데이터 보정에 사용합니다.
         - 사용자가 건축물대장 발급을 요청했을 때 기존 파일이 있으면 새 발급을 dispatch하지 않고 파일을 채택합니다.
     """
+    conditions = [
+        File.nest_id == nest_id,
+        File.document_type == doc_type,
+        File.s3_url.is_not(None),
+    ]
+    if doc_type == DocumentTypeEnum.LEDGER:
+        conditions.append(File.file_role == FileRoleEnum.PRIMARY)
+
     result = await db.execute(
         select(File)
-        .where(
-            File.nest_id == nest_id,
-            File.document_type == doc_type,
-            File.s3_url.is_not(None),
-        )
+        .where(*conditions)
         .order_by(File.created_at.desc())
         .limit(1)
     )
