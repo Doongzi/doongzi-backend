@@ -3,7 +3,7 @@ import uuid
 from typing import Any
 
 import httpx
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -564,11 +564,16 @@ async def _build_issuance_map_for_nests(
             )
             .label("rn"),
         )
+        .join(File, File.id == IssuanceTask.file_id)
         .where(
             IssuanceTask.nest_id.in_(nest_ids),
             IssuanceTask.status == TaskStatusEnum.SUCCESS,
             IssuanceTask.file_id.is_not(None),
             IssuanceTask.visible_to_user_at.is_not(None),
+            or_(
+                IssuanceTask.document_type != DocumentTypeEnum.LEDGER,
+                File.file_role == FileRoleEnum.PRIMARY,
+            ),
         )
         .subquery()
     )
@@ -600,14 +605,7 @@ async def _build_issuance_map_for_nests(
 
         if include_file_url and row.file_id:
             file_record = await db.get(File, row.file_id)
-            if (
-                file_record
-                and file_record.s3_url
-                and (
-                    row.document_type != DocumentTypeEnum.LEDGER
-                    or file_record.file_role == FileRoleEnum.PRIMARY
-                )
-            ):
+            if file_record and file_record.s3_url:
                 entry["file_url"] = generate_presigned_url(file_record.s3_url)
 
     return result
