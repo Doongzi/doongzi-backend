@@ -14,10 +14,13 @@ from app.domains.notification.exceptions import (
     NotificationPermissionException,
 )
 from app.domains.notification.schemas import (
+    NotificationIssuanceData,
     NotificationData,
     NotificationListData,
     UnreadCountData,
 )
+from app.models.enums import NotificationReferenceTypeEnum
+from app.models.issuance import IssuanceTask
 from app.models.notification import Notification
 
 logger = logging.getLogger("notification.service")
@@ -66,12 +69,57 @@ async def get_notifications(
         .limit(size)
     )
     notifications = rows_result.scalars().all()
+    issuance_by_id = await _get_issuance_data_by_reference_id(db, notifications)
 
     return NotificationListData(
-        notifications=[NotificationData.model_validate(n) for n in notifications],
+        notifications=[_to_notification_data(n, issuance_by_id) for n in notifications],
         total=total,
         page=page,
         size=size,
+    )
+
+
+async def _get_issuance_data_by_reference_id(
+    db: AsyncSession,
+    notifications: list[Notification],
+) -> dict[uuid.UUID, NotificationIssuanceData]:
+    issuance_ids = {
+        n.reference_id
+        for n in notifications
+        if n.reference_type == NotificationReferenceTypeEnum.ISSUANCE
+        and n.reference_id is not None
+    }
+    if not issuance_ids:
+        return {}
+
+    result = await db.execute(
+        select(IssuanceTask).where(IssuanceTask.id.in_(issuance_ids))
+    )
+    tasks = result.scalars().all()
+    return {
+        task.id: NotificationIssuanceData(
+            task_id=task.id,
+            document_type=task.document_type,
+            status=task.status,
+            error_code=task.error_code,
+            source_status_id=task.source_status_id,
+            source_item_key=task.source_item_key,
+            change_status=task.change_status,
+        )
+        for task in tasks
+    }
+
+
+def _to_notification_data(
+    notification: Notification,
+    issuance_by_id: dict[uuid.UUID, NotificationIssuanceData],
+) -> NotificationData:
+    data = NotificationData.model_validate(notification)
+    if notification.reference_id is None:
+        return data
+
+    return data.model_copy(
+        update={"issuance": issuance_by_id.get(notification.reference_id)}
     )
 
 
