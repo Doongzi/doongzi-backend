@@ -1175,14 +1175,18 @@ async def _fetch_exclusive_use_items(
             data = response.json()
         except (httpx.HTTPError, ValueError):
             logger.warning("전유공용면적 API 호출 실패: page=%s", page_no)
-            return items
+            return []
 
         body = (data.get("response") or {}).get("body") or {}
         if total_count is None:
+            raw_total_count = body.get("totalCount")
             try:
-                total_count = int(body.get("totalCount") or 0)
+                total_count = int(raw_total_count)
             except (TypeError, ValueError):
-                total_count = 0
+                logger.warning(
+                    "전유공용면적 API totalCount 파싱 실패: %s", raw_total_count
+                )
+                return []
 
         page_items = _extract_items(data)
         if not page_items:
@@ -1200,5 +1204,6 @@ async def _fetch_exclusive_use_items(
             total_count,
             len(items),
         )
+        return []
 
     return items
