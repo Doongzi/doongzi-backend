@@ -73,6 +73,21 @@ def _auth_headers(user_id) -> dict:
     return {"Authorization": f"Bearer {token}"}
 
 
+def _mock_s3_settings() -> MagicMock:
+    mock_settings = MagicMock()
+    mock_settings.S3_BUCKET_NAME = "test-bucket"
+    mock_settings.AWS_REGION = "ap-northeast-2"
+    return mock_settings
+
+
+def _profile_s3_key(user_id: uuid.UUID, filename: str = "abc.jpeg") -> str:
+    return f"profile/{user_id}/{filename}"
+
+
+def _profile_url(s3_key: str) -> str:
+    return f"https://test-bucket.s3.ap-northeast-2.amazonaws.com/{s3_key}"
+
+
 # ---------------------------------------------------------------------------
 # 닉네임 변경
 # ---------------------------------------------------------------------------
@@ -370,13 +385,27 @@ async def test_update_profile_image_integration_success(
     user = await _create_user(
         db_session, email="img_update@example.com", nickname="이미지변경유저"
     )
-    new_url = "https://test-bucket.s3.ap-northeast-2.amazonaws.com/profile/abc.jpg"
+    s3_key = _profile_s3_key(user.id)
+    new_url = _profile_url(s3_key)
 
-    response = await client_with_db.patch(
-        "/api/v1/users/me/profile-image",
-        headers=_auth_headers(user.id),
-        json={"profile_url": new_url, "s3_key": "profile/abc.jpg"},
-    )
+    with (
+        patch(
+            "app.domains.user.service.get_settings", return_value=_mock_s3_settings()
+        ),
+        patch(
+            "app.domains.user.service.head_object",
+            return_value={"ContentLength": 1024, "ContentType": "image/jpeg"},
+        ),
+        patch(
+            "app.domains.user.service.get_object_range",
+            return_value=b"\xff\xd8\xff\xe0",
+        ),
+    ):
+        response = await client_with_db.patch(
+            "/api/v1/users/me/profile-image",
+            headers=_auth_headers(user.id),
+            json={"profile_url": new_url, "s3_key": s3_key},
+        )
 
     assert response.status_code == 200
     await db_session.refresh(user)

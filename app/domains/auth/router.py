@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, status
+from fastapi import APIRouter, Depends, Request, status
 from redis.asyncio import Redis
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -17,6 +17,7 @@ from app.domains.auth.schemas import (
     LoginData,
     TokenRefreshRequest,
     TokenRefreshData,
+    PasswordResetTokenVerifyRequest,
     PasswordResetRequest,
 )
 from app.domains.auth.service import (
@@ -32,11 +33,17 @@ from app.domains.auth.service import (
     process_naver_login,
     reissue_access_token,
     process_logout,
+    verify_password_reset_token,
     reset_password_by_token,
 )
 from app.models.enums import EmailPurposeEnum, ProviderEnum
 
 router = APIRouter()
+
+
+def _get_client_ip(request: Request) -> str | None:
+    # Proxy header normalization should be handled by the trusted ASGI/proxy layer.
+    return request.client.host if request.client else None
 
 
 @router.post(
@@ -80,6 +87,7 @@ async def send_email(
     status_code=status.HTTP_200_OK,
 )
 async def verify_email(
+    http_request: Request,
     request: EmailVerifyRequest,
     redis: Redis = Depends(get_cache_redis),
 ) -> BaseResponse[None]:
@@ -98,7 +106,12 @@ async def verify_email(
     Description:
         - 사용자가 입력한 6자리 코드를 Redis에 저장된 코드와 비교하여 이메일 인증을 완료하는 API입니다.
     """
-    await verify_email_code(redis=redis, email=request.email, code=request.code)
+    await verify_email_code(
+        redis=redis,
+        email=request.email,
+        code=request.code,
+        client_ip=_get_client_ip(http_request),
+    )
     return BaseResponse()
 
 
@@ -174,6 +187,7 @@ async def signup(
     status_code=status.HTTP_200_OK,
 )
 async def login(
+    http_request: Request,
     request: LoginRequest,
     db: AsyncSession = Depends(get_db),
     redis: Redis = Depends(get_cache_redis),
@@ -196,7 +210,7 @@ async def login(
         - 리프레시 토큰은 Redis 화이트리스트에 저장됩니다.
     """
     access_token, refresh_token, has_nest = await process_login(
-        db=db, redis=redis, payload=request
+        db=db, redis=redis, payload=request, client_ip=_get_client_ip(http_request)
     )
 
     return BaseResponse(
@@ -326,11 +340,47 @@ async def logout(
 
 
 @router.post(
+    "/password/token/verify",
+    response_model=BaseResponse[None],
+    status_code=status.HTTP_200_OK,
+)
+async def verify_password_token(
+    http_request: Request,
+    request: PasswordResetTokenVerifyRequest,
+    redis: Redis = Depends(get_cache_redis),
+) -> BaseResponse[None]:
+    """
+    Input:
+        - request (PasswordResetTokenVerifyRequest): 이메일, 재설정 토큰
+        - redis (Redis): 레디스 클라이언트
+
+    Output:
+        - BaseResponse[None]: 토큰 검증 성공 응답 (data 없음)
+
+    Exception:
+        - PasswordResetTokenNotFoundException(404): 토큰이 존재하지 않거나 만료된 경우
+        - InvalidPasswordResetTokenException(401): 토큰이 저장된 값과 일치하지 않는 경우
+
+    Description:
+        - 비밀번호 재설정 전 토큰의 유효성만 사전 검증하는 API입니다.
+        - 토큰을 삭제하지 않으므로 이후 /password/reset 요청에서 재사용 가능합니다.
+    """
+    await verify_password_reset_token(
+        redis=redis,
+        email=request.email,
+        token=request.token,
+        client_ip=_get_client_ip(http_request),
+    )
+    return BaseResponse()
+
+
+@router.post(
     "/password/reset",
     response_model=BaseResponse[None],
     status_code=status.HTTP_200_OK,
 )
 async def reset_password(
+    http_request: Request,
     request: PasswordResetRequest,
     db: AsyncSession = Depends(get_db),
     redis: Redis = Depends(get_cache_redis),
@@ -357,5 +407,6 @@ async def reset_password(
         email=request.email,
         token=request.token,
         new_password=request.new_password,
+        client_ip=_get_client_ip(http_request),
     )
     return BaseResponse()

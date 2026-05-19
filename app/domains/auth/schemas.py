@@ -83,13 +83,18 @@ class SocialLoginRequest(BaseModel):
     id_token: Optional[str] = Field(
         default=None, description="OIDC ID 토큰 (Google, Kakao)"
     )
-    code: Optional[str] = Field(default=None, description="OAuth2.0 인가 코드 (Naver)")
+    nonce: Optional[str] = Field(
+        default=None, description="OIDC nonce 파라미터 (Google, Kakao ID 토큰 검증용)"
+    )
+    code: Optional[str] = Field(
+        default=None, description="OAuth2.0 인가 코드 (Kakao, Naver)"
+    )
     state: Optional[str] = Field(
         default=None, description="OAuth2.0 state 파라미터 (Naver 토큰 교환 시 필요)"
     )
     redirect_uri: Optional[str] = Field(
         default=None,
-        description="OAuth2.0 redirect_uri (Naver 토큰 교환 시 인가 요청과 동일해야 함)",
+        description="OAuth2.0 redirect_uri (Kakao, Naver 토큰 교환 시 인가 요청과 동일해야 함)",
     )
     terms_agreed: bool = Field(
         default=False, description="서비스 이용약관 동의 여부 (신규 가입 시 필수)"
@@ -133,6 +138,12 @@ class TokenRefreshData(BaseModel):
         default_factory=lambda: get_settings().ACCESS_TOKEN_EXPIRE_MINUTES * 60,
         description="액세스 토큰 만료 시간 (초 단위)",
     )
+
+
+# 비밀번호 재설정 토큰 검증
+class PasswordResetTokenVerifyRequest(BaseModel):
+    email: EmailStr = Field(..., description="비밀번호를 재설정할 이메일 주소")
+    token: str = Field(..., description="이메일로 수신한 재설정 토큰")
 
 
 # 비밀번호 재설정(초기화)

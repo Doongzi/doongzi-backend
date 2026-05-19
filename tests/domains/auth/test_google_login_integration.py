@@ -19,6 +19,7 @@ def _google_idinfo(
     email: str = "google_int@example.com",
     email_verified: bool = True,
     sub: str = "google-sub-integration-001",
+    nonce: str = "google-nonce",
 ) -> dict:
     """
     Input:
@@ -35,7 +36,12 @@ def _google_idinfo(
         실제 Google API 호출 없이 ID Token 검증 결과를 모킹합니다.
         DB/Redis는 실제 인프라를 사용합니다.
     """
-    return {"email": email, "email_verified": email_verified, "sub": sub}
+    return {
+        "email": email,
+        "email_verified": email_verified,
+        "sub": sub,
+        "nonce": nonce,
+    }
 
 
 async def _create_google_user(
@@ -144,6 +150,7 @@ async def _create_nest(db_session: AsyncSession, user_id) -> Nest:
 GOOGLE_LOGIN_URL = "/api/v1/auth/login/GOOGLE"
 VALID_PAYLOAD = {
     "id_token": "mocked-google-id-token",
+    "nonce": "google-nonce",
     "terms_agreed": True,
     "privacy_agreed": True,
 }
@@ -477,9 +484,14 @@ async def test_google_login_real_token_new_user(
     token = os.getenv("GOOGLE_TEST_ID_TOKEN")
     if not token:
         pytest.skip("GOOGLE_TEST_ID_TOKEN 환경변수가 설정되지 않음")
+    nonce = os.getenv("GOOGLE_TEST_NONCE")
+    if not nonce:
+        pytest.skip("GOOGLE_TEST_NONCE 환경변수가 설정되지 않음")
 
     with _patch_google_client_id():
-        response = await client_with_db.post(GOOGLE_LOGIN_URL, json={"id_token": token})
+        response = await client_with_db.post(
+            GOOGLE_LOGIN_URL, json={"id_token": token, "nonce": nonce}
+        )
 
     assert response.status_code == 200
 
@@ -554,18 +566,21 @@ async def test_google_login_real_token_existing_user(
     token = os.getenv("GOOGLE_TEST_ID_TOKEN")
     if not token:
         pytest.skip("GOOGLE_TEST_ID_TOKEN 환경변수가 설정되지 않음")
+    nonce = os.getenv("GOOGLE_TEST_NONCE")
+    if not nonce:
+        pytest.skip("GOOGLE_TEST_NONCE 환경변수가 설정되지 않음")
 
     with _patch_google_client_id():
         # 1차 로그인으로 유저 생성
         first_response = await client_with_db.post(
-            GOOGLE_LOGIN_URL, json={"id_token": token}
+            GOOGLE_LOGIN_URL, json={"id_token": token, "nonce": nonce}
         )
         assert first_response.status_code == 200
         first_refresh_token = first_response.json()["data"]["refresh_token"]
 
         # 2차 로그인 (재로그인)
         second_response = await client_with_db.post(
-            GOOGLE_LOGIN_URL, json={"id_token": token}
+            GOOGLE_LOGIN_URL, json={"id_token": token, "nonce": nonce}
         )
 
     assert second_response.status_code == 200

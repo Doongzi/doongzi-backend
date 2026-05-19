@@ -54,6 +54,20 @@ class DocumentTypeEnum(KoreanEnum):
     CONTRACT = ("CONTRACT", "임대차계약서")
 
 
+class LedgerTypeEnum(KoreanEnum):
+    EXCLUSIVE = ("EXCLUSIVE", "전유부")
+    TITLE = ("TITLE", "표제부")
+    GENERAL = ("GENERAL", "일반건축물")
+    MULTI_FAMILY = ("MULTI_FAMILY", "다가구")
+    SUMMARY_TITLE = ("SUMMARY_TITLE", "총괄표제부")
+    DORMITORY = ("DORMITORY", "임대형기숙사")
+
+
+class FileRoleEnum(KoreanEnum):
+    PRIMARY = ("PRIMARY", "사용자 제공")
+    ANALYSIS = ("ANALYSIS", "내부 분석")
+
+
 class RiskLevelEnum(KoreanEnum):
     SAFE = ("SAFE", "안전")
     CAUTION = ("CAUTION", "주의")
@@ -88,6 +102,13 @@ class IssuanceTriggeredByEnum(KoreanEnum):
     AUTO = ("AUTO", "자동 발급")
     MANUAL = ("MANUAL", "수동 발급")
     MANUAL_UPLOAD = ("MANUAL_UPLOAD", "사용자 직접 업로드")
+
+
+class RegistryChangeStatusEnum(KoreanEnum):
+    PENDING = ("PENDING", "변동 확인 대기")
+    UNCHANGED = ("UNCHANGED", "변동 없음")
+    CHANGED = ("CHANGED", "변동 있음")
+    FAILED = ("FAILED", "변동 확인 실패")
 
 
 class IssuanceErrorCodeEnum(KoreanEnum):
