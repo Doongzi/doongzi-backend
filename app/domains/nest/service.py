@@ -3,7 +3,7 @@ import uuid
 from typing import Any
 
 import httpx
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -52,6 +52,7 @@ from app.models.checklist import ChecklistStatus
 from app.models.enums import (
     ChecklistStatusEnum,
     DocumentTypeEnum,
+    FileRoleEnum,
     PropertyTypeEnum,
     TaskStatusEnum,
 )
@@ -563,11 +564,16 @@ async def _build_issuance_map_for_nests(
             )
             .label("rn"),
         )
+        .join(File, File.id == IssuanceTask.file_id)
         .where(
             IssuanceTask.nest_id.in_(nest_ids),
             IssuanceTask.status == TaskStatusEnum.SUCCESS,
             IssuanceTask.file_id.is_not(None),
             IssuanceTask.visible_to_user_at.is_not(None),
+            or_(
+                IssuanceTask.document_type != DocumentTypeEnum.LEDGER,
+                File.file_role == FileRoleEnum.PRIMARY,
+            ),
         )
         .subquery()
     )

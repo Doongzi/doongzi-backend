@@ -21,6 +21,8 @@ EXCLUSIVE_USE_URL = (
     "http://apis.data.go.kr/1613000/BldRgstHubService/getBrExposPubuseAreaInfo"
 )
 BUILDING_LEDGER_TIMEOUT = 10.0
+EXCLUSIVE_USE_PAGE_SIZE = 100
+EXCLUSIVE_USE_MAX_PAGES = 100
 
 # property_type 판정 사유 (프론트 안내 메시지 분기용 문자열 상수)
 REASON_SINGLE_RESIDENTIAL_MATCH = "SINGLE_RESIDENTIAL_MATCH"
@@ -1014,9 +1016,6 @@ def _match_exclusive_use_items(
         if _normalize_ho_nm(item.get("hoNm") or "") == norm_ho
     ]
 
-    if len(ho_matched) <= 1:
-        return MatchResult(matched=ho_matched, dong_candidates=[])
-
     if dong_nm:
         norm_dong = _normalize_dong_ho(dong_nm)
         dong_filtered = [
@@ -1026,16 +1025,28 @@ def _match_exclusive_use_items(
         ]
         if dong_filtered:
             return MatchResult(matched=dong_filtered, dong_candidates=[])
+        if ho_matched:
+            return MatchResult(
+                matched=[],
+                dong_candidates=_collect_dong_candidates(ho_matched),
+            )
+
+    if len(ho_matched) <= 1:
+        return MatchResult(matched=ho_matched, dong_candidates=[])
 
     # 복수 매칭 + (dong_nm 없음 OR dong 필터 후 0건): 사용자 재선택 필요
+    return MatchResult(matched=[], dong_candidates=_collect_dong_candidates(ho_matched))
+
+
+def _collect_dong_candidates(items: list[dict]) -> list[str]:
     seen: set[str] = set()
     candidates: list[str] = []
-    for item in ho_matched:
+    for item in items:
         dn = (item.get("dongNm") or "").strip()
         if dn and dn not in seen:
             seen.add(dn)
             candidates.append(dn)
-    return MatchResult(matched=[], dong_candidates=candidates)
+    return candidates
 
 
 @dataclass
@@ -1087,30 +1098,19 @@ async def fetch_exclusive_area(
     if not ho_nm:
         return ExclusiveAreaResult(area=None, dong_candidates=[])
 
-    params = _build_common_params(address_params, service_key)
-    params["numOfRows"] = 1000
-
     logger.info(
         "전유공용면적 조회: sigunguCd=%s bjdongCd=%s dong=%s ho=%s",
-        params["sigunguCd"],
-        params["bjdongCd"],
+        address_params.b_code[:5],
+        address_params.b_code[5:],
         dong_nm,
         ho_nm,
     )
 
-    try:
-        response = await http_client.get(
-            EXCLUSIVE_USE_URL,
-            params=params,
-            timeout=BUILDING_LEDGER_TIMEOUT,
-        )
-        response.raise_for_status()
-        data = response.json()
-    except (httpx.HTTPError, ValueError):
-        logger.warning("전유공용면적 API 호출 실패")
-        return ExclusiveAreaResult(area=None, dong_candidates=[])
-
-    items = _extract_items(data)
+    items = await _fetch_exclusive_use_items(
+        address_params=address_params,
+        http_client=http_client,
+        service_key=service_key,
+    )
     result = _match_exclusive_use_items(items, dong_nm, ho_nm)
 
     if result.dong_candidates:
@@ -1142,3 +1142,68 @@ async def fetch_exclusive_area(
 
     logger.info("전유공용면적 매칭 실패: dong=%s ho=%s", dong_nm, ho_nm)
     return ExclusiveAreaResult(area=None, dong_candidates=[])
+
+
+async def _fetch_exclusive_use_items(
+    address_params: LedgerAddressParams,
+    http_client: httpx.AsyncClient,
+    service_key: str,
+) -> list[dict]:
+    """
+    전유공용면적 API는 numOfRows를 크게 보내도 100건까지만 내려오는
+    경우가 있어 totalCount 기준으로 모든 페이지를 수집한다.
+    """
+    base_params = _build_common_params(address_params, service_key)
+    items: list[dict] = []
+    total_count: int | None = None
+    page_no = 1
+
+    while page_no <= EXCLUSIVE_USE_MAX_PAGES:
+        params = {
+            **base_params,
+            "numOfRows": EXCLUSIVE_USE_PAGE_SIZE,
+            "pageNo": page_no,
+        }
+
+        try:
+            response = await http_client.get(
+                EXCLUSIVE_USE_URL,
+                params=params,
+                timeout=BUILDING_LEDGER_TIMEOUT,
+            )
+            response.raise_for_status()
+            data = response.json()
+        except (httpx.HTTPError, ValueError):
+            logger.warning("전유공용면적 API 호출 실패: page=%s", page_no)
+            return []
+
+        body = (data.get("response") or {}).get("body") or {}
+        if total_count is None:
+            raw_total_count = body.get("totalCount")
+            try:
+                total_count = int(raw_total_count)
+            except (TypeError, ValueError):
+                logger.warning(
+                    "전유공용면적 API totalCount 파싱 실패: %s", raw_total_count
+                )
+                return []
+
+        page_items = _extract_items(data)
+        if not page_items:
+            break
+
+        items.extend(page_items)
+        if total_count <= len(items):
+            break
+
+        page_no += 1
+
+    if total_count is not None and total_count > len(items):
+        logger.warning(
+            "전유공용면적 API 페이지 수집 불완전: total=%s collected=%s",
+            total_count,
+            len(items),
+        )
+        return []
+
+    return items

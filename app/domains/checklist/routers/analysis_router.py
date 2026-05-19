@@ -50,7 +50,12 @@ from app.domains.checklist.services.reissue_service import (
 )
 from app.domains.checklist.services.report_service import get_registry_llm_readiness
 from app.models.analysis import File as FileModel
-from app.models.enums import DocumentTypeEnum, IssuanceTriggeredByEnum, TaskStatusEnum
+from app.models.enums import (
+    DocumentTypeEnum,
+    FileRoleEnum,
+    IssuanceTriggeredByEnum,
+    TaskStatusEnum,
+)
 from app.models.ocr import OcrTask
 
 router = APIRouter()
@@ -627,7 +632,7 @@ async def get_ledger_issue_status(
         and issuance_task.visible_to_user_at is not None
     ):
         file_record = await db.get(FileModel, issuance_task.file_id)
-        if file_record:
+        if file_record and file_record.file_role == FileRoleEnum.PRIMARY:
             file_url = generate_presigned_url(file_record.s3_url)
 
     return BaseResponse(

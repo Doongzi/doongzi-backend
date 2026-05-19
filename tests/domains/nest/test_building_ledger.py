@@ -1033,6 +1033,51 @@ class TestFetchExclusiveArea:
         assert result.dong_candidates == []
 
     @pytest.mark.asyncio
+    async def test_partial_page_failure_does_not_confirm_area(self):
+        """중간 페이지 실패 시 일부 row만으로 전용면적을 확정하지 않는다."""
+        first_page = _make_mock_http_response(
+            _wrap_exclusive_use_response(
+                [_make_exclusive_use_item(dong_nm="101동", ho_nm="1002", area=84.96)],
+                total_count=101,
+            )
+        )
+        client = MagicMock()
+        client.get = AsyncMock(
+            side_effect=[first_page, httpx.HTTPError("page 2 failed")]
+        )
+
+        result = await fetch_exclusive_area(
+            _DEFAULT_ADDR_PARAMS, client, "key", dong_nm=None, ho_nm="1002"
+        )
+        assert result.area is None
+        assert result.dong_candidates == []
+
+    @pytest.mark.asyncio
+    async def test_missing_total_count_does_not_confirm_area(self):
+        """totalCount를 알 수 없으면 첫 페이지만으로 전용면적을 확정하지 않는다."""
+        resp = _make_mock_http_response(
+            {
+                "response": {
+                    "header": {"resultCode": "00"},
+                    "body": {
+                        "items": {
+                            "item": _make_exclusive_use_item(
+                                dong_nm="101동", ho_nm="1002", area=84.96
+                            )
+                        }
+                    },
+                }
+            }
+        )
+        client = _make_mock_http_client(resp)
+
+        result = await fetch_exclusive_area(
+            _DEFAULT_ADDR_PARAMS, client, "key", dong_nm=None, ho_nm="1002"
+        )
+        assert result.area is None
+        assert result.dong_candidates == []
+
+    @pytest.mark.asyncio
     async def test_empty_response_returns_empty_result(self):
         """응답에 항목이 없으면 area=None, candidates=[]."""
         resp = _make_mock_http_response(
