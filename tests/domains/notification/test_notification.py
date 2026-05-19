@@ -79,8 +79,8 @@ def _make_execute_result(scalar_one=None, scalars_all=None, scalar_one_result=No
     return result
 
 
-def _mock_db_list(notifications: list, total: int):
-    """get_notifications용 DB mock — COUNT 쿼리 후 SELECT 쿼리 순서."""
+def _mock_db_list(notifications: list, total: int, issuance_tasks: list | None = None):
+    """get_notifications용 DB mock — COUNT, 알림 SELECT, 발급 작업 SELECT 순서."""
     mock_db = AsyncMock()
     call_count = 0
 
@@ -95,7 +95,9 @@ def _mock_db_list(notifications: list, total: int):
         # SELECT 쿼리
         r = MagicMock()
         scalars = MagicMock()
-        scalars.all.return_value = notifications
+        scalars.all.return_value = (
+            notifications if call_count == 2 else (issuance_tasks or [])
+        )
         r.scalars.return_value = scalars
         return r
 
