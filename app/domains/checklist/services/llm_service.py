@@ -303,37 +303,51 @@ _NUMERIC_DATE_RE = re.compile(
 _SEPARATE_REGISTRATION_EXISTS_RE = re.compile(r"별도\s*등기\s*있\s*음")
 _SEPARATE_REGISTRATION_CANCEL_RE = re.compile(r"별도\s*등기\s*말\s*소")
 
+# 말소 행에서 "N번" 또는 "제N번" 형태의 대상 순위번호를 추출
+_CANCEL_REF_RE = re.compile(r"(?:제\s*)?(\d+(?:-\d+)?)\s*번")
+
+_GABGU = frozenset({"갑구(소유권에 관한 사항)"})
+_EULGU = frozenset({"을구(소유권 이외의 권리에 관한 사항)"})
+_GABGU_EULGU = _GABGU | _EULGU
+
 # creates: 새 권리를 만드는 등기 (이전·변경은 기존 권리 수정이므로 제외)
 # cancels: 기존 권리를 소멸시키는 등기
+# sections: 이 권리가 등장하는 섹션만 스캔 — 공동담보목록·표제부 참조 문구 오탐 방지
 _RIGHT_EVENT_SPECS: tuple[dict, ...] = (
     {
         "path": ("집정보", "소유권침해내역", "가압류"),
+        "sections": _GABGU,
         "creates": (r"가압류",),
         "cancels": (r"가압류.*(말소|해제|취하|취소)",),
     },
     {
         "path": ("집정보", "소유권침해내역", "압류"),
+        "sections": _GABGU,
         "creates": (r"(?<!가)압류", r"공매공고"),
         "cancels": (r"(?<!가)압류.*(말소|해제|취하|취소)", r"공매공고.*(말소|취소)"),
     },
     {
         "path": ("집정보", "소유권침해내역", "가등기"),
+        "sections": _GABGU,
         "creates": (r"가등기",),
         "cancels": (r"가등기.*(말소|해제|취하|취소)",),
     },
     {
         "path": ("집정보", "소유권침해내역", "환매특약"),
+        "sections": _GABGU,
         "creates": (r"환매특약",),
         "cancels": (r"환매특약.*(말소|해제|소멸|취소)",),
     },
     {
         "path": ("집정보", "소유권침해내역", "가처분"),
+        "sections": _GABGU,
         # "가처분등기의 촉탁으로 인하여" 같은 소유권 이전 사유 문구에서 오탐 방지
         "creates": (r"(?<!\w)가처분(?!\w)",),
         "cancels": (r"가처분.*(말소|해제|취하|취소)",),
     },
     {
         "path": ("집정보", "소유권침해내역", "질권"),
+        "sections": _EULGU,
         # "질권설정등기" 형태(별도등기 참조 문구)에서 오탐 방지
         "creates": (
             r"(?<!\w)질권설정(?!\w)",
@@ -343,12 +357,14 @@ _RIGHT_EVENT_SPECS: tuple[dict, ...] = (
     },
     {
         "path": ("집정보", "소유권외권리사항", "근저당권"),
+        "sections": _EULGU,
         # 이전·변경은 기존 근저당의 수정이므로 creates에서 제외
         "creates": (r"근저당권설정",),
         "cancels": (r"근저당권.*(말소|해제|소멸|취소)",),
     },
     {
         "path": ("집정보", "소유권외권리사항", "신탁등기"),
+        "sections": _GABGU_EULGU,
         # 신탁이 단독 행으로 등장할 때만 등기 생성으로 인식:
         # "무궁화신탁"(회사명), "신탁원부", "갑구 N번 신탁 등기"(별도등기 참조) 등 오탐 방지
         "creates": (r"(?:^|\n)신탁\s*(?:\n|$)",),
@@ -356,26 +372,31 @@ _RIGHT_EVENT_SPECS: tuple[dict, ...] = (
     },
     {
         "path": ("집정보", "소유권외권리사항", "전세권"),
+        "sections": _EULGU,
         "creates": (r"전세권설정",),
         "cancels": (r"전세권.*(말소|해제|소멸|취소)",),
     },
     {
         "path": ("집정보", "소유권외권리사항", "지상권"),
+        "sections": _EULGU,
         "creates": (r"(?<!구분)지상권설정",),
         "cancels": (r"(?<!구분)지상권.*(말소|해제|소멸|취소)",),
     },
     {
         "path": ("집정보", "소유권외권리사항", "구분지상권"),
+        "sections": _EULGU,
         "creates": (r"구분지상권설정",),
         "cancels": (r"구분지상권.*(말소|해제|소멸|취소)",),
     },
     {
         "path": ("집정보", "소유권외권리사항", "지역권"),
+        "sections": _EULGU,
         "creates": (r"지역권설정",),
         "cancels": (r"지역권.*(말소|해제|소멸|취소)",),
     },
     {
         "path": ("집정보", "경매공매내역"),
+        "sections": _GABGU,
         "creates": (r"임의경매개시결정", r"강제경매개시결정", r"공매공고"),
         # "임의경매로 인한 매각"은 소유권이전·근저당 말소 등의 등기원인으로도 쓰이므로 제외.
         # 경매개시결정이 완료되면 해당 행이 row_status=canceled로 처리되어 이미 history에 반영됨.
@@ -386,6 +407,7 @@ _RIGHT_EVENT_SPECS: tuple[dict, ...] = (
     },
     {
         "path": ("보증금관련분쟁이력", "임차권등기명령"),
+        "sections": _EULGU,
         "creates": (r"임차권등기명령", r"임차권등기", r"주택임차권"),
         "cancels": (
             r"임차권등기.*(말소|해제|취하|취소)",
@@ -396,7 +418,8 @@ _RIGHT_EVENT_SPECS: tuple[dict, ...] = (
 
 
 def _matches_any(text: str, patterns: tuple[str, ...]) -> bool:
-    return any(re.search(p, text) for p in patterns)
+    # DOTALL: OCR 텍스트에 개행이 섞여 있어도 .* 가 줄을 넘어 매칭되도록 함
+    return any(re.search(p, text, re.DOTALL) for p in patterns)
 
 
 def _extract_first_date(text: str) -> str | None:
@@ -422,46 +445,72 @@ def _join_row_texts(row: dict, key: str) -> str:
     return "\n".join(texts)
 
 
-def _iter_rows(ocr_json: dict):
+def _iter_rows(ocr_json: dict, target_sections: frozenset[str] | None = None):
     for section in ocr_json.get("sections", []):
+        if target_sections is not None:
+            name = section.get("section", {}).get("name", "")
+            if name not in target_sections:
+                continue
         yield from section.get("rows", [])
+
+
+def _get_row_seq_no(row: dict) -> str | None:
+    """압축된 row에서 순위번호 값을 반환합니다. 없으면 None."""
+    cell = row.get("data", {}).get("순위번호", {})
+    if not isinstance(cell, dict):
+        return None
+    raw = (cell.get("현재유효") or cell.get("말소내용") or "").strip()
+    token = raw.split()[0] if raw else ""
+    return token if token else None
 
 
 def _detect_right_event_state(ocr_json: dict, spec: dict) -> dict[str, int]:
     """
     rows 배열을 등기 시간순(위→아래)으로 순회하며 권리의 현재 건수와 과거 이력 건수를 산출합니다.
 
-    - 현재유효 텍스트에서 creates 패턴 → active_count +1 (새 권리 발생)
-    - 현재유효 텍스트에서 cancels 패턴 → active_count -1, history +1 (앞선 권리 소멸)
-    - 말소내용 텍스트에서 creates 패턴 → history +1 (이미 말소된 과거 권리)
-    cancels를 먼저 체크해 "가압류말소" 같은 텍스트가 creates로 오산정되는 것을 방지합니다.
+    순위번호 단위로 개별 권리를 추적합니다.
+    - 말소내용에 creates 패턴 → 해당 순위번호를 history로 등록
+    - 현재유효에 creates 패턴 → 해당 순위번호를 active로 등록
+    - 현재유효에 cancels 패턴 → "N번 XXX말소" 텍스트에서 N을 파싱해
+      해당 순위번호만 history로 전환 (다른 active 권리에 영향 없음)
+
+    섹션 필터(spec["sections"])로 갑구/을구만 스캔해
+    공동담보목록·표제부 참조 문구에 의한 오탐을 방지합니다.
     """
-    active_count = 0
-    history_count = 0
     creates_patterns = spec["creates"]
     cancel_patterns = spec["cancels"]
+    target_sections = spec.get("sections")
 
-    for row in _iter_rows(ocr_json):
+    # 순위번호 → sentinel (현재 유효한 권리만 보관)
+    rights: dict[str, None] = {}
+    history_count = 0
+    _anon = 0  # 순위번호 없는 행을 위한 익명 키 카운터
+
+    for row in _iter_rows(ocr_json, target_sections):
+        if row.get("row_status") == "canceled":
+            continue  # 찍찍 그어진 행은 이미 말소됨 — 텍스트 분석 불필요
+
         active_text = _join_row_texts(row, "현재유효")
-        canceled_text = _join_row_texts(row, "말소내용")
+        seq_no = _get_row_seq_no(row)
 
         if _matches_any(active_text, cancel_patterns):
-            if active_count > 0:
-                active_count -= 1
-                history_count += 1
-            # active_count=0이면 해당 권리는 canceled_text에서 이미 history로 집계됨
-        elif _matches_any(active_text, creates_patterns):
-            active_count += 1
-
-        # partial 행에서 현재유효가 이미 creates 패턴에 매칭됐으면
-        # 말소내용은 같은 등기가 줄 그어진 것이므로 별도 이벤트로 카운팅하지 않음
-        active_matched_create = not _matches_any(
-            active_text, cancel_patterns
-        ) and _matches_any(active_text, creates_patterns)
-        if not active_matched_create and _matches_any(canceled_text, creates_patterns):
+            # "N번 XXX말소" 행 — 해당 순위번호 권리만 제거
+            m = _CANCEL_REF_RE.search(active_text)
+            if m:
+                rights.pop(m.group(1), None)
+            else:
+                # 순위번호 없는 말소: 가장 최근 active를 fallback으로 제거
+                for k in reversed(list(rights)):
+                    del rights[k]
+                    break
             history_count += 1
+        elif _matches_any(active_text, creates_patterns):
+            key = seq_no if seq_no else f"_a{_anon}"
+            rights[key] = None
+            if not seq_no:
+                _anon += 1
 
-    return {"active_count": active_count, "history_count": history_count}
+    return {"active_count": len(rights), "history_count": history_count}
 
 
 def _get_nested_dict(
@@ -487,50 +536,52 @@ def _correct_right_item_to_history(item: dict[str, Any], history_count: int) -> 
         history = {"건수": 0, "내역": []}
         item["말소이력"] = history
 
-    history_entries = (
+    history_entries = list(
         history.get("내역") if isinstance(history.get("내역"), list) else []
     )
 
-    # 말소이력.내역이 비어 있는데 현재 내역에 뭔가 있으면 옮겨줌
-    if current_entries and not history_entries:
-        history_entries = current_entries
+    # 현재 내역 항목을 말소이력에 병합 (중복 제거)
+    if current_entries:
+        existing_fps = {
+            "|".join(f"{k}={v}" for k, v in sorted(e.items()))
+            for e in history_entries
+            if isinstance(e, dict)
+        }
+        for entry in current_entries:
+            if not isinstance(entry, dict):
+                continue
+            fp = "|".join(f"{k}={v}" for k, v in sorted(entry.items()))
+            if fp not in existing_fps:
+                history_entries.append(entry)
+                existing_fps.add(fp)
 
     item["건수"] = 0
     item["내역"] = []
     history["내역"] = history_entries
-    # LLM의 건수 주장(history.get("건수"))은 신뢰하지 않고, OCR 분석값과 실제 내역 수 중 큰 값으로 설정
-    history["건수"] = max(history_count, len(history_entries))
+    history["건수"] = len(history_entries)
 
 
 def _detect_separate_registration_state(ocr_json: dict) -> dict[str, Any] | None:
     """
-    rows를 시간순으로 순회해 별도등기의 현재 유효 여부를 결정합니다.
+    표제부(대지권의 표시) 섹션의 active 행만 순회해 별도등기 유효 여부를 결정합니다.
 
-    - 현재유효에 "별도등기 있음" → currently_exists = True
-    - 현재유효에 "별도등기말소" → currently_exists = False (후속 행이 앞선 행 무효화)
-    - 말소내용에서 발견된 기재는 과거 이력으로만 처리
-
-    관련 기재가 전혀 없으면 None을 반환합니다.
+    - active 행에 "별도등기 있음" → exists = True
+    - active 행에 "별도등기말소" → exists = False (이후 행이 앞선 기재를 해소)
+    - canceled 행은 스킵 (이미 말소된 내용)
+    관련 기재가 없으면 None 반환.
     """
+    _PYOJEBB = frozenset({"표제부(대지권의 표시)"})
     has_evidence = False
     currently_exists = False
     saw_cancel = False
     cancel_date: str | None = None
-    history_count = 0
 
-    for row in _iter_rows(ocr_json):
+    for row in _iter_rows(ocr_json, _PYOJEBB):
+        if row.get("row_status") == "canceled":
+            continue
+
         active_text = _join_row_texts(row, "현재유효")
-        canceled_text = _join_row_texts(row, "말소내용")
 
-        if _SEPARATE_REGISTRATION_EXISTS_RE.search(canceled_text):
-            has_evidence = True
-            history_count += 1
-
-        if _SEPARATE_REGISTRATION_CANCEL_RE.search(canceled_text):
-            has_evidence = True
-            history_count += 1
-
-        # 현재유효에서 말소 먼저 체크 (순서 중요)
         if _SEPARATE_REGISTRATION_CANCEL_RE.search(active_text):
             has_evidence = True
             currently_exists = False
@@ -551,16 +602,66 @@ def _detect_separate_registration_state(ocr_json: dict) -> dict[str, Any] | None
             "note": "현재 유효한 별도등기 있음 기재가 확인됨. 토지 등기부 별도 확인 필요.",
         }
 
-    if saw_cancel:
-        note = (
-            f"과거 별도등기가 있었으나 {cancel_date} 말소됨"
-            if cancel_date
-            else "과거 별도등기가 있었으나 현재 유효한 별도등기말소 기재가 확인됨"
-        )
-    else:
-        note = "과거 별도등기 있음 기재가 말소된 행에서 확인됨"
-
+    note = (
+        f"과거 별도등기가 있었으나 {cancel_date} 말소됨"
+        if saw_cancel and cancel_date
+        else "과거 별도등기가 있었으나 현재 유효한 별도등기말소 기재가 확인됨"
+        if saw_cancel
+        else "별도등기 관련 기재가 확인됨"
+    )
     return {"exists": False, "note": note}
+
+
+def _recalculate_summary(output_report: dict[str, Any]) -> None:
+    """
+    권리 항목 보정 후 종합평가(선순위채권합계·위험등급·계약판단)를 재계산합니다.
+    설명·한줄요약은 자연어라 재생성하지 않습니다.
+    """
+    summary = output_report.get("종합평가")
+    if not isinstance(summary, dict):
+        return
+
+    def _count(path: tuple[str, ...]) -> int:
+        item = _get_nested_dict(output_report, path)
+        return int(item.get("건수", 0) or 0) if item else 0
+
+    # 선순위채권합계 재계산
+    total, has_amount = 0, False
+    for path, key in (
+        (("집정보", "소유권외권리사항", "근저당권"), "채권최고액"),
+        (("집정보", "소유권외권리사항", "전세권"), "전세금액"),
+        (("보증금관련분쟁이력", "임차권등기명령"), "보증금"),
+    ):
+        item = _get_nested_dict(output_report, path)
+        if item:
+            for e in item.get("내역", []):
+                amt = e.get(key)
+                if isinstance(amt, (int, float)):
+                    total += amt
+                    has_amount = True
+    summary["선순위채권합계"] = total if has_amount else None
+
+    # 위험등급·계약판단 재계산 (프롬프트 룰 코드화)
+    has_auction = _count(("집정보", "경매공매내역")) > 0
+    has_seizure = _count(("집정보", "소유권침해내역", "압류")) > 0
+    has_provisional = _count(("집정보", "소유권침해내역", "가압류")) > 0
+    has_lien = _count(("보증금관련분쟁이력", "임차권등기명령")) > 0
+    has_mortgage = _count(("집정보", "소유권외권리사항", "근저당권")) > 0
+
+    if (has_auction and has_lien) or (has_auction and has_seizure and has_provisional):
+        risk, judgment = "매우위험", "계약 불가"
+    elif has_auction or has_seizure or has_provisional:
+        risk = "위험"
+        judgment = "계약 불가" if has_lien else "계약 보류"
+    elif has_lien:
+        risk, judgment = "위험", "계약 불가"
+    elif has_mortgage:
+        risk, judgment = "주의", "주의 후 계약"
+    else:
+        risk, judgment = "안전", "계약 가능"
+
+    summary["위험등급"] = risk
+    summary["계약판단"] = judgment
 
 
 def _apply_registry_state_overrides(
@@ -568,11 +669,12 @@ def _apply_registry_state_overrides(
     ocr_json: dict,
 ) -> None:
     """
-    LLM 응답을 저장 전에 OCR 시간순 분석 결과로 보정합니다.
+    LLM 응답을 저장 전에 OCR 분석 결과로 보정합니다.
 
-    보정 조건: OCR 분석에서 active_count=0이고 history_count>0인 항목만 처리합니다.
-    현재 유효한 권리가 OCR상 하나라도 있으면 LLM 판단을 존중합니다.
+    보정 조건: active_count=0이고 history_count>0인 항목만 처리합니다.
+    보정이 발생한 경우 종합평가도 재계산합니다.
     """
+    any_corrected = False
     for spec in _RIGHT_EVENT_SPECS:
         state = _detect_right_event_state(ocr_json, spec)
         if state["active_count"] > 0 or state["history_count"] == 0:
@@ -583,6 +685,10 @@ def _apply_registry_state_overrides(
             continue
 
         _correct_right_item_to_history(item, state["history_count"])
+        any_corrected = True
+
+    if any_corrected:
+        _recalculate_summary(output_report)
 
     sep = _detect_separate_registration_state(ocr_json)
     if sep is None:
@@ -683,7 +789,9 @@ _SECTION_DESCRIPTION = """
 
 [을구 - 소유권 이외의 권리에 관한 사항]
   • 등기목적별 처리:
-      - 근저당권설정 → 채권최고액, 채무자, 근저당권자, 공동담보목록번호 파싱
+      - 근저당권설정 → 채권최고액, 채무자, 근저당권자 파싱
+          ※ "권리자 및 기타사항"에 "공동담보목록 제○호" 기재가 있으면 공동담보목록 섹션에서
+            해당 목록번호의 행들을 찾아 근저당권 내역의 공동담보 필드에 채우세요.
       - 근저당권이전 → 채권자 변경. 현재 채권자 갱신
       - 근저당권변경 → 채권최고액·채무자 변경. 금액 재파싱
       - 전세권설정 → 전세금액, 전세권자 파싱 (선순위 채권 합산)
@@ -696,14 +804,20 @@ _SECTION_DESCRIPTION = """
   • active 행만 선순위 채권 합산. canceled 행은 제외
 
 [공동담보목록]
-  • 동일 근저당에 묶인 여러 부동산 목록
-  • row_status "partial": 일련번호 말소 + 변경소멸 이력 존재
-      - 변경소멸에 "임의경매로 인한 매각" → 해당 물건 경매 매각됨
-      - 다른 물건 매각 시 남은 물건의 담보 부담 증가
+  • 동일 근저당에 묶인 여러 부동산 목록. 목록번호(예: 제2021-84호)로 을구 근저당권설정 행과 연결됨
+  • 각 행: 일련번호 / 부동산에 관한 권리의 표시(소재지) / 관할등기소명 / 순위번호 / 기타사항/생성원인 / 기타사항/변경소멸
+  • row_status "partial": 일련번호 셀이 말소(취소선) + 변경소멸 컬럼에 변경 이유 기재
+      - 변경소멸 값: "해지" / "일부포기" / "임의경매로 인한 매각" 등
+      - "임의경매로 인한 매각" → 해당 부동산 경매 매각됨. 남은 부동산의 담보 부담 증가 가능
+  • 분석 대상 부동산 여부: 소재지가 현재 분석 중인 부동산 주소와 일치하면 분석대상여부=true
+  • 해당 목록번호를 참조하는 근저당권 내역의 공동담보 필드에 embed하세요
 
 [매매목록]
-  • 공유지분 매매 시 거래 대상 부동산 목록과 거래가액
-  • 이 섹션이 존재하면 공유지분 거래임을 의미
+  • 공유지분 매매 시 거래 대상 부동산 목록. 목록번호(예: 제2021-612호)로 갑구 소유권이전 행과 연결됨
+  • 각 행: 일련번호 / 부동산의 표시(소재지) / 거래가액
+  • 이 섹션이 존재하면 소유권이전이 공유지분 일괄 거래였음을 의미
+  • 분석 대상 부동산 여부: 소재지가 현재 분석 중인 부동산 주소와 일치하면 분석대상여부=true
+  • 해당 목록번호를 참조하는 갑구 소유권이전과 연결되므로 집주인정보의 매매목록 필드에 embed하세요
 """
 
 _JUDGMENT_CRITERIA = """
@@ -771,6 +885,20 @@ _JUDGMENT_CRITERIA = """
   - 근저당권 채권최고액 + 전세권 전세금액 + 임차권등기 보증금의 합산 금액(원화 정수)을 반환하세요.
   - 말소된 항목은 제외하세요. 산출 불가 시 null.
 
+[공동담보목록 해석 기준]
+근저당권 내역에 공동담보 정보가 있는 경우, 종합평가.설명에 아래 기준으로 포함하세요.
+  - 공동담보는 동일한 근저당권이 이 부동산 외 다른 부동산도 함께 담보로 잡고 있다는 의미입니다.
+  - 분석대상포함=true이면: "이 근저당권은 공동담보(여러 부동산을 함께 담보로 묶은 형태)로, 다른 부동산 N건과 함께 묶여 있어요. 선순위 담보권의 범위 확인이 필요해요." 형태로 안내하세요.
+  - 분석대상포함=false이면: 분석 대상 외 부동산의 담보이므로 언급을 생략하거나 참고 수준으로 짧게 안내하세요.
+  - 공동담보 내역의 부동산개수가 많을수록 채권자가 다른 물건에서 먼저 변제받을 수 있어 보수적으로 판단하세요.
+
+[매매목록 해석 기준]
+집주인정보에 매매목록 정보가 있는 경우, 종합평가.설명에 아래 기준으로 포함하세요.
+  - 매매목록은 소유권 이전 당시 이 부동산이 다른 부동산과 함께 거래된 이력을 나타내는 보조 정보입니다.
+  - 근저당권이나 압류처럼 보증금 회수 위험을 직접 의미하지 않으므로, 위험 신호로 강조하지 마세요.
+  - 분석대상포함=true이면: "이 부동산은 소유권 이전 당시 다른 부동산과 함께 매매된 이력이 있어요. 소유권 이전 배경을 확인하는 보조 정보이며, 보증금 회수 위험에 직접 영향을 주지는 않아요." 형태로 짧게 안내하세요.
+  - 분석대상포함=false이면: 언급 생략.
+
 출력 규칙:
   - 입력 OCR에 명시적으로 존재하지 않는 값은 추정하지 말고 null로 반환하세요.
   - 없는 항목은 빈 배열([]) 또는 null로 채우고 생략하지 마세요.
@@ -782,14 +910,13 @@ _JUDGMENT_CRITERIA = """
 """
 
 _SCHEMA_UNIFIED = """
-아래 JSON 구조로 반환하세요. 날짜는 "YYYY-MM-DD", 금액은 원화 정수. OCR에 없는 값은 null.
-유형별 해당 없는 필드는 null, 해당 없는 내역 배열은 빈 배열([])로 반환하세요.
+아래 JSON을 그대로 복사한 뒤, 각 필드에 OCR에서 추출한 값을 채워 반환하세요.
+필드 키와 구조는 절대 변경하지 마세요. 날짜는 "YYYY-MM-DD", 금액은 원화 정수. OCR에 없는 값은 null.
 
-각 항목은 다음 구조를 따릅니다:
-  - 건수: 현재 유효한(말소되지 않은) 항목 수
-  - 내역: 현재 유효한 항목 목록. 건수가 0이면 반드시 빈 배열 [] 반환 (null 채운 객체 포함 금지)
-  - 말소이력: 과거에 존재했다가 말소된 항목. 건수가 0이면 반드시 빈 배열 [] 반환 (null 채운 객체 포함 금지)
-  - 설명: 이 항목이 무엇인지 설명하는 고정 텍스트. 스키마에 미리 작성된 값을 그대로 반환하세요.
+각 항목의 규칙:
+  - 건수: 현재 유효한(말소되지 않은) 항목 수를 정수로 채우세요.
+  - 내역/말소이력.내역: 항목이 있으면 아래 [내역 항목 구조]에 정의된 형식으로 채우세요. 항목이 없으면 [] 그대로 두세요.
+  - 설명: 스키마에 미리 작성된 값을 그대로 반환하세요. 절대 수정하지 마세요.
 
 {
   "등기부유형": null,
@@ -821,14 +948,22 @@ _SCHEMA_UNIFIED = """
     "취득원인": null,
     "취득일자": null,
     "주소": null,
-    "공유자목록": []
+    "공유자목록": [],
+    "매매목록": {
+      "목록번호": null,
+      "등기목적": null,
+      "등기원인": null,
+      "부동산개수": null,
+      "분석대상포함": null,
+      "내역": []
+    }
   },
 
   "보증금관련분쟁이력": {
     "임차권등기명령": {
       "건수": 0,
-      "내역": [{ "등기일자": null, "보증금": null, "임차인": null }],
-      "말소이력": { "건수": 0, "내역": [{ "등기일자": null, "보증금": null, "임차인": null }] },
+      "내역": [],
+      "말소이력": { "건수": 0, "내역": [] },
       "설명": "임차권등기명령은 임대차 계약이 끝났는데도 집주인이 보증금을 돌려주지 않아 세입자가 법원에 신청한 조치예요. 이 기록이 있으면 집주인이 이전에 보증금을 제때 돌려주지 않은 이력이 있다는 의미예요."
     }
   },
@@ -837,83 +972,83 @@ _SCHEMA_UNIFIED = """
     "소유권침해내역": {
       "가압류": {
         "건수": 0,
-        "내역": [{ "등기일자": null, "청구금액": null, "채권자": null }],
-        "말소이력": { "건수": 0, "내역": [{ "등기일자": null, "청구금액": null, "채권자": null }] },
+        "내역": [],
+        "말소이력": { "건수": 0, "내역": [] },
         "설명": "가압류는 채권자가 집주인의 재산을 미리 묶어두는 법적 조치예요. 집주인이 빚을 갚지 않으면 이 집이 경매에 넘어갈 수 있고, 보증금보다 가압류 채권이 먼저 처리될 수 있어요."
       },
       "압류": {
         "건수": 0,
-        "내역": [{ "등기일자": null, "처분청": null }],
-        "말소이력": { "건수": 0, "내역": [{ "등기일자": null, "처분청": null }] },
+        "내역": [],
+        "말소이력": { "건수": 0, "내역": [] },
         "설명": "압류는 세금이나 공과금을 납부하지 않아 국가·지자체가 집주인의 재산을 강제로 처분할 수 있도록 묶어두는 조치예요. 압류된 집은 공매로 넘어갈 수 있어요."
       },
       "가등기": {
         "건수": 0,
-        "내역": [{ "등기일자": null, "가등기유형": null }],
-        "말소이력": { "건수": 0, "내역": [{ "등기일자": null, "가등기유형": null }] },
+        "내역": [],
+        "말소이력": { "건수": 0, "내역": [] },
         "설명": "가등기는 집을 팔거나 담보로 잡으려 할 때 그 가능성을 미리 알리는 표시예요. 가등기가 있으면 나중에 소유권이 바뀔 수 있어요."
       },
       "환매특약": {
         "건수": 0,
-        "내역": [{ "등기일자": null }],
-        "말소이력": { "건수": 0, "내역": [{ "등기일자": null }] },
+        "내역": [],
+        "말소이력": { "건수": 0, "내역": [] },
         "설명": "환매특약은 집주인이 일정 기간 안에 집을 다시 살 수 있는 권리예요. 환매특약이 있으면 소유권이 되돌아갈 수 있어요."
       },
       "가처분": {
         "건수": 0,
-        "내역": [{ "등기일자": null, "신청인": null }],
-        "말소이력": { "건수": 0, "내역": [{ "등기일자": null, "신청인": null }] },
+        "내역": [],
+        "말소이력": { "건수": 0, "내역": [] },
         "설명": "가처분은 법원이 집주인이 집을 마음대로 팔거나 대출을 받지 못하도록 임시로 막는 조치예요."
       },
       "질권": {
         "건수": 0,
-        "내역": [{ "등기일자": null, "채권자": null, "채권최고액": null }],
-        "말소이력": { "건수": 0, "내역": [{ "등기일자": null, "채권자": null, "채권최고액": null }] },
+        "내역": [],
+        "말소이력": { "건수": 0, "내역": [] },
         "설명": "질권은 전세권 위에 설정하는 저당권이에요. 전세권자와 실질적인 채권자가 다를 수 있어요."
       }
     },
     "소유권외권리사항": {
       "근저당권": {
         "건수": 0,
-        "내역": [{ "등기일자": null, "채권최고액": null, "채권자": null, "채무자": null }],
-        "말소이력": { "건수": 0, "내역": [{ "등기일자": null, "채권최고액": null, "채권자": null }] },
+        "내역": [],
+        "말소이력": { "건수": 0, "내역": [] },
         "설명": "근저당권은 집을 담보로 빌린 대출이에요. 집주인이 대출을 갚지 못하면 이 집이 경매에 넘어갈 수 있고, 근저당 채권이 보증금보다 먼저 배당돼요."
       },
       "신탁등기": {
         "건수": 0,
-        "내역": [{ "등기일자": null, "수탁자명": null, "신탁원부번호": null }],
-        "말소이력": { "건수": 0, "내역": [{ "등기일자": null, "수탁자명": null }] },
+        "내역": [],
+        "말소이력": { "건수": 0, "내역": [] },
         "설명": "신탁등기가 걸린 집은 실제 집주인이 아닌 신탁회사가 관리해요. 계약 권한이 누구에게 있는지, 임대가 허용되는지 반드시 확인이 필요해요."
       },
       "전세권": {
         "건수": 0,
-        "내역": [{ "등기일자": null, "전세금액": null, "전세권자": null }],
-        "말소이력": { "건수": 0, "내역": [{ "등기일자": null, "전세금액": null, "전세권자": null }] },
+        "내역": [],
+        "말소이력": { "건수": 0, "내역": [] },
         "설명": "전세권은 세입자가 법적 보호를 받으며 집을 안정적으로 거주할 수 있는 권리예요. 선순위 전세권이 있으면 보증금 보호가 약해질 수 있어요."
       },
       "지상권": {
         "건수": 0,
-        "내역": [{ "등기일자": null, "지상권자": null }],
-        "말소이력": { "건수": 0, "내역": [{ "등기일자": null, "지상권자": null }] },
+        "내역": [],
+        "말소이력": { "건수": 0, "내역": [] },
         "설명": "지상권은 다른 사람이 이 토지 위에 건물을 짓거나 사용할 수 있는 권리예요. 지상권이 설정되어 있으면 토지 활용에 제한이 생겨요."
       },
       "구분지상권": {
         "건수": 0,
-        "내역": [{ "등기일자": null, "지상권자": null, "범위": null }],
-        "말소이력": { "건수": 0, "내역": [{ "등기일자": null, "지상권자": null }] },
+        "내역": [],
+        "말소이력": { "건수": 0, "내역": [] },
         "설명": "구분지상권은 지하나 공중의 특정 범위에 대한 이용권이에요. 재건축·개발 시 제한이 될 수 있어요."
       },
       "지역권": {
         "건수": 0,
-        "내역": [{ "등기일자": null, "요역지": null }],
-        "말소이력": { "건수": 0, "내역": [{ "등기일자": null, "요역지": null }] },
+        "내역": [],
+        "말소이력": { "건수": 0, "내역": [] },
         "설명": "지역권은 다른 토지 소유자가 통행·수도 등 목적으로 이 토지를 이용할 수 있는 권리예요."
       }
     },
     "경매공매내역": {
       "건수": 0,
-      "내역": [{ "등기일자": null, "경매유형": null, "채권자": null, "법원": null, "사건번호": null }],
-      "말소이력": { "건수": 0, "내역": [{ "등기일자": null, "경매유형": null, "채권자": null }] },
+      "내역": [],
+      "말소이력": { "건수": 0, "내역": [] },
       "설명": "경매는 집주인이 빚을 갚지 못해 법원이 강제로 집을 파는 절차예요. 공매는 세금 미납으로 국가가 처분하는 절차예요. 경매·공매가 진행 중이면 보증금을 돌려받기 매우 어려울 수 있어요."
     }
   },
@@ -926,6 +1061,76 @@ _SCHEMA_UNIFIED = """
     "선순위채권합계": null
   }
 }
+
+[내역 항목 구조]
+내역/말소이력.내역 배열에 항목을 추가할 때는 아래 필드 구조를 정확히 따르세요.
+
+집주인정보.공유자목록[]:
+  { "소유자명": null, "주민번호_앞자리": null, "지분": null, "주소": null }
+
+집주인정보.매매목록.내역[]:
+  { "일련번호": null, "소재지": null, "분석대상여부": null }
+
+임차권등기명령.내역[] / 말소이력.내역[]:
+  { "등기일자": null, "보증금": null, "임차인": null }
+
+가압류.내역[] / 말소이력.내역[]:
+  { "등기일자": null, "청구금액": null, "채권자": null }
+
+압류.내역[] / 말소이력.내역[]:
+  { "등기일자": null, "처분청": null }
+
+가등기.내역[] / 말소이력.내역[]:
+  { "등기일자": null, "가등기유형": null }
+
+환매특약.내역[] / 말소이력.내역[]:
+  { "등기일자": null }
+
+가처분.내역[] / 말소이력.내역[]:
+  { "등기일자": null, "신청인": null }
+
+질권.내역[] / 말소이력.내역[]:
+  { "등기일자": null, "채권자": null, "채권최고액": null }
+
+근저당권.내역[]:
+  {
+    "등기일자": null, "채권최고액": null, "채권자": null, "채무자": null,
+    "공동담보": {
+      "목록번호": null, "권리종류": null, "부동산개수": null, "분析대상포함": null,
+      "내역": [{ "일련번호": null, "소재지": null, "분析대상여부": null, "변경소멸": null }]
+    }
+  }
+  ※ 공동담보가 없으면 "공동담보": null
+
+근저당권.말소이력.내역[]:
+  { "등기일자": null, "채권최고액": null, "채권자": null }
+
+신탁등기.내역[]:
+  { "등기일자": null, "수탁자명": null, "신탁원부번호": null }
+
+신탁등기.말소이력.내역[]:
+  { "등기일자": null, "수탁자명": null }
+
+전세권.내역[] / 말소이력.내역[]:
+  { "등기일자": null, "전세금액": null, "전세권자": null }
+
+지상권.내역[] / 말소이력.내역[]:
+  { "등기일자": null, "지상권자": null }
+
+구분지상권.내역[]:
+  { "등기일자": null, "지상권자": null, "범위": null }
+
+구분지상권.말소이력.내역[]:
+  { "등기일자": null, "지상권자": null }
+
+지역권.내역[] / 말소이력.내역[]:
+  { "등기일자": null, "요역지": null }
+
+경매공매내역.내역[]:
+  { "등기일자": null, "경매유형": null, "채권자": null, "법원": null, "사건번호": null }
+
+경매공매내역.말소이력.내역[]:
+  { "등기일자": null, "경매유형": null, "채권자": null }
 """
 
 _TYPE_CONTEXT = {
