@@ -38,6 +38,7 @@ from app.models.enums import (
 )
 from app.models.issuance import IssuanceTask
 from app.models.nest import Nest
+from app.domains.checklist.services.ledger_parse_service import request_ledger_parse
 from app.domains.checklist.services.ocr_service import request_ocr
 
 logger = logging.getLogger("checklist.manual_upload.service")
@@ -318,12 +319,21 @@ async def complete_manual_upload(
         file_record.id,
     )
 
-    try:
-        await request_ocr(db, nest_id, file_record.id, user_id)
-    except Exception:
-        logger.exception(
-            "OCR dispatch after manual upload failed: file_id=%s", file_record.id
-        )
+    if doc_type == DocumentTypeEnum.REGISTRY:
+        try:
+            await request_ocr(db, nest_id, file_record.id, user_id)
+        except Exception:
+            logger.exception(
+                "OCR dispatch after manual upload failed: file_id=%s", file_record.id
+            )
+    elif doc_type == DocumentTypeEnum.LEDGER:
+        try:
+            await request_ledger_parse(db, nest_id, file_record.id, user_id)
+        except Exception:
+            logger.exception(
+                "Ledger parse dispatch after manual upload failed: file_id=%s",
+                file_record.id,
+            )
 
     return issuance_task
 
