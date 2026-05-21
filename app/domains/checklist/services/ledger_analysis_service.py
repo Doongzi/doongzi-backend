@@ -206,6 +206,23 @@ def _build_rule_report(
     return output_report, summary
 
 
+def _with_rule_signals(
+    payload: object,
+    risks: list[dict[str, Any]],
+    status: str,
+) -> object:
+    if not isinstance(payload, dict):
+        return payload
+
+    updated = dict(payload)
+    existing_signals = updated.get("signals")
+    signals = dict(existing_signals) if isinstance(existing_signals, dict) else {}
+    signals["status"] = status
+    signals["risks"] = risks
+    updated["signals"] = signals
+    return updated
+
+
 async def _mark_ledger_analysis_success(
     db: AsyncSession,
     *,
@@ -327,6 +344,11 @@ async def analyze_ledger(
         raise LedgerAnalysisNotReadyException()
 
     output_report, summary = _build_rule_report(file, payload)
+    file.ocr_text = _with_rule_signals(
+        file.ocr_text,
+        output_report["risks"],
+        summary["status"],
+    )
     report = LLMReport(
         nest_id=nest_id,
         file_id=file.id,
