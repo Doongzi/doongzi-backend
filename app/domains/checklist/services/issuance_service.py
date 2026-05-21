@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.celery_app import celery_app
 from app.core.exceptions import InternalServerErrorException
 from app.domains.checklist.exceptions import (
+    ActiveRegistryIssuanceExistsException,
     IssuanceTaskNotFoundException,
     OcrTaskNotFoundException,
 )
@@ -16,8 +17,10 @@ from app.models.ocr import OcrTask
 from app.domains.nest.exceptions import NestNotFoundException, NestPermissionException
 from app.models.enums import (
     DocumentTypeEnum,
+    FileRoleEnum,
     IssuanceErrorCodeEnum,
     IssuanceTriggeredByEnum,
+    RegistryChangeStatusEnum,
     TaskStatusEnum,
 )
 from app.models.issuance import IssuanceTask
@@ -108,15 +111,16 @@ async def _get_latest_document_file(
         - 발급 task의 file_id 연결이 누락된 과거 데이터 보정에 사용합니다.
         - 사용자가 건축물대장 발급을 요청했을 때 기존 파일이 있으면 새 발급을 dispatch하지 않고 파일을 채택합니다.
     """
+    conditions = [
+        File.nest_id == nest_id,
+        File.document_type == doc_type,
+        File.s3_url.is_not(None),
+    ]
+    if doc_type == DocumentTypeEnum.LEDGER:
+        conditions.append(File.file_role == FileRoleEnum.PRIMARY)
+
     result = await db.execute(
-        select(File)
-        .where(
-            File.nest_id == nest_id,
-            File.document_type == doc_type,
-            File.s3_url.is_not(None),
-        )
-        .order_by(File.created_at.desc())
-        .limit(1)
+        select(File).where(*conditions).order_by(File.created_at.desc()).limit(1)
     )
     return result.scalar_one_or_none()
 
@@ -241,21 +245,56 @@ async def request_issuance(
         .where(
             IssuanceTask.nest_id == nest_id,
             IssuanceTask.document_type == doc_type,
-            IssuanceTask.status.in_(
-                (TaskStatusEnum.PROCESSING, TaskStatusEnum.PENDING)
+            (
+                IssuanceTask.status.in_(
+                    (TaskStatusEnum.PROCESSING, TaskStatusEnum.PENDING)
+                )
+                | (
+                    (IssuanceTask.status == TaskStatusEnum.SUCCESS)
+                    & IssuanceTask.source_status_id.is_not(None)
+                    & (IssuanceTask.change_status == RegistryChangeStatusEnum.PENDING)
+                )
             ),
         )
         .order_by(
             case(
                 (IssuanceTask.status == TaskStatusEnum.PROCESSING, 0),
-                else_=1,
+                (IssuanceTask.status == TaskStatusEnum.PENDING, 1),
+                else_=2,
             ),
             IssuanceTask.created_at.desc(),
         )
-        .limit(1)
     )
-    active_task = active_task_result.scalar_one_or_none()
+    active_task = None
+    for candidate in active_task_result.scalars().all():
+        if (
+            candidate.status == TaskStatusEnum.SUCCESS
+            and candidate.source_status_id is not None
+            and candidate.change_status == RegistryChangeStatusEnum.PENDING
+            and candidate.file_id is not None
+        ):
+            latest_ocr_task = await db.scalar(
+                select(OcrTask)
+                .where(OcrTask.file_id == candidate.file_id)
+                .order_by(OcrTask.created_at.desc())
+                .limit(1)
+            )
+            if (
+                latest_ocr_task is not None
+                and latest_ocr_task.status == TaskStatusEnum.FAILED
+            ):
+                continue
+        active_task = candidate
+        break
+
     if active_task is not None:
+        if (
+            doc_type == DocumentTypeEnum.REGISTRY
+            and active_task.source_status_id is not None
+            and active_task.change_status is not None
+        ):
+            raise ActiveRegistryIssuanceExistsException()
+
         if active_task.status == TaskStatusEnum.PROCESSING:
             if _mark_visible_to_user(
                 active_task,

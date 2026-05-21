@@ -2,6 +2,7 @@ import uuid
 
 from app.core.exceptions import BadRequestException, NotFoundException
 from app.core.exceptions import (
+    ConflictException,
     InternalServerErrorException,
     TooManyRequestsException,
 )
@@ -18,6 +19,26 @@ class IssuanceTaskNotFoundException(NotFoundException):
     """대상 발급 작업을 찾을 수 없는 경우 발생합니다."""
 
     def __init__(self, detail: str = "발급 작업을 찾을 수 없습니다."):
+        super().__init__(detail=detail)
+
+
+class ActiveRegistryIssuanceExistsException(ConflictException):
+    """같은 둥지에 진행 중인 등기부등본 발급 작업이 있는 경우 발생합니다."""
+
+    def __init__(
+        self,
+        detail: str = "진행 중인 등기부등본 발급 작업이 있습니다. 잠시 후 다시 시도해 주세요.",
+    ):
+        super().__init__(detail=detail)
+
+
+class RegistryReissueNotReadyException(BadRequestException):
+    """등기부등본 재발급 진입 조건을 만족하지 못한 경우 발생합니다."""
+
+    def __init__(
+        self,
+        detail: str = "등기부등본 재발급을 시작할 수 없습니다.",
+    ):
         super().__init__(detail=detail)
 
 

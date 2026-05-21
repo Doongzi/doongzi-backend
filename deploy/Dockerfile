@@ -52,4 +52,4 @@ COPY --chown=appuser:appuser . .
 # 6. 실행
 USER appuser
 # uv나 python 명령어가 아니라, 가상환경 내의 uvicorn 바이너리를 직접 실행
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
+CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--forwarded-allow-ips=*"]

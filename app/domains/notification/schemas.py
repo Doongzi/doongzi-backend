@@ -3,7 +3,25 @@ from datetime import datetime
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from app.models.enums import NotificationReferenceTypeEnum
+from app.models.enums import (
+    DocumentTypeEnum,
+    IssuanceErrorCodeEnum,
+    NotificationReferenceTypeEnum,
+    RegistryChangeStatusEnum,
+    TaskStatusEnum,
+)
+
+
+class NotificationIssuanceData(BaseModel):
+    """알림이 참조하는 발급 작업의 요약 정보."""
+
+    task_id: uuid.UUID
+    document_type: DocumentTypeEnum
+    status: TaskStatusEnum
+    error_code: IssuanceErrorCodeEnum | None
+    source_status_id: uuid.UUID | None
+    source_item_key: str | None
+    change_status: RegistryChangeStatusEnum | None
 
 
 class NotificationData(BaseModel):
@@ -20,6 +38,7 @@ class NotificationData(BaseModel):
     message: str
     is_read: bool
     created_at: datetime
+    issuance: NotificationIssuanceData | None = None
 
 
 class NotificationListData(BaseModel):

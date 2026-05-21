@@ -87,6 +87,21 @@ def _auth_headers(user_id) -> dict:
     return {"Authorization": f"Bearer {token}"}
 
 
+def _mock_s3_settings() -> MagicMock:
+    mock_settings = MagicMock()
+    mock_settings.S3_BUCKET_NAME = "test-bucket"
+    mock_settings.AWS_REGION = "ap-northeast-2"
+    return mock_settings
+
+
+def _profile_s3_key(user_id: uuid.UUID, filename: str = "abc.jpeg") -> str:
+    return f"profile/{user_id}/{filename}"
+
+
+def _profile_url(s3_key: str) -> str:
+    return f"https://test-bucket.s3.ap-northeast-2.amazonaws.com/{s3_key}"
+
+
 # ---------------------------------------------------------------------------
 # 닉네임 변경 — 성공
 # ---------------------------------------------------------------------------
@@ -569,16 +584,112 @@ async def test_update_profile_image_success(client: AsyncClient) -> None:
     db_override, mock_db = _db_override(user)
     app.dependency_overrides[get_db] = db_override
 
-    new_url = "https://test-bucket.s3.ap-northeast-2.amazonaws.com/profile/abc.jpg"
-    response = await client.patch(
-        "/api/v1/users/me/profile-image",
-        headers=_auth_headers(user.id),
-        json={"profile_url": new_url, "s3_key": "profile/abc.jpg"},
-    )
+    s3_key = _profile_s3_key(user.id)
+    new_url = _profile_url(s3_key)
+
+    with (
+        patch(
+            "app.domains.user.service.get_settings", return_value=_mock_s3_settings()
+        ),
+        patch(
+            "app.domains.user.service.head_object",
+            return_value={"ContentLength": 1024, "ContentType": "image/jpeg"},
+        ),
+        patch(
+            "app.domains.user.service.get_object_range",
+            return_value=b"\xff\xd8\xff\xe0",
+        ),
+    ):
+        response = await client.patch(
+            "/api/v1/users/me/profile-image",
+            headers=_auth_headers(user.id),
+            json={"profile_url": new_url, "s3_key": s3_key},
+        )
 
     assert response.status_code == status.HTTP_200_OK
     assert user.profile_url == new_url
     mock_db.commit.assert_called_once()
+
+
+@pytest.mark.asyncio
+async def test_update_profile_image_rejects_path_mismatch(
+    client: AsyncClient,
+) -> None:
+    user = _FakeUser()
+    db_override, mock_db = _db_override(user)
+    app.dependency_overrides[get_db] = db_override
+
+    other_user_id = uuid.uuid4()
+    s3_key = _profile_s3_key(other_user_id)
+    response = await client.patch(
+        "/api/v1/users/me/profile-image",
+        headers=_auth_headers(user.id),
+        json={"profile_url": _profile_url(s3_key), "s3_key": s3_key},
+    )
+
+    assert response.status_code == status.HTTP_400_BAD_REQUEST
+    mock_db.commit.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_update_profile_image_rejects_wrong_content_type_and_deletes_upload(
+    client: AsyncClient,
+) -> None:
+    user = _FakeUser()
+    db_override, mock_db = _db_override(user)
+    app.dependency_overrides[get_db] = db_override
+    s3_key = _profile_s3_key(user.id)
+
+    with (
+        patch(
+            "app.domains.user.service.get_settings", return_value=_mock_s3_settings()
+        ),
+        patch(
+            "app.domains.user.service.head_object",
+            return_value={"ContentLength": 1024, "ContentType": "text/html"},
+        ),
+        patch("app.domains.user.service.delete_object") as mock_delete,
+    ):
+        response = await client.patch(
+            "/api/v1/users/me/profile-image",
+            headers=_auth_headers(user.id),
+            json={"profile_url": _profile_url(s3_key), "s3_key": s3_key},
+        )
+
+    assert response.status_code == status.HTTP_400_BAD_REQUEST
+    mock_delete.assert_called_once_with(s3_key)
+    mock_db.commit.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_update_profile_image_rejects_invalid_magic_bytes_and_deletes_upload(
+    client: AsyncClient,
+) -> None:
+    user = _FakeUser()
+    db_override, mock_db = _db_override(user)
+    app.dependency_overrides[get_db] = db_override
+    s3_key = _profile_s3_key(user.id, "abc.png")
+
+    with (
+        patch(
+            "app.domains.user.service.get_settings", return_value=_mock_s3_settings()
+        ),
+        patch(
+            "app.domains.user.service.head_object",
+            return_value={"ContentLength": 1024, "ContentType": "image/png"},
+        ),
+        patch("app.domains.user.service.get_object_range", return_value=b"not-png"),
+        patch("app.domains.user.service.delete_object") as mock_delete,
+    ):
+        response = await client.patch(
+            "/api/v1/users/me/profile-image",
+            headers=_auth_headers(user.id),
+            json={"profile_url": _profile_url(s3_key), "s3_key": s3_key},
+        )
+
+    assert response.status_code == status.HTTP_400_BAD_REQUEST
+    mock_delete.assert_called_once_with(s3_key)
+    mock_db.commit.assert_not_called()
 
 
 # ---------------------------------------------------------------------------
