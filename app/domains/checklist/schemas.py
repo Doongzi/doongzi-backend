@@ -281,7 +281,7 @@ class LedgerAnalysisReadinessData(BaseModel):
     file_id: uuid.UUID | None = Field(
         default=None, description="최신 PRIMARY LEDGER 파일 ID (없으면 null)"
     )
-    parse_status: Literal["PENDING", "READY", "FAILED"] | None = Field(
+    parse_status: Literal["PENDING", "PROCESSING", "READY", "FAILED"] | None = Field(
         default=None, description="건축물대장 파싱 상태"
     )
     parse_error_code: str | None = Field(

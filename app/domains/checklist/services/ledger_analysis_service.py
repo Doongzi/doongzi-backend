@@ -299,7 +299,7 @@ async def get_ledger_analysis_readiness(
             reason="PARSE_FAILED",
         )
 
-    if parse_status == "PENDING":
+    if parse_status in ("PENDING", "PROCESSING"):
         return LedgerAnalysisReadinessData(
             **base,
             can_analyze=False,

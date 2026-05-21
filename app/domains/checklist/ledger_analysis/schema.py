@@ -4,7 +4,7 @@ from typing import Any, Literal
 LEDGER_SCHEMA_VERSION = "building_ledger.v1"
 MASKED_TEXT = "[MASKED]"
 
-ParseStatus = Literal["PENDING", "READY", "FAILED"]
+ParseStatus = Literal["PENDING", "PROCESSING", "READY", "FAILED"]
 
 
 def get_parse_status(payload: object) -> ParseStatus | None:
@@ -14,7 +14,7 @@ def get_parse_status(payload: object) -> ParseStatus | None:
     if not isinstance(parse_quality, dict):
         return None
     status = parse_quality.get("status")
-    if status in ("PENDING", "READY", "FAILED"):
+    if status in ("PENDING", "PROCESSING", "READY", "FAILED"):
         return status
     return None
 
