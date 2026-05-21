@@ -12,6 +12,7 @@ from app.domains.checklist.ledger_analysis.schema import (
     get_parse_status,
     get_parse_warnings,
     is_ready_building_ledger_payload,
+    mask_sensitive_text,
 )
 from app.domains.checklist.ledger_analysis.normalizer import (
     normalize_building_ledger_payload,
@@ -26,7 +27,7 @@ from app.models.enums import ChecklistStatusEnum, DocumentTypeEnum, FileRoleEnum
 from app.models.nest import Nest
 
 logger = logging.getLogger("checklist.ledger_analysis.service")
-LEDGER_RULE_ENGINE_MODEL = "rule-engine:building_ledger.v1"
+LEDGER_RULE_ENGINE_MODEL = "rule-based"
 
 
 async def _ensure_nest_owner(
@@ -89,7 +90,7 @@ def _to_llm_report_data(report: LLMReport) -> LLMReportData:
 
 
 def _overall_status(items: list[dict[str, Any]]) -> str:
-    statuses = {item.get("status") for item in items}
+    statuses = {item.get("severity") for item in items}
     if "DANGER" in statuses:
         return "DANGER"
     if "CAUTION" in statuses:
@@ -99,28 +100,108 @@ def _overall_status(items: list[dict[str, Any]]) -> str:
     return "SAFE"
 
 
+def _summary_text(status: str) -> tuple[str, str]:
+    if status == "DANGER":
+        return (
+            "위험 신호가 발견되었습니다.",
+            "계약 전 반드시 건축물대장 원문과 임대 권한을 추가 확인해야 합니다.",
+        )
+    if status == "CAUTION":
+        return (
+            "확인이 필요한 항목이 있습니다.",
+            "계약 대상, 용도, 소유자 또는 변동 이력에서 추가 확인 항목이 발견되었습니다.",
+        )
+    if status == "UNKNOWN":
+        return (
+            "확인하지 못한 항목이 있습니다.",
+            "PDF에서 일부 정보를 안정적으로 추출하지 못해 원문 확인이 필요합니다.",
+        )
+    return (
+        "뚜렷한 위험 신호가 발견되지 않았습니다.",
+        "건축물대장 기준의 주요 자동 점검 항목에서 위험 신호가 확인되지 않았습니다.",
+    )
+
+
+def _primary_findings(risks: list[dict[str, Any]]) -> list[str]:
+    return [
+        risk["title"]
+        for risk in risks
+        if risk.get("severity") in ("DANGER", "CAUTION")
+    ][:5]
+
+
+def _sanitize_for_report(value: Any) -> Any:
+    if isinstance(value, str):
+        return mask_sensitive_text(value)
+    if isinstance(value, list):
+        return [_sanitize_for_report(item) for item in value]
+    if isinstance(value, dict):
+        return {key: _sanitize_for_report(item) for key, item in value.items()}
+    return value
+
+
+def _unique_evidence_refs(risks: list[dict[str, Any]]) -> list[str]:
+    refs: list[str] = []
+    for risk in risks:
+        for ref in risk.get("evidence_refs", []):
+            if isinstance(ref, str) and ref not in refs:
+                refs.append(ref)
+    return refs
+
+
+def _build_evidence(
+    file: File,
+    risks: list[dict[str, Any]],
+    snippets: list[Any],
+) -> dict[str, Any]:
+    evidence_refs = _unique_evidence_refs(risks)
+    evidence_snippets = [
+        {
+            "ref": "raw.pages[].text",
+            "label": "건축물대장 원문 일부",
+            "text": snippet,
+        }
+        for snippet in snippets
+        if isinstance(snippet, str) and snippet.strip()
+    ]
+    return {
+        "source_file_id": str(file.id),
+        "evidence_refs": evidence_refs,
+        "evidence_snippets": evidence_snippets,
+    }
+
+
 def _build_rule_report(
     file: File,
     payload: dict[str, Any],
 ) -> tuple[dict[str, Any], dict[str, Any]]:
-    rule_items = evaluate_rules(payload)
+    risks = evaluate_rules(payload)
+    status = _overall_status(risks)
+    title, message = _summary_text(status)
     summary = {
-        "overall_status": _overall_status(rule_items),
-        "danger_count": sum(1 for item in rule_items if item.get("status") == "DANGER"),
-        "caution_count": sum(1 for item in rule_items if item.get("status") == "CAUTION"),
-        "unknown_count": sum(1 for item in rule_items if item.get("status") == "UNKNOWN"),
+        "status": status,
+        "title": title,
+        "message": message,
+        "primary_findings": _primary_findings(risks),
     }
+    document = payload.get("document") if isinstance(payload.get("document"), dict) else {}
     output_report = {
-        "schema_version": "ledger_report.v1",
-        "source_schema_version": payload.get("schema_version"),
-        "file": {
-            "file_id": str(file.id),
+        "document_info": {
+            "document_type": "건축물대장",
             "ledger_type": file.ledger_type.value if file.ledger_type else None,
+            "detected_ledger_type": document.get("detected_ledger_type"),
+            "analysis_basis": "pdfplumber",
+            "rule_based": True,
+            "llm_used": False,
         },
         "summary": summary,
-        "risk_items": rule_items,
-        "evidence_snippets": payload.get("evidence_snippets", []),
-        "parse_warnings": get_parse_warnings(payload),
+        "facts": _sanitize_for_report(payload.get("facts", {})),
+        "risks": risks,
+        "evidence": _build_evidence(
+            file,
+            risks,
+            payload.get("evidence_snippets", []),
+        ),
     }
     return output_report, summary
 
