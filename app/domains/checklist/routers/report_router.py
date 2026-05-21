@@ -9,7 +9,9 @@ from app.db.session import get_db
 from app.domains.checklist.exceptions import LLMReportNotFoundException
 from app.domains.checklist.schemas import LLMReportData
 from app.domains.checklist.services.report_service import (
+    get_latest_ledger_report,
     get_latest_registry_llm_report,
+    get_ledger_report,
     get_registry_llm_report,
 )
 
@@ -86,6 +88,46 @@ async def get_registry_llm_report_endpoint(
         - 특정 리포트 단건을 조회합니다. report의 nest_id가 경로의 nestId와 일치해야 합니다.
     """
     report = await get_registry_llm_report(
+        db=db,
+        nest_id=nestId,
+        report_id=reportId,
+        user_id=user_id,
+    )
+    if report is None:
+        raise LLMReportNotFoundException()
+    return BaseResponse(data=report)
+
+
+@router.get(
+    "/ledger/latest",
+    response_model=BaseResponse[LLMReportData | None],
+    status_code=status.HTTP_200_OK,
+)
+async def get_latest_ledger_report_endpoint(
+    nestId: uuid.UUID,
+    db: AsyncSession = Depends(get_db),
+    user_id: uuid.UUID = Depends(get_current_user_uuid),
+) -> BaseResponse[LLMReportData | None]:
+    report = await get_latest_ledger_report(
+        db=db,
+        nest_id=nestId,
+        user_id=user_id,
+    )
+    return BaseResponse(data=report)
+
+
+@router.get(
+    "/ledger/{reportId}",
+    response_model=BaseResponse[LLMReportData],
+    status_code=status.HTTP_200_OK,
+)
+async def get_ledger_report_endpoint(
+    nestId: uuid.UUID,
+    reportId: uuid.UUID,
+    db: AsyncSession = Depends(get_db),
+    user_id: uuid.UUID = Depends(get_current_user_uuid),
+) -> BaseResponse[LLMReportData]:
+    report = await get_ledger_report(
         db=db,
         nest_id=nestId,
         report_id=reportId,

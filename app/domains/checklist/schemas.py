@@ -199,6 +199,19 @@ class RegistryLlmAnalyzeRequest(BaseModel):
     source_status_id: uuid.UUID | None = None
 
 
+class LedgerAnalysisRequest(BaseModel):
+    """
+    건축물대장 분석 요청 스키마입니다.
+
+    Description:
+        - source_status_id가 있으면 분석 완료 후 BUILDING_ANALYZE 체크리스트 항목을 완료 처리합니다.
+        - 현재 구현은 rule-only이며 use_llm=true는 향후 LLM 보조 설명 확장용 예약 필드입니다.
+    """
+
+    source_status_id: uuid.UUID | None = None
+    use_llm: bool = False
+
+
 class RegistryLlmReadinessData(BaseModel):
     """
     등기부등본 LLM 분석 가능 상태 응답 스키마입니다.

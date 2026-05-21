@@ -16,6 +16,7 @@ from app.domains.checklist.schemas import (
     IssuanceData,
     IssuanceStatusData,
     LLMReportData,
+    LedgerAnalysisRequest,
     LedgerAnalysisReadinessData,
     ManualUploadCompleteData,
     ManualUploadCompleteRequest,
@@ -36,6 +37,7 @@ from app.domains.checklist.services.issuance_service import (
     request_issuance,
 )
 from app.domains.checklist.services.ledger_analysis_service import (
+    analyze_ledger,
     get_ledger_analysis_readiness,
 )
 from app.domains.checklist.services.llm_service import analyze_registry_with_llm
@@ -617,6 +619,31 @@ async def get_ledger_analysis_readiness_endpoint(
         user_id=user_id,
     )
     return BaseResponse(data=readiness)
+
+
+@router.post(
+    "/ledger",
+    response_model=BaseResponse[LLMReportData],
+    status_code=status.HTTP_201_CREATED,
+)
+async def analyze_ledger_endpoint(
+    nestId: uuid.UUID,
+    body: LedgerAnalysisRequest | None = Body(default=None),
+    db: AsyncSession = Depends(get_db),
+    user_id: uuid.UUID = Depends(get_current_user_uuid),
+) -> BaseResponse[LLMReportData]:
+    report = await analyze_ledger(
+        db=db,
+        nest_id=nestId,
+        user_id=user_id,
+        source_status_id=body.source_status_id if body else None,
+        use_llm=body.use_llm if body else False,
+    )
+    return BaseResponse(
+        status=status.HTTP_201_CREATED,
+        message="Created",
+        data=report,
+    )
 
 
 @router.get(
