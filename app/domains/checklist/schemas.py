@@ -253,6 +253,55 @@ class RegistryLlmReadinessData(BaseModel):
     )
 
 
+class LedgerAnalysisReadinessData(BaseModel):
+    """
+    건축물대장 분석 가능 상태 응답 스키마입니다.
+
+    Description:
+        - GET /nests/{nestId}/analysis/ledger/readiness 응답에 사용합니다.
+        - 최신 PRIMARY LEDGER 파일과 pdfplumber 파싱 상태, 최신 리포트 존재 여부를 함께 제공합니다.
+    """
+
+    has_file: bool = Field(
+        ..., description="해당 둥지에 분석 가능한 PRIMARY LEDGER 파일이 존재하는지 여부"
+    )
+    file_id: uuid.UUID | None = Field(
+        default=None, description="최신 PRIMARY LEDGER 파일 ID (없으면 null)"
+    )
+    parse_status: Literal["PENDING", "READY", "FAILED"] | None = Field(
+        default=None, description="건축물대장 파싱 상태"
+    )
+    parse_error_code: str | None = Field(
+        default=None, description="파싱 실패 시 에러 코드"
+    )
+    parse_warnings: list[str] = Field(
+        default_factory=list, description="파싱 경고 코드 목록"
+    )
+    can_analyze: bool = Field(
+        ..., description="건축물대장 분석을 새로 트리거할 수 있는지 여부"
+    )
+    reason: Literal[
+        "READY",
+        "NO_FILE",
+        "NO_PARSED_TEXT",
+        "PARSE_PENDING",
+        "PARSE_FAILED",
+    ] = Field(
+        ...,
+        description=(
+            "현재 분석 가능 상태의 사유 코드. "
+            "READY=분석 가능, NO_FILE=파일 없음, NO_PARSED_TEXT=파싱 결과 없음, "
+            "PARSE_PENDING=파싱 진행 중, PARSE_FAILED=파싱 실패"
+        ),
+    )
+    latest_report_id: uuid.UUID | None = Field(
+        default=None, description="최신 건축물대장 분석 리포트 ID (없으면 null)"
+    )
+    latest_report_created_at: datetime | None = Field(
+        default=None, description="최신 건축물대장 분석 리포트 생성 시각 (없으면 null)"
+    )
+
+
 class ChecklistStatusData(BaseModel):
     """
     체크리스트 진행 상황 응답 스키마입니다.

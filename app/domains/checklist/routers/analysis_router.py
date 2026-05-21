@@ -16,6 +16,7 @@ from app.domains.checklist.schemas import (
     IssuanceData,
     IssuanceStatusData,
     LLMReportData,
+    LedgerAnalysisReadinessData,
     ManualUploadCompleteData,
     ManualUploadCompleteRequest,
     ManualUploadPresignData,
@@ -33,6 +34,9 @@ from app.domains.checklist.services.issuance_service import (
     get_issuance_status,
     get_ocr_status,
     request_issuance,
+)
+from app.domains.checklist.services.ledger_analysis_service import (
+    get_ledger_analysis_readiness,
 )
 from app.domains.checklist.services.llm_service import analyze_registry_with_llm
 from app.domains.checklist.services.manual_upload_service import (
@@ -577,6 +581,37 @@ async def get_registry_llm_readiness_endpoint(
         - 새 OCR 또는 LLM 분석 작업을 생성하지 않습니다.
     """
     readiness = await get_registry_llm_readiness(
+        db=db,
+        nest_id=nestId,
+        user_id=user_id,
+    )
+    return BaseResponse(data=readiness)
+
+
+@router.get(
+    "/ledger/readiness",
+    response_model=BaseResponse[LedgerAnalysisReadinessData],
+    status_code=status.HTTP_200_OK,
+)
+async def get_ledger_analysis_readiness_endpoint(
+    nestId: uuid.UUID,
+    db: AsyncSession = Depends(get_db),
+    user_id: uuid.UUID = Depends(get_current_user_uuid),
+) -> BaseResponse[LedgerAnalysisReadinessData]:
+    """
+    Input:
+        nestId (uuid.UUID): 분석 준비 상태를 확인할 둥지 ID
+        db (AsyncSession): 비동기 데이터베이스 세션
+        user_id (uuid.UUID): JWT access token에서 추출한 현재 사용자 ID
+
+    Output:
+        BaseResponse[LedgerAnalysisReadinessData]: 최신 PRIMARY LEDGER 파일과 파싱/리포트 상태
+
+    Description:
+        - 건축물대장 분석 가능 여부를 조회합니다.
+        - 새 발급, 파싱, 분석 작업을 생성하지 않습니다.
+    """
+    readiness = await get_ledger_analysis_readiness(
         db=db,
         nest_id=nestId,
         user_id=user_id,
