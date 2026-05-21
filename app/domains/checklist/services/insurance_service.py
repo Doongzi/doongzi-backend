@@ -199,9 +199,6 @@ async def analyze_insurance_eligibility(
             nest_id=nest_id,
             senior_claim_amount=senior_claim_amount,
         )
-    except (InsuranceCooldownException, InsuranceUserRateLimitException):
-        # cooldown/rate-limit 자체 예외는 그대로 전파 (cooldown 유지)
-        raise
     except Exception:
         await redis.delete(cooldown_key)
         raise

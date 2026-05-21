@@ -116,6 +116,11 @@ def _generate_risk_description(
 ) -> str:
     """위험 등급에 따른 설명 문구를 생성한다.
 
+    등급은 ERD 정의에 따라 보증금 단독 기준(gap_ratio)으로 산정되며,
+    선순위채권은 결합비율(참고 지표)에만 포함된다. 두 비율을 같은 문장에서
+    "X%로 [등급]"으로 묶으면 사용자가 결합비율을 등급 근거로 오인할 수 있어
+    두 지표를 분리해 표현한다.
+
     prior_lien_total: 등기부 OCR 근저당+임차권 + 다가구 선순위임차인(사용자 입력) 합계.
     """
     ratio_percent = risk_ratio * 100
@@ -130,16 +135,17 @@ def _generate_risk_description(
 
     desc = level_desc.get(risk_level, "알수없음")
 
+    base = (
+        f"보증금({_format_krw(deposit)})이 시세({_format_krw(estimated_price)})의 "
+        f"{deposit_ratio:.1f}%로 [{desc}] 수준입니다."
+    )
+
     if prior_lien_total > 0:
         return (
-            f"선순위채권({_format_krw(prior_lien_total)}) + 보증금({_format_krw(deposit)})이 "
-            f"시세({_format_krw(estimated_price)})의 {ratio_percent:.1f}%로 [{desc}] 수준입니다."
+            f"{base} 선순위채권({_format_krw(prior_lien_total)})을 포함한 결합비율은 "
+            f"{ratio_percent:.1f}%입니다(참고 지표)."
         )
-    else:
-        return (
-            f"보증금({_format_krw(deposit)})이 시세({_format_krw(estimated_price)})의 "
-            f"{deposit_ratio:.1f}%로 [{desc}] 수준입니다."
-        )
+    return base
 
 
 def _calculate_thresholds(
@@ -272,7 +278,7 @@ async def analyze_underwater_risk(
         await redis.delete(cooldown_key)
         raise RiskUserRateLimitException()
 
-    # 6 ~ 분석 본체. 외부 API/DB 실패 시 cooldown 을 해제하여 즉시 재시도 가능하게 함.
+    # 6. 분석 본체 호출. 외부 API/DB 실패 시 cooldown 을 해제하여 즉시 재시도 가능하게 함.
     try:
         return await _do_analysis(
             db=db,
@@ -309,7 +315,7 @@ async def _do_analysis(
     # 순환 참조 회피
     from app.domains.checklist.exceptions import PriceNotFoundException
 
-    # 6. 시세 조회 - Juso API로 주소 정규화 (PNU/법정동코드 등 채우기)
+    # 1. 시세 조회 - Juso API로 주소 정규화 (PNU/법정동코드 등 채우기)
     settings = get_settings()
     juso_client = JusoClient(
         http_client,
@@ -357,7 +363,7 @@ async def _do_analysis(
     price_source = price_result.source
     price_rank = price_result.rank
 
-    # 5. 등기부등본 OCR 데이터에서 선순위채권 추출 (근저당 + 임차권)
+    # 2. 등기부등본 OCR 데이터에서 선순위채권 추출 (근저당 + 임차권)
     file_stmt = (
         select(File)
         .where(File.nest_id == nest_id)
@@ -374,7 +380,7 @@ async def _do_analysis(
         "tenant_deposit_total", 0
     )
 
-    # 6. 위험도 계산
+    # 3. 위험도 계산
     # 선순위채권 = 등기부 OCR(근저당+임차권) + 다가구 선순위임차인(사용자 입력)
     deposit = nest.deposit
     senior_tenant = senior_claim_amount if senior_claim_amount is not None else 0
@@ -392,18 +398,18 @@ async def _do_analysis(
         else 0.0
     )
 
-    # 7. 위험 등급 판정 — ERD 정의에 따라 gap_ratio(%) 기반
+    # 4. 위험 등급 판정 — ERD 정의에 따라 gap_ratio(%) 기반
     risk_level = _calculate_risk_level(gap_ratio)
     risk_description = _generate_risk_description(
         risk_level, risk_ratio, deposit, estimated_price, prior_lien_total
     )
 
-    # 8. 선순위채권 미입력 시 역산 (다가구만, 사용자 입력 기준)
+    # 5. 선순위채권 미입력 시 역산 (다가구만, 사용자 입력 기준)
     threshold = None
     if is_dagagu and senior_claim_amount is None:
         threshold = _calculate_thresholds(estimated_price, deposit)
 
-    # 9. 최신 InsuranceReport 조회 → insurance_eligible/reasons 연동
+    # 6. 최신 InsuranceReport 조회 → insurance_eligible/reasons 연동
     warnings_list: list[str] = []
     insurance_eligible: bool | None = None
     insurance_ineligible_reasons: list[str] | None = None
@@ -423,7 +429,7 @@ async def _do_analysis(
                     r.get("message", "") for r in reasons_list if r.get("message")
                 ]
 
-    # 10. 결과 생성
+    # 7. 결과 생성
     inputs = RiskInputsData(
         deposit=deposit,
         exclusive_area=exclusive_area if exclusive_area > 0 else None,
@@ -441,7 +447,7 @@ async def _do_analysis(
         prior_lien_total,
     )
 
-    # 11. UnderwaterRiskReport 저장 (append-only)
+    # 8. UnderwaterRiskReport 저장 (append-only)
     await save_report(
         db,
         nest_id=nest_id,
