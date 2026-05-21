@@ -90,7 +90,9 @@ def evaluate_active_violation(payload: dict[str, Any]) -> dict[str, Any]:
 
 def evaluate_document_type(payload: dict[str, Any]) -> dict[str, Any]:
     document = _get_dict(payload, "document")
-    ledger_type = _first_text(document.get("detected_ledger_type"), document.get("ledger_type"))
+    ledger_type = _first_text(
+        document.get("detected_ledger_type"), document.get("ledger_type")
+    )
     requested_detail = _first_text(
         _get_value(payload, "facts.unit.requested_detail"),
         _get_value(payload, "source.nest_address_detail"),
@@ -111,7 +113,10 @@ def evaluate_document_type(payload: dict[str, Any]) -> dict[str, Any]:
             code="NOT_UNIT_LEDGER",
             severity="DANGER",
             message="호실 계약인데 전유부 건축물대장이 아닙니다.",
-            evidence_refs=["document.detected_ledger_type", "source.nest_address_detail"],
+            evidence_refs=[
+                "document.detected_ledger_type",
+                "source.nest_address_detail",
+            ],
             confidence="HIGH",
         )
     if ledger_type != "EXCLUSIVE":
@@ -431,7 +436,10 @@ def _is_mismatch(expected: str | None, actual: str | None) -> bool:
         return False
     expected_compact = _compact_text(expected or "")
     actual_compact = _compact_text(actual or "")
-    return expected_compact not in actual_compact and actual_compact not in expected_compact
+    return (
+        expected_compact not in actual_compact
+        and actual_compact not in expected_compact
+    )
 
 
 def _has_comparable_value(left: str | None, right: str | None) -> bool:

@@ -124,9 +124,7 @@ def _summary_text(status: str) -> tuple[str, str]:
 
 def _primary_findings(risks: list[dict[str, Any]]) -> list[str]:
     return [
-        risk["title"]
-        for risk in risks
-        if risk.get("severity") in ("DANGER", "CAUTION")
+        risk["title"] for risk in risks if risk.get("severity") in ("DANGER", "CAUTION")
     ][:5]
 
 
@@ -184,7 +182,9 @@ def _build_rule_report(
         "message": message,
         "primary_findings": _primary_findings(risks),
     }
-    document = payload.get("document") if isinstance(payload.get("document"), dict) else {}
+    document = (
+        payload.get("document") if isinstance(payload.get("document"), dict) else {}
+    )
     output_report = {
         "document_info": {
             "document_type": "건축물대장",
