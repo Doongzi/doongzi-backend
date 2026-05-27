@@ -1,13 +1,97 @@
 """보증보험 가입 가능 여부 판정 서비스.
 
 HUG 전세보증금반환보증 가입 요건을 기반으로 가입 가능 여부를 판정한다.
+진입점은 analyze_insurance_eligibility()이며, 저장된 결과 조회는
+get_latest_insurance_analysis()를 쓴다.
 
-주요 체크 항목:
-1. 전세보증금 한도 (수도권 7억 / 기타 5억)
-2. 담보인정비율 90% 이내
-3. 선순위채권 60% 이내
-4. 위반건축물 여부 (아파트 제외)
-5. 권리침해 (경매, 압류, 가압류, 가처분, 가등기)
+아래 임계값(보증금 한도·담보인정비율·선순위채권비율·위반건축물 면제)은 모두
+HUG 공식 요건이다. HUG 규정은 개정될 수 있으므로 변경 시 상수와 함께 갱신한다.
+
+══════════════════════════════════════════════════════════════════
+■ 판정 항목 (HUG 요건)
+══════════════════════════════════════════════════════════════════
+1. 전세보증금 한도 — 수도권 7억(DEPOSIT_LIMIT_METROPOLITAN) /
+   기타 5억(DEPOSIT_LIMIT_OTHER). 초과 시 사유 DEPOSIT_LIMIT_EXCEEDED.
+   수도권 판정: 주소가 서울/인천/경기로 시작하는지로 본다(_is_metropolitan).
+2. 담보인정비율 ≤ 90%(COLLATERAL_RATIO_LIMIT_PCT). 초과 시 COLLATERAL_RATIO_EXCEEDED.
+       collateral_ratio = (선순위채권 + 보증금) / 시세 × 100
+3. 선순위채권비율 ≤ 60%(PRIOR_LIEN_RATIO_LIMIT_PCT). 초과 시 MORTGAGE_EXCEEDED.
+       prior_lien_ratio = 선순위채권 / 시세 × 100
+4. 위반건축물 — is_violation_building이면 ILLEGAL_BUILDING. 단 아파트는 HUG
+   규정상 면제이므로 체크에서 제외한다.
+5. 권리침해 — 등기부 OCR에 경매/압류/가압류/가처분/가등기가 있으면 RIGHTS_INFRINGEMENT.
+
+2번(담보인정비율)과 3번(선순위채권비율)은 별개의 두 기준이다. 담보인정비율은
+'선순위채권 + 내 보증금'까지 합친 총 부담을, 선순위채권비율은 '내 보증금을 뺀
+선순위채권만'을 본다. 둘 다(시세가 있을 때만) 통과해야 한다.
+
+선순위채권 = 등기부 OCR 근저당 채권최고액(mortgage_total)
+           + 등기부 OCR 주택임차권 보증금(tenant_deposit_total, 임차권등기명령)
+           + 다가구 선순위임차인(senior_claim_amount, 사용자 입력)
+다가구 선순위임차인은 위 60% 비율 판정에는 합산하되, '존재 자체'는 미충족 사유가
+아니라 배당순위 리스크를 알리는 warnings로 분리한다(흐름 8-6).
+(senior_claim_amount를 다가구만 받는 이유는 can_service 참조: 다가구는 호별
+ 구분등기가 없어 선순위 임차인 보증금이 등기부에 드러나지 않기 때문.)
+
+══════════════════════════════════════════════════════════════════
+■ 최종 상태 판정 (우선순위: INELIGIBLE > PENDING > ELIGIBLE)
+══════════════════════════════════════════════════════════════════
+- INELIGIBLE (eligible=False): 미충족 사유(reasons)가 1개 이상.
+- PENDING    (eligible=None) : 미충족 사유는 없지만 검증을 끝내지 못한 '보류
+  사유'가 있을 때. 보류 사유(pending_reasons_count) 트리거:
+    · 시세 없음(estimated_price None)        → 2·3번 검증 불가
+    · 등기부 OCR 없음(has_ocr_data False)     → 권리관계 검증 불가
+    · 위반건축물 정보 없음(아파트 제외)        → 4번 검증 불가
+- ELIGIBLE   (eligible=True) : 사유도 보류도 없음.
+미충족 사유가 하나라도 확정되면 일부 정보가 빠져 있어도 INELIGIBLE이 PENDING보다
+우선한다(확정된 탈락은 추가 정보로 뒤집히지 않으므로). 8-6 다가구 선순위 안내는
+정보성 warnings이며 PENDING을 유발하지 않는다.
+
+══════════════════════════════════════════════════════════════════
+■ 처리 흐름
+══════════════════════════════════════════════════════════════════
+[analyze_insurance_eligibility]
+  · Nest 조회 + 소유자 권한 검증
+  · 같은 둥지 30분 쿨다운(Redis SET NX EX) + 유저당 1시간 10회 rate limit(INCR)
+  · _do_insurance_analysis 호출 — 예외 발생 시 쿨다운 해제(즉시 재시도 허용)
+[_do_insurance_analysis]
+  · 시세 조회(http_client 있을 때만). 주소 정규화(Juso)/시세 실패는 예외로 막지
+    않고 estimated_price=None으로 두어 PENDING으로 흐른다.
+    (http_client=None이면 시세 기반 2·3번 검증을 통째로 스킵)
+  · 등기부(REGISTRY) 최신 OCR 1건 파싱(parse_ocr_for_insurance)
+  · 선순위채권 합계 → (시세 있으면) 담보인정비율/선순위채권비율 계산
+  · 미충족 사유·경고·보류 카운트 수집 → 최종 상태 판정
+  · UnderwaterRiskReport 저장 — 단, 시세가 있을 때만(아래 ■ 한계 참조)
+
+rate limit/쿨다운의 1차 목적(보증보험): price 모듈의 외부 API 호출 자제.
+등기부등본에서 규칙 기반으로 권리·선순위를 추출하는 비용은 작지만, 시세 조회는
+외부 API(주소 정규화 + 시세)를 타기 때문이다. 따라서 30분 쿨다운/시간당 10회는
+사실상 "price 외부 호출을 얼마나 자주 허용할지"에 대한 가드다.
+(부차적으로 ① 대량·자동 요청 방지 ② 시세 변동이 느려 단기 재조회 실익이 적음.)
+
+══════════════════════════════════════════════════════════════════
+■ PENDING 처리 정책 — 저장하지 않고 '재조회 대신 재분석'을 유도 (의도된 설계)
+══════════════════════════════════════════════════════════════════
+일부 외부 항목(시세/OCR/위반정보)이 없어도 분석을 막지 않고 PENDING으로
+'수행 후 반환'한다. 가진 정보만으로 부분 결과(analysis/warnings)를 즉시 돌려
+주는 편이 낫고, 추가로 price 호출을 강제하지 않기 때문이다. 대신 PENDING은
+재조회되지 않게 두었다 — 누락 항목은 다음 시도 때 채워졌을 수 있어, 캐시된
+PENDING을 다시 보여 주기보다 '새로운 분석'을 하는 편이 정확하기 때문이다.
+
+코드로 구현된 방식(보증보험/깡통은 underwater_risk_report 한 테이블 공유,
+저장은 ERD상 가격 컬럼 NOT NULL이라 시세가 있을 때만 수행):
+  (a) 시세 없음 PENDING → save_report 가드(estimated_price not None)에 걸려 row
+      미저장. 시세가 없으면 재분석은 곧 price 외부 재호출을 의미하므로, (모든
+      분석 공통인) 30분 쿨다운이 즉시 재시도를 막아 외부 API 호출 빈도를 제한한다.
+  (b) 시세는 있으나 OCR/위반정보 부재 PENDING → row는 저장되지만
+      insurance_eligible=None이다. 읽기(get_latest_insurance_analysis)는
+      insurance_eligible IS NULL이면 None을 반환하므로 재조회로는 보이지 않는다.
+      이때 재분석을 해도 시세는 price 7일 캐시(CACHE_VALID_DAYS)에 적중해 외부
+      API를 다시 타지 않으므로, 새 분석으로 누락 항목만 채우면 된다.
+
+따라서 재조회(GET)는 두 경우 모두 None이고, 완전한 결과는 (쿨다운 경과 후)
+재분석으로 얻는 것이 설계 의도다. 부분 결과는 분석 직후 응답으로 전달된다.
+PENDING은 저장되지 않으므로 운영 가시성은 [INSURANCE_PENDING] 경고 로그가 유일하다.
 """
 
 from __future__ import annotations
