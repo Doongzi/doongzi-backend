@@ -615,7 +615,7 @@ def _detect_separate_registration_state(ocr_json: dict) -> dict[str, Any] | None
 def _recalculate_summary(output_report: dict[str, Any]) -> None:
     """
     권리 항목 보정 후 종합평가(선순위채권합계·위험등급·계약판단)를 재계산합니다.
-    설명·한줄요약은 자연어라 재생성하지 않습니다.
+    한줄요약·설명은 _regenerate_summary_narrative에서 LLM으로 별도 재생성합니다.
     """
     summary = output_report.get("종합평가")
     if not isinstance(summary, dict):
@@ -667,12 +667,13 @@ def _recalculate_summary(output_report: dict[str, Any]) -> None:
 def _apply_registry_state_overrides(
     output_report: dict[str, Any],
     ocr_json: dict,
-) -> None:
+) -> bool:
     """
     LLM 응답을 저장 전에 OCR 분석 결과로 보정합니다.
 
     보정 조건: active_count=0이고 history_count>0인 항목만 처리합니다.
     보정이 발생한 경우 종합평가도 재계산합니다.
+    반환값: 권리 항목 보정이 한 건이라도 발생했으면 True (한줄요약·설명 재생성 트리거용)
     """
     any_corrected = False
     for spec in _RIGHT_EVENT_SPECS:
@@ -692,7 +693,7 @@ def _apply_registry_state_overrides(
 
     sep = _detect_separate_registration_state(ocr_json)
     if sep is None:
-        return
+        return any_corrected
 
     prop = output_report.get("물건정보")
     if not isinstance(prop, dict):
@@ -701,6 +702,112 @@ def _apply_registry_state_overrides(
 
     prop["별도등기여부"] = sep["exists"]
     prop["별도등기비고"] = sep["note"]
+
+    return any_corrected
+
+
+# ────────────────────────────────────────────────────────────────
+# 보정 후 한줄요약·설명 재생성
+# ────────────────────────────────────────────────────────────────
+
+_ITEM_DISPLAY_NAMES: dict[tuple[str, ...], str] = {
+    ("집정보", "소유권침해내역", "가압류"): "가압류",
+    ("집정보", "소유권침해내역", "압류"): "압류",
+    ("집정보", "소유권침해내역", "가등기"): "가등기",
+    ("집정보", "소유권침해내역", "환매특약"): "환매특약",
+    ("집정보", "소유권침해내역", "가처분"): "가처분",
+    ("집정보", "소유권침해내역", "질권"): "질권",
+    ("집정보", "소유권외권리사항", "근저당권"): "근저당권",
+    ("집정보", "소유권외권리사항", "신탁등기"): "신탁등기",
+    ("집정보", "소유권외권리사항", "전세권"): "전세권",
+    ("집정보", "소유권외권리사항", "지상권"): "지상권",
+    ("집정보", "소유권외권리사항", "구분지상권"): "구분지상권",
+    ("집정보", "소유권외권리사항", "지역권"): "지역권",
+    ("집정보", "경매공매내역"): "경매·공매",
+    ("보증금관련분쟁이력", "임차권등기명령"): "임차권등기명령",
+}
+
+_NARRATIVE_DEVELOPER_PROMPT = """당신은 등기부등본 분석 결과를 바탕으로 종합평가 문구를 작성하는 어시스턴트입니다.
+
+[한줄요약 작성 기준]
+- 위험등급 + 가장 중요한 위험 1가지를 한 문장으로 요약하세요.
+- 위험 있음: "[위험 요소]이 있어 보증금 반환에 주의가 필요해요." 형태
+- 위험 없음: "현재 특별한 권리 침해 없이 비교적 안전한 상태예요." 형태
+
+[설명 작성 기준]
+- 부동산 지식이 없는 사회초년생도 이해할 수 있는 쉬운 말로 2~3문장 서술하세요.
+- 항목별 현황의 각 항목은 아래 케이스에 따라 서술하세요.
+  ① 건수=0, 말소이력건수=0 → 언급 불필요
+  ② 건수=0, 말소이력건수>0 → "현재는 [항목명]이 없지만, 과거에 N회 발생한 이력이 있어요. [주의사항]."
+  ③ 건수>0, 말소이력건수=0 → "[항목명]이 현재 N건 있어요. [위험 의미와 행동]."
+  ④ 건수>0, 말소이력건수>0 → "[항목명]이 현재 N건 있고, 과거에도 N회 이력이 있어요. [복합 위험]."
+- 위험이 없는 경우 어떤 점이 안전한지 근거를 들어 안심시켜주세요.
+- 전문 용어는 괄호로 풀어서 설명하세요.
+
+[출력 규칙]
+반드시 순수 JSON만 반환하세요. 마크다운 코드블록·설명 텍스트 없이 JSON만 출력하세요.
+{"한줄요약": null, "설명": null}"""
+
+
+def _build_narrative_snapshot(output_report: dict[str, Any]) -> dict[str, Any]:
+    summary = output_report.get("종합평가") or {}
+    items: dict[str, dict[str, int]] = {}
+    for path, display in _ITEM_DISPLAY_NAMES.items():
+        item = _get_nested_dict(output_report, path)
+        if item is None:
+            continue
+        count = int(item.get("건수", 0) or 0)
+        history = item.get("말소이력") or {}
+        history_count = int(history.get("건수", 0) or 0)
+        if count > 0 or history_count > 0:
+            items[display] = {"건수": count, "말소이력건수": history_count}
+    return {
+        "위험등급": summary.get("위험등급"),
+        "계약판단": summary.get("계약판단"),
+        "선순위채권합계": summary.get("선순위채권합계"),
+        "항목별_현황": items,
+    }
+
+
+async def _regenerate_summary_narrative(
+    output_report: dict[str, Any],
+    client: openai.AsyncOpenAI,
+    model: str,
+) -> None:
+    """
+    보정으로 인해 건수가 바뀐 경우, 종합평가의 한줄요약·설명을 LLM으로 재생성합니다.
+    실패 시 기존 LLM이 생성한 값을 그대로 유지합니다 (best-effort).
+    이 호출은 사용자 rate limit·cooldown을 소모하지 않습니다.
+    """
+    summary = output_report.get("종합평가")
+    if not isinstance(summary, dict):
+        return
+
+    snapshot = _build_narrative_snapshot(output_report)
+    user_prompt = f"""아래 등기부 분석 현황을 바탕으로 한줄요약과 설명을 재작성하세요.
+
+{json.dumps(snapshot, ensure_ascii=False, indent=2)}"""
+
+    try:
+        response = await client.chat.completions.create(
+            model=model,
+            messages=[
+                {"role": "developer", "content": _NARRATIVE_DEVELOPER_PROMPT},
+                {"role": "user", "content": user_prompt},
+            ],
+            response_format={"type": "json_object"},
+        )
+        result = json.loads(response.choices[0].message.content or "{}")
+    except (openai.APIError, json.JSONDecodeError) as e:
+        logger.warning("Summary narrative regeneration failed, keeping original: %s", e)
+        return
+
+    if result.get("한줄요약"):
+        summary["한줄요약"] = result["한줄요약"]
+    if result.get("설명"):
+        summary["설명"] = result["설명"]
+
+    logger.info("Summary narrative regenerated after state override")
 
 
 # ────────────────────────────────────────────────────────────────
@@ -1382,7 +1489,9 @@ async def analyze_registry_with_llm(
     except json.JSONDecodeError as e:
         logger.error("LLM response parse error: %s", e)
         raise LLMResponseParseException()
-    _apply_registry_state_overrides(output_report, compressed)
+    corrected = _apply_registry_state_overrides(output_report, compressed)
+    if corrected:
+        await _regenerate_summary_narrative(output_report, client, settings.LLM_MODEL)
     summary: dict[str, Any] | None = output_report.get("종합평가") or None
 
     report = LLMReport(
