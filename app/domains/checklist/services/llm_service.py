@@ -25,15 +25,17 @@ from app.core.config import get_settings
 from app.domains.checklist.exceptions import (
     FileNotFoundException,
     LLMAPIException,
-    LLMCooldownException,
     LLMRateLimitException,
     LLMResponseParseException,
-    LLMUserRateLimitException,
     OcrNotReadyException,
     RegistryReissueNotReadyException,
 )
 from app.domains.checklist.factory.item_keys import REGISTRY_ANALYZE
 from app.domains.checklist.llm.client import get_llm_client
+from app.domains.checklist.llm.rate_limit import (
+    consume_llm_limit,
+    rollback_llm_limit,
+)
 from app.domains.checklist.schemas import LLMReportData
 from app.domains.checklist.services.checklist_service import toggle_checklist_item
 from app.domains.checklist.services.reissue_service import SOURCE_TARGET_ITEM_KEY_MAP
@@ -162,42 +164,6 @@ async def _mark_registry_analysis_success(
         status_id=source_status.id,
         status=ChecklistStatusEnum.SUCCESS,
     )
-
-
-async def _rollback_llm_limit(
-    redis: Redis,
-    *,
-    rate_key: str,
-    cooldown_key: str,
-) -> None:
-    """
-    Input:
-        redis (Redis): 비동기 Redis 클라이언트
-        rate_key (str): 유저 rate limit 카운터 키
-        cooldown_key (str): 둥지 cooldown 키
-
-    Output:
-        None
-
-    Description:
-        - LLM 호출 단계에서 실패한 경우 사용자 quota·cooldown 소모를 best-effort로 되돌립니다.
-        - rate_key, cooldown_key 모두 1 감소시키고 결과가 0 이하이면 키를 삭제합니다.
-        - Redis 예외는 삼키고 경고 로그만 남깁니다 (rollback 실패가 호출자 흐름을 막지 않도록).
-    """
-    try:
-        next_rate = await redis.decr(rate_key)
-        if next_rate <= 0:
-            await redis.delete(rate_key)
-        next_cooldown = await redis.decr(cooldown_key)
-        if next_cooldown <= 0:
-            await redis.delete(cooldown_key)
-    except Exception:
-        logger.warning(
-            "Failed to rollback LLM limit keys: rate_key=%s, cooldown_key=%s",
-            rate_key,
-            cooldown_key,
-            exc_info=True,
-        )
 
 
 # ────────────────────────────────────────────────────────────────
@@ -776,32 +742,12 @@ async def analyze_registry_with_llm(
     # 준비 전 방어 요청이 실제 LLM 호출 없이 cooldown/quota를 태우지 않도록 한다.
     # 또한 rate 검사를 cooldown SET보다 먼저 수행해, quota 초과 사용자가
     # 호출도 못 한 채 nest의 cooldown을 5분간 잠그는 비대칭을 막는다.
-    rate_key = f"llm:rate:user:{user_id}"
-    current = await redis.get(rate_key)
-    if current is not None and int(current) >= 10:
-        raise LLMUserRateLimitException()
-
-    # 둥지 단위로 5분에 3회까지 허용한다. 첫 INCR에만 EXPIRE를 걸어 슬라이딩이 아닌
-    # 5분 단위 윈도우로 동작시키고, 4회째부터 LLMCooldownException으로 막는다.
-    #
-    # 3회로 정한 이유 — 두 가지 위험 사이의 중간값:
-    #   1) 너무 빡빡하면(예: 1회): JSON 파싱·DB 저장 등 LLM 호출 이후 단계에서
-    #      예기치 않은 오류가 나면 사용자는 결과를 못 받는데도 쿨다운에 5분간 묶여
-    #      재시도조차 못 하는 비대칭이 발생한다.
-    #   2) 너무 느슨하면: 같은 둥지에 대한 악의적·실수성 연속 호출로 OpenAI 비용이
-    #      그대로 누적된다.
-    # 사용자 입장에서 "한두 번 실패해도 곧바로 다시 시도"는 가능하면서, 의도적인
-    # 연속 호출 abuse는 5분 단위로 차단되도록 3회를 선택했다.
-    cooldown_key = f"llm:cooldown:nest:{nest_id}:registry"
-    cooldown_count = await redis.incr(cooldown_key)
-    if cooldown_count == 1:
-        await redis.expire(cooldown_key, 300)
-    if cooldown_count > 3:
-        raise LLMCooldownException()
-
-    count = await redis.incr(rate_key)
-    if count == 1:
-        await redis.expire(rate_key, 3600)
+    rate_key, cooldown_key = await consume_llm_limit(
+        redis,
+        user_id=user_id,
+        nest_id=nest_id,
+        document_key="registry",
+    )
 
     settings = get_settings()
     client = get_llm_client()
@@ -823,7 +769,7 @@ async def analyze_registry_with_llm(
             description=f"OpenAI API 호출 중 `RateLimitError`가 발생했습니다. 크레딧을 확인하십시오.\n\n**에러 내용:** {e}",
             level="critical",
         )
-        await _rollback_llm_limit(
+        await rollback_llm_limit(
             redis,
             rate_key=rate_key,
             cooldown_key=cooldown_key,
@@ -831,7 +777,7 @@ async def analyze_registry_with_llm(
         raise LLMRateLimitException()
     except openai.APIError as e:
         logger.error("LLM API error: %s", e)
-        await _rollback_llm_limit(
+        await rollback_llm_limit(
             redis,
             rate_key=rate_key,
             cooldown_key=cooldown_key,
