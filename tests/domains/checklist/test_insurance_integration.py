@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import uuid
+from collections.abc import Iterator
 
 import pytest
 from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.dependencies import get_http_client
 from app.core.security import create_access_token
+from app.main import app
 from app.models.analysis import File
 from app.models.enums import (
     ContractTypeEnum,
@@ -18,6 +21,25 @@ from app.models.enums import (
 )
 from app.models.nest import Nest, PropertyType
 from app.models.user import User
+
+
+# ---------------------------------------------------------------------------
+# 픽스처
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture(autouse=True)
+def _skip_external_price() -> Iterator[None]:
+    """시세 외부 API 호출을 차단한다.
+
+    이 모듈의 E2E 테스트는 '시세 미조회' 상태(PENDING 등)를 검증하므로
+    http_client=None을 주입해 시세 조회 경로를 결정적으로 스킵한다.
+    실제 외부 API에 의존하면 외부 응답 유무에 따라 PENDING이 ELIGIBLE로
+    뒤집혀 테스트가 비결정적으로 실패한다.
+    """
+    app.dependency_overrides[get_http_client] = lambda: None
+    yield
+    app.dependency_overrides.pop(get_http_client, None)
 
 
 # ---------------------------------------------------------------------------
