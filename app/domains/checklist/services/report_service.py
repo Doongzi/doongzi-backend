@@ -8,6 +8,9 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.domains.checklist.schemas import LLMReportData, RegistryLlmReadinessData
+from app.domains.checklist.services.ledger_analysis_service import (
+    get_latest_primary_ledger_file,
+)
 from app.domains.nest.exceptions import NestNotFoundException, NestPermissionException
 from app.models.analysis import File, LLMReport
 from app.models.enums import DocumentTypeEnum, TaskStatusEnum
@@ -172,6 +175,56 @@ async def get_registry_llm_report(
     if report is None:
         return None
 
+    return _to_llm_report_data(report)
+
+
+async def get_latest_ledger_report(
+    db: AsyncSession,
+    nest_id: uuid.UUID,
+    user_id: uuid.UUID,
+) -> LLMReportData | None:
+    await _ensure_nest_owner(db, nest_id, user_id)
+
+    file = await get_latest_primary_ledger_file(db, nest_id)
+    if file is None:
+        return None
+
+    result = await db.execute(
+        select(LLMReport)
+        .where(
+            LLMReport.nest_id == nest_id,
+            LLMReport.file_id == file.id,
+        )
+        .order_by(LLMReport.created_at.desc())
+        .limit(1)
+    )
+    report = result.scalar_one_or_none()
+    if report is None:
+        return None
+    return _to_llm_report_data(report)
+
+
+async def get_ledger_report(
+    db: AsyncSession,
+    nest_id: uuid.UUID,
+    report_id: uuid.UUID,
+    user_id: uuid.UUID,
+) -> LLMReportData | None:
+    await _ensure_nest_owner(db, nest_id, user_id)
+
+    result = await db.execute(
+        select(LLMReport)
+        .join(File, LLMReport.file_id == File.id)
+        .where(
+            LLMReport.id == report_id,
+            LLMReport.nest_id == nest_id,
+            File.document_type == DocumentTypeEnum.LEDGER,
+        )
+        .limit(1)
+    )
+    report = result.scalar_one_or_none()
+    if report is None:
+        return None
     return _to_llm_report_data(report)
 
 

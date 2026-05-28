@@ -69,6 +69,13 @@ class OcrNotReadyException(BadRequestException):
         super().__init__(detail=detail)
 
 
+class LedgerAnalysisNotReadyException(BadRequestException):
+    """건축물대장 분석 입력이 아직 준비되지 않은 경우 발생합니다."""
+
+    def __init__(self, detail: str = "건축물대장 분석을 시작할 수 없습니다."):
+        super().__init__(detail=detail)
+
+
 class LLMAPIException(InternalServerErrorException):
     """LLM API 호출에 실패한 경우 발생합니다."""
 

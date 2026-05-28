@@ -11,13 +11,17 @@ from app.core.alerting import send_discord_alert
 from app.core.celery_app import celery_app
 from app.core.config import get_settings
 from app.core.redis import get_cache_sync_client
+from app.domains.checklist.ledger_analysis.schema import get_parse_status
 from app.domains.checklist.services.issuance_service import _is_stale_pending_task
 from app.domains.clause.policy import (
     is_stale_pending_clause_task,
 )
+from app.models.analysis import File
 from app.models.clause import ClauseTask
 from app.models.enums import (
     ClauseErrorCodeEnum,
+    DocumentTypeEnum,
+    FileRoleEnum,
     IssuanceErrorCodeEnum,
     OcrErrorCodeEnum,
     TaskStatusEnum,
@@ -31,6 +35,11 @@ ISSUANCE_PROCESSING_TIMEOUT = timedelta(minutes=20)
 OCR_PENDING_TIMEOUT = timedelta(minutes=5)
 OCR_PROCESSING_TIMEOUT = timedelta(minutes=30)
 CLAUSE_PROCESSING_TIMEOUT = timedelta(minutes=10)
+LEDGER_PARSE_PENDING_TIMEOUT = timedelta(minutes=5)
+LEDGER_PARSE_PROCESSING_TIMEOUT = timedelta(minutes=30)
+LEDGER_PARSE_STALE_PENDING = "STALE_PENDING"
+LEDGER_PARSE_STALE_PROCESSING = "STALE_PROCESSING"
+LEDGER_PARSE_WORKER_DEAD = "WORKER_DEAD"
 
 
 def _classify_stale_issuance_task(
@@ -172,6 +181,92 @@ def _classify_stale_clause_task(
     return None
 
 
+def _as_utc(value: datetime) -> datetime:
+    if value.tzinfo is None:
+        return value.replace(tzinfo=timezone.utc)
+    return value
+
+
+def _parse_iso_datetime(value: object) -> datetime | None:
+    if not isinstance(value, str) or not value.strip():
+        return None
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return _as_utc(parsed)
+
+
+def _ledger_parse_marker_updated_at(file: File) -> datetime:
+    payload = file.ocr_text if isinstance(file.ocr_text, dict) else {}
+    parse_quality = payload.get("parse_quality")
+    marker_updated_at = None
+    if isinstance(parse_quality, dict):
+        marker_updated_at = _parse_iso_datetime(parse_quality.get("updated_at"))
+    fallback = file.updated_at or file.created_at or datetime.now(timezone.utc)
+    return marker_updated_at or _as_utc(fallback)
+
+
+def _ledger_parse_worker_id(file: File) -> str | None:
+    payload = file.ocr_text if isinstance(file.ocr_text, dict) else {}
+    parse_quality = payload.get("parse_quality")
+    if not isinstance(parse_quality, dict):
+        return None
+    worker_id = parse_quality.get("worker_id")
+    return worker_id if isinstance(worker_id, str) and worker_id.strip() else None
+
+
+def _classify_stale_ledger_parse(
+    file: File,
+    now: datetime,
+    redis_client: SyncRedis,
+) -> str | None:
+    parse_status = get_parse_status(file.ocr_text)
+    marker_updated_at = _ledger_parse_marker_updated_at(file)
+
+    if parse_status == "PENDING":
+        if now - marker_updated_at >= LEDGER_PARSE_PENDING_TIMEOUT:
+            return LEDGER_PARSE_STALE_PENDING
+        return None
+
+    if parse_status != "PROCESSING":
+        return None
+
+    worker_id = _ledger_parse_worker_id(file)
+    if worker_id and not redis_client.exists(f"worker:{worker_id}"):
+        return LEDGER_PARSE_WORKER_DEAD
+
+    if now - marker_updated_at >= LEDGER_PARSE_PROCESSING_TIMEOUT:
+        return LEDGER_PARSE_STALE_PROCESSING
+
+    return None
+
+
+def _mark_ledger_parse_failed(file: File, error_code: str) -> None:
+    payload = dict(file.ocr_text) if isinstance(file.ocr_text, dict) else {}
+    parse_quality = payload.get("parse_quality")
+    parse_quality = dict(parse_quality) if isinstance(parse_quality, dict) else {}
+    warnings = parse_quality.get("warnings")
+    warnings = list(warnings) if isinstance(warnings, list) else []
+    if error_code not in warnings:
+        warnings.append(error_code)
+
+    parse_quality.update(
+        {
+            "status": "FAILED",
+            "warnings": warnings,
+            "error_code": error_code,
+            "updated_at": _utc_now_iso(),
+        }
+    )
+    payload["parse_quality"] = parse_quality
+    file.ocr_text = payload
+
+
+def _utc_now_iso() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
 @celery_app.task(name="beat.cleanup_stale_tasks")
 def cleanup_stale_tasks() -> dict:
     """
@@ -179,16 +274,17 @@ def cleanup_stale_tasks() -> dict:
         없음
 
     Output:
-        dict: 정리된 태스크 ID 목록 {"issuance": [...], "ocr": [...], "clause": [...]}
+        dict: 정리된 태스크 ID 목록 {"issuance": [...], "ocr": [...], "clause": [...], "ledger_parse": [...]}
 
     Exception:
         - 없음 (내부 예외는 로깅 후 빈 결과 반환)
 
     Description:
-        - PENDING/PROCESSING 상태로 고착된 IssuanceTask / OcrTask / ClauseTask를 FAILED로 자동 정리합니다.
+        - PENDING/PROCESSING 상태로 고착된 IssuanceTask / OcrTask / ClauseTask / 건축물대장 파싱 marker를 FAILED로 자동 정리합니다.
         - IssuanceTask: PENDING 5분 / WORKER_DEAD / PROCESSING 20분
         - OcrTask: PENDING 5분 / WORKER_DEAD / PROCESSING 30분
         - ClauseTask: PENDING 5분 / WORKER_DEAD / PROCESSING 10분
+        - Ledger parse marker: PENDING 5분 / WORKER_DEAD / PROCESSING 30분
         - backend는 비동기 SQLAlchemy를 사용하므로 asyncio.run()으로 비동기 함수를 호출합니다.
     """
     redis_client = get_cache_sync_client()
@@ -219,13 +315,13 @@ async def _cleanup_stale_tasks_async(
         - session_factory (async_sessionmaker): NullPool 엔진 기반 세션 팩토리
 
     Output:
-        dict: 정리된 태스크 ID 목록 {"issuance": [...], "ocr": [...], "clause": [...]}
+        dict: 정리된 태스크 ID 목록 {"issuance": [...], "ocr": [...], "clause": [...], "ledger_parse": [...]}
 
     Exception:
         - 없음 (예외 발생 시 로깅 후 빈 결과 반환)
 
     Description:
-        - DB에서 PENDING/PROCESSING 상태의 IssuanceTask / OcrTask / ClauseTask를 조회합니다.
+        - DB에서 PENDING/PROCESSING 상태의 IssuanceTask / OcrTask / ClauseTask와 건축물대장 파싱 marker를 조회합니다.
         - 모델별 분류 함수로 원인을 판정하고 해당 에러코드와 함께 FAILED로 변경합니다.
         - 모든 변경을 단일 트랜잭션으로 커밋합니다.
     """
@@ -233,6 +329,7 @@ async def _cleanup_stale_tasks_async(
     issuance_ids: list[str] = []
     ocr_ids: list[str] = []
     clause_ids: list[str] = []
+    ledger_parse_file_ids: list[str] = []
 
     # worker_id별 사망 태스크 집계용: {worker_id: {model_name: count}}
     # 예: {"issuance-worker-1": {"IssuanceTask": 2}}
@@ -314,6 +411,32 @@ async def _cleanup_stale_tasks_async(
                             dead_worker_stats[worker_id].get("ClauseTask", 0) + 1
                         )
 
+            ledger_file_result = await session.execute(
+                select(File).where(
+                    File.document_type == DocumentTypeEnum.LEDGER,
+                    File.file_role == FileRoleEnum.PRIMARY,
+                    File.ocr_text.is_not(None),
+                )
+            )
+            for file in ledger_file_result.scalars().all():
+                error_code = _classify_stale_ledger_parse(file, now, redis_client)
+                if error_code is not None:
+                    worker_id = _ledger_parse_worker_id(file)
+                    _mark_ledger_parse_failed(file, error_code)
+                    ledger_parse_file_ids.append(str(file.id))
+                    logger.warning(
+                        "Stale ledger parse marker cleaned up: file_id=%s, error_code=%s, worker_id=%s",
+                        file.id,
+                        error_code,
+                        worker_id,
+                    )
+                    if error_code == LEDGER_PARSE_WORKER_DEAD and worker_id:
+                        if worker_id not in dead_worker_stats:
+                            dead_worker_stats[worker_id] = {}
+                        dead_worker_stats[worker_id]["LedgerParse"] = (
+                            dead_worker_stats[worker_id].get("LedgerParse", 0) + 1
+                        )
+
             await session.commit()
 
         # 모든 태스크 처리가 끝난 후 워커별 요약 알림 발송
@@ -331,4 +454,9 @@ async def _cleanup_stale_tasks_async(
     except Exception:
         logger.exception("cleanup_stale_tasks failed")
 
-    return {"issuance": issuance_ids, "ocr": ocr_ids, "clause": clause_ids}
+    return {
+        "issuance": issuance_ids,
+        "ocr": ocr_ids,
+        "clause": clause_ids,
+        "ledger_parse": ledger_parse_file_ids,
+    }
