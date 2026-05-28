@@ -630,14 +630,15 @@ async def analyze_ledger_endpoint(
     nestId: uuid.UUID,
     body: LedgerAnalysisRequest | None = Body(default=None),
     db: AsyncSession = Depends(get_db),
+    redis: Redis = Depends(get_cache_redis),
     user_id: uuid.UUID = Depends(get_current_user_uuid),
 ) -> BaseResponse[LLMReportData]:
     report = await analyze_ledger(
         db=db,
+        redis=redis,
         nest_id=nestId,
         user_id=user_id,
         source_status_id=body.source_status_id if body else None,
-        use_llm=body.use_llm if body else False,
     )
     return BaseResponse(
         status=status.HTTP_201_CREATED,

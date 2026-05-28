@@ -205,11 +205,10 @@ class LedgerAnalysisRequest(BaseModel):
 
     Description:
         - source_status_id가 있으면 분석 완료 후 BUILDING_ANALYZE 체크리스트 항목을 완료 처리합니다.
-        - 현재 구현은 rule-only이며 use_llm=true는 향후 LLM 보조 설명 확장용 예약 필드입니다.
+        - 분석은 rule 기반 판정 위에 LLM 보조 설명을 추가해 리포트를 생성합니다.
     """
 
     source_status_id: uuid.UUID | None = None
-    use_llm: bool = False
 
 
 class RegistryLlmReadinessData(BaseModel):

@@ -52,7 +52,6 @@ RISK_TITLES = {
     "ADDRESS_OR_UNIT_MISMATCH": "계약 대상 주소 또는 호수가 다를 수 있습니다.",
     "ACTIVE_VIOLATION": "위반건축물 여부 확인 결과입니다.",
     "NON_RESIDENTIAL_USE": "주거용도가 아닌 건물일 수 있습니다.",
-    "OFFICETEL_CAUTION": "오피스텔 용도 확인이 필요합니다.",
     "MULTI_OWNER": "공동소유 여부 확인이 필요합니다.",
     "CORPORATE_OR_PUBLIC_OWNER": "소유자 계약 권한 확인이 필요합니다.",
     "LEGALIZATION_OR_EXTENSION_HISTORY": "건축물 변동 이력 확인이 필요합니다.",
@@ -195,59 +194,36 @@ def evaluate_address_or_unit_mismatch(payload: dict[str, Any]) -> dict[str, Any]
 
 
 def evaluate_non_residential_use(payload: dict[str, Any]) -> dict[str, Any]:
-    main_use = _get_text(payload, "facts.title.main_use")
+    main_use = _ledger_main_use(payload)
     if not main_use:
         return _risk_item(
             code="NON_RESIDENTIAL_USE",
             severity="UNKNOWN",
             message="주용도 정보를 확인할 수 없습니다.",
-            evidence_refs=["facts.title.main_use"],
+            evidence_refs=["facts.title.main_use", "facts.unit.main_use"],
             confidence="LOW",
+        )
+    if _contains_any(main_use, OFFICETEL_KEYWORDS):
+        return _risk_item(
+            code="NON_RESIDENTIAL_USE",
+            severity="SAFE",
+            message="오피스텔 용도는 단독으로 비주거 위험 신호로 보지 않습니다.",
+            evidence_refs=["facts.title.main_use", "facts.unit.main_use"],
+            confidence="MEDIUM",
         )
     if _contains_any(main_use, DANGER_USE_KEYWORDS):
         return _risk_item(
             code="NON_RESIDENTIAL_USE",
             severity="DANGER",
             message="주거용이 아닌 용도로 확인되어 임대차 적합성 확인이 필요합니다.",
-            evidence_refs=["facts.title.main_use"],
+            evidence_refs=["facts.title.main_use", "facts.unit.main_use"],
             confidence="HIGH",
         )
     return _risk_item(
         code="NON_RESIDENTIAL_USE",
         severity="SAFE",
         message="주용도에서 명확한 비주거 위험 신호가 확인되지 않았습니다.",
-        evidence_refs=["facts.title.main_use"],
-        confidence="MEDIUM",
-    )
-
-
-def evaluate_officetel_caution(payload: dict[str, Any]) -> dict[str, Any]:
-    text = _text_blob(
-        _get_value(payload, "facts.title.main_use"),
-        _get_value(payload, "facts.identity.building_name"),
-        _get_value(payload, "source.nest_address_detail"),
-    )
-    if not text:
-        return _risk_item(
-            code="OFFICETEL_CAUTION",
-            severity="UNKNOWN",
-            message="오피스텔 여부를 확인할 수 없습니다.",
-            evidence_refs=["facts.title.main_use", "facts.identity.building_name"],
-            confidence="LOW",
-        )
-    if _contains_any(text, OFFICETEL_KEYWORDS):
-        return _risk_item(
-            code="OFFICETEL_CAUTION",
-            severity="CAUTION",
-            message="오피스텔 또는 업무시설 신호가 있어 주거 가능 여부와 세부 용도를 확인해야 합니다.",
-            evidence_refs=["facts.title.main_use", "facts.identity.building_name"],
-            confidence="MEDIUM",
-        )
-    return _risk_item(
-        code="OFFICETEL_CAUTION",
-        severity="SAFE",
-        message="오피스텔 관련 주의 신호가 확인되지 않았습니다.",
-        evidence_refs=["facts.title.main_use", "facts.identity.building_name"],
+        evidence_refs=["facts.title.main_use", "facts.unit.main_use"],
         confidence="MEDIUM",
     )
 
@@ -308,7 +284,7 @@ def evaluate_corporate_or_public_owner(payload: dict[str, Any]) -> dict[str, Any
 
 
 def evaluate_change_history(payload: dict[str, Any]) -> dict[str, Any]:
-    changes = _get_list(payload, "facts.changes")
+    changes = _meaningful_changes(_get_list(payload, "facts.changes"))
     change_text = _text_blob(changes)
     if not change_text:
         return _risk_item(
@@ -341,7 +317,6 @@ def evaluate_rules(payload: dict[str, Any]) -> list[dict[str, Any]]:
         evaluate_address_or_unit_mismatch(payload),
         evaluate_active_violation(payload),
         evaluate_non_residential_use(payload),
-        evaluate_officetel_caution(payload),
         evaluate_multi_owner(payload),
         evaluate_corporate_or_public_owner(payload),
         evaluate_change_history(payload),
@@ -389,6 +364,44 @@ def _get_list(payload: dict[str, Any], path: str) -> list[Any]:
 def _get_text(payload: dict[str, Any], path: str) -> str | None:
     value = _get_value(payload, path)
     return value.strip() if isinstance(value, str) and value.strip() else None
+
+
+def _ledger_main_use(payload: dict[str, Any]) -> str | None:
+    return _first_text(
+        _get_value(payload, "facts.title.main_use"),
+        _get_value(payload, "facts.unit.main_use"),
+    )
+
+
+def _meaningful_changes(changes: list[Any]) -> list[Any]:
+    meaningful: list[Any] = []
+    for change in changes:
+        if not isinstance(change, dict):
+            continue
+        changed_at = _first_text(change.get("changed_at"))
+        content = _first_text(change.get("content"), change.get("raw"))
+        if not changed_at or _is_change_header_text(content):
+            continue
+        meaningful.append(change)
+    return meaningful
+
+
+def _is_change_header_text(text: str | None) -> bool:
+    if not text:
+        return True
+    compact = re.sub(r"[\s,.()]+", "", text)
+    return any(
+        header == compact or header in compact
+        for header in (
+            "성명명칭변동일자",
+            "변동원인",
+            "변동사항",
+            "변동일변동내용및원인",
+            "변동일변동내용민원인",
+            "변동내용및원인",
+            "이하여백",
+        )
+    )
 
 
 def _first_text(*values: Any) -> str | None:
@@ -451,10 +464,20 @@ def _compact_text(text: str) -> str:
 
 
 def _extract_road_address_key(text: str) -> str | None:
-    match = re.search(r"([가-힣A-Za-z0-9]+(?:로|길))\s*(\d+(?:-\d+)?)", text)
-    if not match:
+    road_pattern = re.compile(
+        r"([가-힣A-Za-z0-9]+?(?:로\s*\d*\s*길|로|길))\s*(\d+(?:-\d+)?)"
+    )
+    for prefix in reversed(list(re.finditer(r"(?:구|군|시)\s*", text))):
+        match = road_pattern.match(text[prefix.end():])
+        if match:
+            road_name, building_no = match.groups()
+            return f"{_compact_text(road_name)}:{building_no}"
+
+    matches = road_pattern.findall(text)
+    if not matches:
         return None
-    return f"{_compact_text(match.group(1))}:{match.group(2)}"
+    road_name, building_no = matches[-1]
+    return f"{_compact_text(road_name)}:{building_no}"
 
 
 def _extract_ho(text: str | None) -> str | None:
