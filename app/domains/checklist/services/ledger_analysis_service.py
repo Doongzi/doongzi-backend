@@ -111,8 +111,13 @@ _LEDGER_LLM_GENERATION_RULES = """
 - "가능성이 있습니다"만 반복하지 말고, 어느 항목을 어떤 서류/상대와 대조해야 하는지 쓰세요.
 
 [필드별 작성 기준]
-- headline: 35자 안팎의 한 문장. 계약 안전 판단에 필요한 가장 중요한 결론만 씁니다.
+- headline: 아래 상태별 문구 중 하나만 그대로 씁니다.
+  - SAFE: "계약상 큰 위험 신호는 없습니다"
+  - CAUTION: "확인이 필요한 항목이 있습니다"
+  - DANGER: "위험 신호가 발견되었습니다"
+  - UNKNOWN: "원문 확인이 필요합니다"
 - summary: 1~2문장. 계약 대상 일치, 주거용도, 소유자 확인, 위반/변동 이력처럼 계약 안전에 직접 영향을 주는 내용만 설명합니다.
+- summary 첫 문장은 headline과 같은 결론을 다른 말로 반복하지 말고, 왜 그렇게 판단했는지 바로 설명합니다.
 - summary에는 대장 종류, 층, 면적, 구조 같은 단순 사실을 나열하지 마세요. 단, 불일치나 확인 필요 사유일 때만 언급하세요.
 - change_history_comment: 변동 이력이 있으면 1~2문장으로 의미를 설명합니다. 변동 이력이 없으면 null입니다.
 - change_history_items: facts.changes와 같은 순서로 각 변동 이력을 사람이 읽기 쉽게 정리합니다. 변동 이력이 없으면 []입니다.
@@ -485,6 +490,26 @@ def _normalize_ledger_llm_commentary(value: Any) -> dict[str, Any]:
     }
 
 
+def _canonical_ledger_headline(status: str | None) -> str | None:
+    if status == "SAFE":
+        return "계약상 큰 위험 신호는 없습니다"
+    if status == "CAUTION":
+        return "확인이 필요한 항목이 있습니다"
+    if status == "DANGER":
+        return "위험 신호가 발견되었습니다"
+    if status == "UNKNOWN":
+        return "원문 확인이 필요합니다"
+    return None
+
+
+def _ledger_summary_status(output_report: dict[str, Any]) -> str | None:
+    summary = output_report.get("summary")
+    if not isinstance(summary, dict):
+        return None
+    status = summary.get("status")
+    return status if isinstance(status, str) else None
+
+
 async def _build_ledger_llm_commentary(
     redis: Redis,
     *,
@@ -540,7 +565,11 @@ async def _build_ledger_llm_commentary(
         logger.error("Ledger LLM response parse error: %s", e)
         raise LLMResponseParseException()
 
-    return _normalize_ledger_llm_commentary(commentary), response.model
+    normalized = _normalize_ledger_llm_commentary(commentary)
+    normalized["headline"] = _canonical_ledger_headline(
+        _ledger_summary_status(output_report)
+    )
+    return normalized, response.model
 
 
 def _with_rule_signals(
