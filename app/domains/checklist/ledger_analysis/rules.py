@@ -468,7 +468,7 @@ def _extract_road_address_key(text: str) -> str | None:
         r"([가-힣A-Za-z0-9]+?(?:로\s*\d*\s*길|로|길))\s*(\d+(?:-\d+)?)"
     )
     for prefix in reversed(list(re.finditer(r"(?:구|군|시)\s*", text))):
-        match = road_pattern.match(text[prefix.end():])
+        match = road_pattern.match(text[prefix.end() :])
         if match:
             road_name, building_no = match.groups()
             return f"{_compact_text(road_name)}:{building_no}"

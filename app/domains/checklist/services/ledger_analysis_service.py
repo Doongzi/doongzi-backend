@@ -313,9 +313,7 @@ def _build_ledger_report_base(
 
 def _compact_dict(data: dict[str, Any], keys: list[str]) -> dict[str, Any]:
     return {
-        key: data.get(key)
-        for key in keys
-        if data.get(key) not in (None, "", [], {})
+        key: data.get(key) for key in keys if data.get(key) not in (None, "", [], {})
     }
 
 
@@ -351,7 +349,11 @@ def _build_ledger_llm_input(
     title = facts.get("title") if isinstance(facts.get("title"), dict) else {}
     unit = facts.get("unit") if isinstance(facts.get("unit"), dict) else {}
     owners = facts.get("owners") if isinstance(facts.get("owners"), list) else []
-    risks = output_report.get("risks") if isinstance(output_report.get("risks"), list) else []
+    risks = (
+        output_report.get("risks")
+        if isinstance(output_report.get("risks"), list)
+        else []
+    )
 
     return {
         "summary": output_report.get("summary"),
