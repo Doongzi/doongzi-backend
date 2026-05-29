@@ -128,8 +128,6 @@ def downgrade() -> None:
         ),
     )
     op.execute("DROP INDEX IF EXISTS idx_insurance_report_nest_created")
-    op.drop_index(
-        "idx_insurance_report_status", table_name="insurance_analysis_report"
-    )
+    op.drop_index("idx_insurance_report_status", table_name="insurance_analysis_report")
     op.drop_index("idx_insurance_report_nest", table_name="insurance_analysis_report")
     op.drop_table("insurance_analysis_report")

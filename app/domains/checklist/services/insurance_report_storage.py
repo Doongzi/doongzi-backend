@@ -48,9 +48,7 @@ async def save_insurance_report(
         status=status,
         eligible=eligible,
         ineligible_reasons={
-            "reasons": [
-                reason.model_dump(mode="json") for reason in ineligible_reasons
-            ]
+            "reasons": [reason.model_dump(mode="json") for reason in ineligible_reasons]
         },
         warnings=list(warnings),
         analysis=analysis.model_dump(mode="json"),

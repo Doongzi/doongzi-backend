@@ -282,7 +282,4 @@ class InsuranceAnalysisReport(Base, TimestampMixin):
     nest: Mapped["Nest"] = relationship()
 
     def __repr__(self) -> str:
-        return (
-            f"<InsuranceAnalysisReport nest={self.nest_id} "
-            f"status={self.status}>"
-        )
+        return f"<InsuranceAnalysisReport nest={self.nest_id} status={self.status}>"
