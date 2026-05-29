@@ -92,6 +92,7 @@ async def save_risk_report(
     gap_ratio: float,
     risk_level: RiskLevelEnum,
     risk_description: str | None,
+    warnings: list[str],
 ) -> UnderwaterRiskReport:
     """새 깡통전세 리포트 row를 append한다 (upsert 아님, append-only)."""
     report = UnderwaterRiskReport(
@@ -107,6 +108,7 @@ async def save_risk_report(
         gap_ratio=gap_ratio,
         risk_level=risk_level,
         risk_description=risk_description,
+        warnings=list(warnings),
     )
     db.add(report)
     await db.flush()

@@ -206,6 +206,12 @@ class UnderwaterRiskReport(Base, TimestampMixin):
         comment="SAFE, CAUTION, DANGER, CRITICAL",
     )
     risk_description: Mapped[str | None] = mapped_column(Text, comment="판정 근거 설명")
+    warnings: Mapped[list[str]] = mapped_column(
+        JSONB,
+        default=list,
+        server_default=text("'[]'::jsonb"),
+        comment="분석 시 주의 안내 문구",
+    )
 
     # ── Relationship (단방향) ──
     nest: Mapped["Nest"] = relationship()

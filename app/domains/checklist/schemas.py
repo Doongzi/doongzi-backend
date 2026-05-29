@@ -584,6 +584,10 @@ class RiskReportData(BaseModel):
         ..., description="위험 등급: SAFE, CAUTION, DANGER, CRITICAL"
     )
     risk_description: str | None = Field(None, description="판정 근거 설명")
+    warnings: list[str] = Field(
+        default_factory=list,
+        description="저장된 분석 시점의 주의사항",
+    )
     is_stale: bool = Field(..., description="리포트가 7일 경과했는지 여부")
     created_at: datetime = Field(..., description="분석 시각 (UTC)")
 

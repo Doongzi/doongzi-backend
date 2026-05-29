@@ -566,6 +566,7 @@ async def _do_analysis(
         gap_ratio=round(gap_ratio, 2),
         risk_level=risk_level,
         risk_description=risk_description,
+        warnings=warnings_list,
     )
 
     return RiskAnalysisData(
@@ -614,6 +615,7 @@ async def get_latest_risk_analysis(
         gap_ratio=report.gap_ratio,
         risk_level=report.risk_level,
         risk_description=report.risk_description,
+        warnings=report.warnings if isinstance(report.warnings, list) else [],
         is_stale=is_report_stale(report.created_at),
         created_at=report.created_at,
     )
