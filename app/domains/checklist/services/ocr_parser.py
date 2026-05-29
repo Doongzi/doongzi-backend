@@ -190,13 +190,13 @@ def normalize_amount_string(text: str) -> int | None:
 
 # 권리침해 키워드
 RIGHTS_INFRINGEMENT_KEYWORDS = [
-    "경매",
-    "압류",
+    "강제경매",
+    "임의경매",
     "가압류",
     "가처분",
     "가등기",
-    "임의경매",
-    "강제경매",
+    "압류",
+    "경매",
 ]
 
 
@@ -307,8 +307,13 @@ def detect_rights_infringement_in_section(section: dict[str, Any]) -> list[str]:
 
         # 등기목적에서 권리침해 키워드 탐지
         purpose = row.get("data", {}).get("등기목적", {}).get("text_active", "")
-        for keyword in RIGHTS_INFRINGEMENT_KEYWORDS:
-            if keyword in purpose and keyword not in infringements:
+        matched_keywords = [
+            keyword for keyword in RIGHTS_INFRINGEMENT_KEYWORDS if keyword in purpose
+        ]
+        for keyword in matched_keywords:
+            if any(keyword != other and keyword in other for other in matched_keywords):
+                continue
+            if keyword not in infringements:
                 infringements.append(keyword)
 
     return infringements
