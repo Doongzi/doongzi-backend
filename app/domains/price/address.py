@@ -34,16 +34,16 @@ class ResolvedAddress:
         lng: 경도 WGS84 — 좌표 조회 실패 시 None
     """
 
-    road_address: str
-    jibun_address: str
-    pnu_code: str
-    bjdong_code: str
-    sigungu_code: str
-    sido: str
-    sigungu: str
-    bjdong: str
-    bonbun: str
-    bubun: str
+    road_address: str = field(default="")
+    jibun_address: str = field(default="")
+    pnu_code: str = field(default="")
+    bjdong_code: str = field(default="")
+    sigungu_code: str = field(default="")
+    sido: str = field(default="")
+    sigungu: str = field(default="")
+    bjdong: str = field(default="")
+    bonbun: str = field(default="")
+    bubun: str = field(default="")
     building_name: str | None = field(default=None)
     dong: str | None = field(default=None)
     ho: str | None = field(default=None)

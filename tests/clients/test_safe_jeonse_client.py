@@ -420,7 +420,9 @@ class TestDoFetch:
     async def test_do_fetch_missing_bjdong_code(self):
         """법정동코드 누락 → None."""
         address = ResolvedAddress(bjdong_code="", building_name="정현빌라")
-        query = EnrichedPriceQuery(address=address, exclusive_area=80.0)
+        query = EnrichedPriceQuery(
+            address=address, housing_type=HousingType.VILLA, exclusive_area=80.0
+        )
 
         http = make_mock_client(_safe_jeonse_handler())
         client = SafeJeonseClient(http)

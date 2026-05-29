@@ -6,6 +6,7 @@ from .enums import (
     ChecklistStatusEnum,
     PropertyTypeEnum,
     DocumentTypeEnum,
+    InsuranceStatusEnum,
     RiskLevelEnum,
     UserRoleEnum,
     EmailPurposeEnum,
@@ -20,7 +21,7 @@ from .user import User, Issue
 from .nest import Nest, PropertyType
 from .checklist import ChecklistStatus
 from .analysis import File, LLMReport
-from .price import TradePrice, UnderwaterRiskReport
+from .price import InsuranceAnalysisReport, TradePrice, UnderwaterRiskReport
 from .issuance import IssuanceTask
 from .ocr import OcrTask
 from .notification import Notification
@@ -35,6 +36,7 @@ __all__ = [
     "ChecklistStatusEnum",
     "PropertyTypeEnum",
     "DocumentTypeEnum",
+    "InsuranceStatusEnum",
     "RiskLevelEnum",
     "UserRoleEnum",
     "EmailPurposeEnum",
@@ -53,6 +55,7 @@ __all__ = [
     "ChecklistStatus",
     "File",
     "LLMReport",
+    "InsuranceAnalysisReport",
     "TradePrice",
     "UnderwaterRiskReport",
     "IssuanceTask",

@@ -20,7 +20,7 @@ from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from .base import TimestampMixin, Base
-from .enums import PropertyTypeEnum, RiskLevelEnum
+from .enums import InsuranceStatusEnum, PropertyTypeEnum, RiskLevelEnum
 
 if TYPE_CHECKING:
     from .nest import Nest
@@ -94,7 +94,9 @@ class TradePrice(Base, TimestampMixin):
 
     # ── 거래 정보 ──
     trade_price: Mapped[int] = mapped_column(BigInteger, comment="매매가 (원 단위)")
-    trade_date: Mapped[date] = mapped_column(comment="매매일")
+    trade_date: Mapped[date | None] = mapped_column(
+        comment="매매일/기준일 (실거래가만 실제 거래일, 나머지 소스는 기준일 또는 NULL)"
+    )
     trade_year: Mapped[int] = mapped_column(comment="매매년도 (필터 편의)")
     trade_month: Mapped[int] = mapped_column(comment="매매월")
 
@@ -153,7 +155,7 @@ class UnderwaterRiskReport(Base, TimestampMixin):
     """깡통전세 위험도 리포트.
 
     시세 산정 결과를 바탕으로 보증금 대비 시세 갭(gap)을 계산하고,
-    깡통전세 위험 등급 및 보증보험 가입 요건 충족 여부를 판정한다.
+    깡통전세 위험 등급을 판정한다.
 
     gap_ratio = (estimated_price - deposit) / estimated_price × 100
 
@@ -204,16 +206,11 @@ class UnderwaterRiskReport(Base, TimestampMixin):
         comment="SAFE, CAUTION, DANGER, CRITICAL",
     )
     risk_description: Mapped[str | None] = mapped_column(Text, comment="판정 근거 설명")
-
-    # ── 보증보험 가입 요건 판정 ──
-    insurance_eligible: Mapped[bool] = mapped_column(
-        default=False,
-        server_default="false",
-        comment="보증보험 가입 요건 충족 여부",
-    )
-
-    insurance_ineligible_reasons: Mapped[dict[str, Any] | None] = mapped_column(
-        JSONB, comment='미충족 사유: {"reasons": [{"code": "...", "message": "..."}]}'
+    warnings: Mapped[list[str]] = mapped_column(
+        JSONB,
+        default=list,
+        server_default=text("'[]'::jsonb"),
+        comment="분석 시 주의 안내 문구",
     )
 
     # ── Relationship (단방향) ──
@@ -229,3 +226,66 @@ class UnderwaterRiskReport(Base, TimestampMixin):
             f"<UnderwaterRiskReport nest={self.nest_id} "
             f"risk={self.risk_level} gap={self.gap_ratio:.1f}%>"
         )
+
+
+# ────────────────────────────────────────────
+# 보증보험 판정 리포트
+# ────────────────────────────────────────────
+
+
+class InsuranceAnalysisReport(Base, TimestampMixin):
+    """보증보험 판정 리포트."""
+
+    __tablename__ = "insurance_analysis_report"
+
+    # 정렬용 DESC 복합 인덱스는 Alembic migration에서 직접 생성한다.
+    __table_args__ = (
+        Index("idx_insurance_report_nest", "nest_id"),
+        Index("idx_insurance_report_status", "status"),
+    )
+
+    # PK
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        primary_key=True,
+        default=uuid.uuid4,
+        server_default=text("gen_random_uuid()"),
+    )
+
+    # 매물 연결 (필수 — 리포트는 반드시 매물에 귀속)
+    nest_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("nest.id", ondelete="CASCADE")
+    )
+
+    # ── 보증보험 판정 결과 ──
+    status: Mapped[InsuranceStatusEnum] = mapped_column(
+        Enum(InsuranceStatusEnum, native_enum=False, length=20),
+        comment="ELIGIBLE, INELIGIBLE, PENDING",
+    )
+    eligible: Mapped[bool | None] = mapped_column(
+        comment="보증보험 가능 여부. PENDING이면 NULL"
+    )
+    ineligible_reasons: Mapped[dict[str, Any]] = mapped_column(
+        JSONB,
+        default=dict,
+        server_default=text("'{}'::jsonb"),
+        comment='미충족 사유: {"reasons": [{"code": "...", "message": "..."}]}',
+    )
+    warnings: Mapped[list[str]] = mapped_column(
+        JSONB,
+        default=list,
+        server_default=text("'[]'::jsonb"),
+        comment="판정 보류/주의 안내 문구",
+    )
+    analysis: Mapped[dict[str, Any]] = mapped_column(
+        JSONB,
+        default=dict,
+        server_default=text("'{}'::jsonb"),
+        comment="InsuranceAnalysisDetail 스냅샷",
+    )
+
+    # ── Relationship (단방향) ──
+    nest: Mapped["Nest"] = relationship()
+
+    def __repr__(self) -> str:
+        return f"<InsuranceAnalysisReport nest={self.nest_id} status={self.status}>"

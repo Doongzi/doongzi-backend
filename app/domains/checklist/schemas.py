@@ -9,6 +9,8 @@ from app.models.enums import (
     RegistryChangeStatusEnum,
     StageEnum,
     TaskStatusEnum,
+    InsuranceStatusEnum,
+    RiskLevelEnum,
 )
 
 
@@ -393,3 +395,224 @@ class ChecklistProgressData(BaseModel):
     checked: int = Field(..., description="완료 항목 수")
     progress_percent: int = Field(..., description="전체 진행률 (0~100)")
     by_stage: list[StageProgressData] = Field(..., description="단계별 진행률")
+
+
+# ────────────────────────────────────────────────────────────────
+# 깡통전세 위험도 분석
+# ────────────────────────────────────────────────────────────────
+
+
+class RiskAnalysisRequest(BaseModel):
+    """
+    깡통전세 위험도 분석 요청 스키마입니다.
+
+    Description:
+        - POST /nests/{nestId}/analysis/risk 요청에 사용합니다.
+        - senior_claim_amount는 다가구 주택일 때만 선택적으로 입력합니다.
+        - 미입력 시 역산하여 "ㅇㅇ원 이상이면 위험" 형태로 안내합니다.
+    """
+
+    senior_claim_amount: int | None = Field(
+        default=None,
+        ge=0,
+        description="선순위채권 총액 (원). 다가구 주택일 때만 입력. 미입력 시 역산 안내.",
+    )
+
+
+class RiskInputsData(BaseModel):
+    """위험도 분석에 사용된 입력값 스냅샷."""
+
+    deposit: int = Field(..., description="보증금 (원)")
+    exclusive_area: float | None = Field(None, description="전용면적 (㎡)")
+    estimated_price: int = Field(..., description="산출 시세 (원)")
+    price_source: str = Field(..., description="시세 출처 (rtech, realtyprice 등)")
+    price_rank: int = Field(..., description="사용된 Waterfall Rank (1~6)")
+    senior_claim_amount: int | None = Field(
+        None, description="선순위채권 (원). 다가구만 해당."
+    )
+
+
+class RiskThresholdData(BaseModel):
+    """선순위채권 미입력 시 역산 결과."""
+
+    safe_threshold: int = Field(
+        ..., description="이 금액 이하면 SAFE (선순위+보증금 <= 시세×70%)"
+    )
+    caution_threshold: int = Field(
+        ..., description="이 금액 이하면 CAUTION (선순위+보증금 <= 시세×80%)"
+    )
+    danger_threshold: int = Field(
+        ..., description="이 금액 이하면 DANGER (선순위+보증금 <= 시세×90%)"
+    )
+    message: str = Field(
+        ..., description="사용자 안내 메시지 (예: '선순위채권 X원 이상이면 위험')"
+    )
+
+
+class RiskAnalysisData(BaseModel):
+    """
+    깡통전세 위험도 분석 응답 스키마입니다.
+
+    Description:
+        - POST /nests/{nestId}/analysis/risk 응답에 사용합니다.
+    """
+
+    # 입력값 스냅샷
+    inputs: RiskInputsData
+
+    # 핵심 지표
+    risk_ratio: float = Field(
+        ..., description="위험도: (선순위채권+보증금)/시세. 0~1+ (1 초과 시 깡통)"
+    )
+    gap_ratio: float = Field(..., description="안전마진: (시세-보증금)/시세×100 (%)")
+
+    # 판정 결과
+    risk_level: RiskLevelEnum = Field(
+        ..., description="위험 등급: SAFE, CAUTION, DANGER, CRITICAL"
+    )
+    risk_description: str = Field(..., description="판정 근거 설명")
+
+    # 경고 / 주의사항
+    warnings: list[str] = Field(
+        default_factory=list,
+        description="주의사항",
+    )
+
+    # 선순위채권 미입력 시 역산 결과 (다가구만)
+    threshold: RiskThresholdData | None = Field(
+        None, description="선순위채권 미입력 시 역산 결과. 다가구만 해당."
+    )
+
+    # 공식 설명
+    formula: str = Field(
+        default="(선순위채권 + 보증금) / 시세",
+        description="위험도 계산 공식",
+    )
+
+
+# ────────────────────────────────────────────────────────────────
+# 보증보험 가입 가능 여부 판정
+# ────────────────────────────────────────────────────────────────
+
+
+class InsuranceAnalysisRequest(BaseModel):
+    """
+    보증보험 가입 가능 여부 판정 요청 스키마입니다.
+
+    Description:
+        - POST /nests/{nestId}/analysis/insurance 요청에 사용합니다.
+        - senior_claim_amount는 다가구 주택의 선순위 임차인 보증금 합계입니다.
+    """
+
+    senior_claim_amount: int | None = Field(
+        default=None,
+        ge=0,
+        description="선순위 임차인 보증금 합계 (원). 다가구 주택일 때만 입력.",
+    )
+
+
+class IneligibleReasonData(BaseModel):
+    """보증보험 미가입 사유."""
+
+    code: str = Field(..., description="미충족 사유 코드")
+    message: str = Field(..., description="미충족 사유 메시지")
+
+
+class InsuranceAnalysisDetail(BaseModel):
+    """보증보험 판정에 사용된 상세 분석 데이터."""
+
+    deposit: int = Field(..., description="전세보증금 (원)")
+    estimated_price: int | None = Field(None, description="산출 시세 (원)")
+    region: str = Field(..., description="지역 구분 (수도권/기타)")
+    deposit_limit: int = Field(..., description="전세보증금 한도 (원)")
+    prior_lien_total: int = Field(..., description="선순위채권 합계 (원)")
+    prior_lien_ratio: float | None = Field(None, description="선순위채권비율 (%)")
+    collateral_ratio: float | None = Field(None, description="담보인정비율 (%)")
+    is_violation_building: bool | None = Field(None, description="위반건축물 여부")
+    has_ocr_data: bool = Field(..., description="등기부등본 OCR 데이터 존재 여부")
+    has_rights_infringement: bool = Field(..., description="권리침해 존재 여부")
+    rights_infringement_details: list[str] = Field(
+        default_factory=list, description="권리침해 상세 (경매, 압류 등)"
+    )
+
+
+class InsuranceAnalysisData(BaseModel):
+    """
+    보증보험 가입 가능 여부 판정 응답 스키마입니다.
+
+    Description:
+        - POST /nests/{nestId}/analysis/insurance 응답에 사용합니다.
+        - status가 PENDING이면 시세 또는 OCR 데이터 부재로 완전한 판정 불가.
+        - warnings에 판정 보류 사유가 포함됩니다.
+    """
+
+    status: InsuranceStatusEnum = Field(
+        ...,
+        description="판정 상태: ELIGIBLE(가입가능), INELIGIBLE(불가), PENDING(보류)",
+    )
+    eligible: bool | None = Field(
+        None, description="보증보험 가입 가능 여부 (PENDING 시 None)"
+    )
+    ineligible_reasons: list[IneligibleReasonData] = Field(
+        default_factory=list, description="미충족 사유 목록"
+    )
+    warnings: list[str] = Field(
+        default_factory=list,
+        description="판정 시 주의사항 (시세 미조회, OCR 부재 등)",
+    )
+    analysis: InsuranceAnalysisDetail = Field(..., description="상세 분석 데이터")
+
+
+# ────────────────────────────────────────────────────────────────
+# 저장된 분석 결과 조회 (GET /analysis/risk, /analysis/insurance)
+# ────────────────────────────────────────────────────────────────
+
+
+class RiskReportData(BaseModel):
+    """저장된 깡통전세 분석 결과(GET 응답).
+
+    UnderwaterRiskReport row를 그대로 매핑한 DTO. POST 응답과 달리 inputs 스냅샷,
+    risk_ratio, threshold 등 분석 시점에만 의미있는 필드는 제외한다.
+    """
+
+    deposit: int = Field(..., description="전세보증금 (원)")
+    estimated_price: int = Field(..., description="산출 시세 (원)")
+    price_source: str = Field(..., description="시세 출처")
+    gap_amount: int = Field(..., description="시세 - 보증금 (원)")
+    gap_ratio: float = Field(..., description="(시세 - 보증금) / 시세 × 100 (%)")
+    risk_level: RiskLevelEnum = Field(
+        ..., description="위험 등급: SAFE, CAUTION, DANGER, CRITICAL"
+    )
+    risk_description: str | None = Field(None, description="판정 근거 설명")
+    warnings: list[str] = Field(
+        default_factory=list,
+        description="저장된 분석 시점의 주의사항",
+    )
+    is_stale: bool = Field(..., description="리포트가 7일 경과했는지 여부")
+    created_at: datetime = Field(..., description="분석 시각 (UTC)")
+
+
+class InsuranceReportData(BaseModel):
+    """저장된 보증보험 분석 결과(GET 응답).
+
+    InsuranceAnalysisReport row를 그대로 매핑한 DTO. POST 응답과 같은 상태 체계를
+    사용하며, 저장된 상세 분석 스냅샷을 함께 반환한다.
+    """
+
+    status: InsuranceStatusEnum = Field(
+        ...,
+        description="판정 상태: ELIGIBLE(가입가능), INELIGIBLE(불가), PENDING(보류)",
+    )
+    eligible: bool | None = Field(
+        None, description="보증보험 가입 가능 여부 (PENDING 시 None)"
+    )
+    ineligible_reasons: list[IneligibleReasonData] = Field(
+        default_factory=list, description="미충족 사유 목록"
+    )
+    warnings: list[str] = Field(
+        default_factory=list,
+        description="판정 시 주의사항 (시세 미조회, OCR 부재 등)",
+    )
+    analysis: InsuranceAnalysisDetail = Field(..., description="상세 분석 데이터")
+    is_stale: bool = Field(..., description="리포트가 7일 경과했는지 여부")
+    created_at: datetime = Field(..., description="분석 시각 (UTC)")
