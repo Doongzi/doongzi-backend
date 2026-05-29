@@ -61,7 +61,7 @@ HUG 공식 요건이다. HUG 규정은 개정될 수 있으므로 변경 시 상
   · 등기부(REGISTRY) 최신 OCR 1건 파싱(parse_ocr_for_insurance)
   · 선순위채권 합계 → (시세 있으면) 담보인정비율/선순위채권비율 계산
   · 미충족 사유·경고·보류 카운트 수집 → 최종 상태 판정
-  · UnderwaterRiskReport 저장 — 단, 시세가 있을 때만(아래 ■ 한계 참조)
+  · InsuranceAnalysisReport 저장 — ELIGIBLE/INELIGIBLE/PENDING 모두 저장
 
 rate limit/쿨다운의 1차 목적(보증보험): price 모듈의 외부 API 호출 자제.
 등기부등본에서 규칙 기반으로 권리·선순위를 추출하는 비용은 작지만, 시세 조회는
@@ -70,28 +70,16 @@ rate limit/쿨다운의 1차 목적(보증보험): price 모듈의 외부 API �
 (부차적으로 ① 대량·자동 요청 방지 ② 시세 변동이 느려 단기 재조회 실익이 적음.)
 
 ══════════════════════════════════════════════════════════════════
-■ PENDING 처리 정책 — 저장하지 않고 '재조회 대신 재분석'을 유도 (의도된 설계)
+■ PENDING 처리 정책 — 부분 결과도 저장하고 재조회 가능하게 유지
 ══════════════════════════════════════════════════════════════════
 일부 외부 항목(시세/OCR/위반정보)이 없어도 분석을 막지 않고 PENDING으로
 '수행 후 반환'한다. 가진 정보만으로 부분 결과(analysis/warnings)를 즉시 돌려
-주는 편이 낫고, 추가로 price 호출을 강제하지 않기 때문이다. 대신 PENDING은
-재조회되지 않게 두었다 — 누락 항목은 다음 시도 때 채워졌을 수 있어, 캐시된
-PENDING을 다시 보여 주기보다 '새로운 분석'을 하는 편이 정확하기 때문이다.
+주는 편이 낫기 때문이다. InsuranceAnalysisReport는 시세를 별도 not-null 컬럼으로
+두지 않고 analysis JSONB에 저장하므로, 시세가 없어도 estimated_price=None 상태로
+PENDING 리포트를 저장할 수 있다.
 
-코드로 구현된 방식(보증보험/깡통은 underwater_risk_report 한 테이블 공유,
-저장은 ERD상 가격 컬럼 NOT NULL이라 시세가 있을 때만 수행):
-  (a) 시세 없음 PENDING → save_report 가드(estimated_price not None)에 걸려 row
-      미저장. 시세가 없으면 재분석은 곧 price 외부 재호출을 의미하므로, (모든
-      분석 공통인) 30분 쿨다운이 즉시 재시도를 막아 외부 API 호출 빈도를 제한한다.
-  (b) 시세는 있으나 OCR/위반정보 부재 PENDING → row는 저장되지만
-      insurance_eligible=None이다. 읽기(get_latest_insurance_analysis)는
-      insurance_eligible IS NULL이면 None을 반환하므로 재조회로는 보이지 않는다.
-      이때 재분석을 해도 시세는 price 7일 캐시(CACHE_VALID_DAYS)에 적중해 외부
-      API를 다시 타지 않으므로, 새 분석으로 누락 항목만 채우면 된다.
-
-따라서 재조회(GET)는 두 경우 모두 None이고, 완전한 결과는 (쿨다운 경과 후)
-재분석으로 얻는 것이 설계 의도다. 부분 결과는 분석 직후 응답으로 전달된다.
-PENDING은 저장되지 않으므로 운영 가시성은 [INSURANCE_PENDING] 경고 로그가 유일하다.
+GET 재조회는 저장된 최신 InsuranceAnalysisReport를 그대로 반환한다. 완전한 재판정은
+쿨다운 경과 후 POST 재분석으로 수행한다.
 """
 
 from __future__ import annotations
@@ -113,13 +101,12 @@ from app.domains.checklist.schemas import (
     InsuranceAnalysisDetail,
     InsuranceReportData,
 )
-from app.domains.checklist.services.ocr_parser import parse_ocr_for_insurance
-from app.domains.checklist.services.report_storage import (
-    calculate_risk_level,
-    get_latest_report,
-    is_stale,
-    save_report,
+from app.domains.checklist.services.insurance_report_storage import (
+    get_latest_insurance_report,
+    save_insurance_report,
 )
+from app.domains.checklist.services.ocr_parser import parse_ocr_for_insurance
+from app.domains.checklist.services.report_storage import is_report_stale
 from app.domains.checklist.exceptions import (
     InsuranceCooldownException,
     InsuranceUserRateLimitException,
@@ -532,8 +519,7 @@ async def _do_insurance_analysis(
     )
 
     # PENDING 감사 로그: 시세/OCR/위반건축물 등 입력 부재로 판정 보류된 경우 별도 추적.
-    # estimated_price 가 None이면 save_report 호출 자체가 불가하므로(ERD NOT NULL),
-    # PENDING 케이스는 로그 기반 감사 트레일이 유일한 운영 가시성이다.
+    # 리포트는 아래에서 저장되며, 로그는 운영 중 보류 원인을 빠르게 확인하기 위한 보조 신호다.
     if status == InsuranceStatusEnum.PENDING:
         logger.warning(
             "[INSURANCE_PENDING] nest=%s user_id=%s missing_price=%s missing_ocr=%s "
@@ -546,46 +532,22 @@ async def _do_insurance_analysis(
             pending_reasons_count,
         )
 
-    # 11. UnderwaterRiskReport 저장 (시세가 있을 때만 — 미검증 상태는 저장 불가)
-    if estimated_price is not None and price_result is not None:
-        gap_amount = estimated_price - deposit
-        gap_ratio_value = (
-            ((estimated_price - deposit) / estimated_price * 100)
-            if estimated_price > 0
-            else 0.0
-        )
-        # risk_level은 ERD 정의에 따라 gap_ratio(%) 기반으로 판정
-        risk_level = calculate_risk_level(gap_ratio_value)
-
-        ineligible_payload: dict | None = None
-        if reasons:
-            ineligible_payload = {
-                "reasons": [{"code": r.code, "message": r.message} for r in reasons]
-            }
-
-        await save_report(
-            db,
-            nest_id=nest_id,
-            housing_type=property_type,
-            address_road=address,
-            deposit=deposit,
-            rent=nest.rent,
-            estimated_price=estimated_price,
-            price_source=price_result.source,
-            price_rank_used=price_result.rank,
-            gap_amount=gap_amount,
-            gap_ratio=round(gap_ratio_value, 2),
-            risk_level=risk_level,
-            risk_description=None,
-            insurance_eligible=eligible,
-            insurance_ineligible_reasons=ineligible_payload,
-        )
-        logger.info(
-            "[INSURANCE] 리포트 저장: nest=%s, risk_level=%s, eligible=%s",
-            nest_id,
-            risk_level.value,
-            eligible,
-        )
+    # 11. InsuranceAnalysisReport 저장 (append-only)
+    await save_insurance_report(
+        db,
+        nest_id=nest_id,
+        status=status,
+        eligible=eligible,
+        ineligible_reasons=reasons,
+        warnings=warnings,
+        analysis=analysis,
+    )
+    logger.info(
+        "[INSURANCE] 리포트 저장: nest=%s, status=%s, eligible=%s",
+        nest_id,
+        status.value,
+        eligible,
+    )
 
     return InsuranceAnalysisData(
         status=status,
@@ -604,8 +566,8 @@ async def get_latest_insurance_analysis(
 ) -> InsuranceReportData | None:
     """저장된 보증보험 분석 결과(최신 1건)를 조회한다.
 
-    UnderwaterRiskReport에 보증보험 컬럼(insurance_eligible)이 채워진 row만 의미가 있다.
-    한 번도 분석하지 않았거나 깡통 분석만 수행한 둥지의 경우 None을 반환한다.
+    InsuranceAnalysisReport에 저장된 최신 row를 반환한다.
+    한 번도 보증보험 분석을 수행하지 않았다면 None.
     """
     nest = await db.scalar(select(Nest).where(Nest.id == nest_id))
     if nest is None:
@@ -613,11 +575,11 @@ async def get_latest_insurance_analysis(
     if nest.user_id != user_id:
         raise NestPermissionException()
 
-    report = await get_latest_report(db, nest_id)
-    if report is None or report.insurance_eligible is None:
+    report = await get_latest_insurance_report(db, nest_id)
+    if report is None:
         return None
 
-    raw_reasons = report.insurance_ineligible_reasons
+    raw_reasons = report.ineligible_reasons
     ineligible_reasons: list[IneligibleReasonData] = []
     if raw_reasons and isinstance(raw_reasons, dict):
         for r in raw_reasons.get("reasons", []):
@@ -629,8 +591,11 @@ async def get_latest_insurance_analysis(
                 )
 
     return InsuranceReportData(
-        eligible=report.insurance_eligible,
+        status=report.status,
+        eligible=report.eligible,
         ineligible_reasons=ineligible_reasons,
-        is_stale=is_stale(report),
+        warnings=report.warnings if isinstance(report.warnings, list) else [],
+        analysis=InsuranceAnalysisDetail.model_validate(report.analysis),
+        is_stale=is_report_stale(report.created_at),
         created_at=report.created_at,
     )

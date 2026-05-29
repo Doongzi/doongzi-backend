@@ -1,10 +1,10 @@
 """UnderwaterRiskReport 저장/조회 헬퍼.
 
-깡통전세/보증보험 분석 결과를 UnderwaterRiskReport에 append-only로 저장하고,
-최신 1건을 조회하여 양 서비스 간 데이터를 공유한다.
+깡통전세 분석 결과를 UnderwaterRiskReport에 append-only로 저장하고,
+최신 1건을 조회한다.
 
 - append-only: nest별 unique 제약이 없으므로 호출마다 새 row를 생성한다.
-- 최신 조회: created_at desc 기준 상위 1건.
+- 최신 조회: created_at desc, id desc 기준 상위 1건.
 - 재확인 기준: created_at이 REPORT_STALE_DAYS 경과하면 stale 처리.
 """
 
@@ -47,31 +47,37 @@ def calculate_risk_level(gap_ratio: float) -> RiskLevelEnum:
     return RiskLevelEnum.CRITICAL
 
 
-async def get_latest_report(
+async def get_latest_risk_report(
     db: AsyncSession, nest_id: uuid.UUID
 ) -> UnderwaterRiskReport | None:
-    """해당 둥지의 가장 최근 리포트 1건을 조회한다."""
+    """해당 둥지의 가장 최근 깡통전세 리포트 1건을 조회한다."""
     stmt = (
         select(UnderwaterRiskReport)
         .where(UnderwaterRiskReport.nest_id == nest_id)
-        .order_by(UnderwaterRiskReport.created_at.desc())
+        .order_by(
+            UnderwaterRiskReport.created_at.desc(),
+            UnderwaterRiskReport.id.desc(),
+        )
         .limit(1)
     )
     result = await db.execute(stmt)
     return result.scalar_one_or_none()
 
 
-def is_stale(report: UnderwaterRiskReport, days: int = REPORT_STALE_DAYS) -> bool:
-    """리포트가 기준 일수를 초과했는지 여부."""
+def is_report_stale(created_at: datetime, days: int = REPORT_STALE_DAYS) -> bool:
+    """생성 시각이 기준 일수를 초과했는지 여부."""
     threshold = datetime.now(timezone.utc) - timedelta(days=days)
-    # TimestampMixin의 created_at이 tz-aware라고 가정 (UTC)
-    created_at = report.created_at
     if created_at.tzinfo is None:
         created_at = created_at.replace(tzinfo=timezone.utc)
     return created_at < threshold
 
 
-async def save_report(
+def is_stale(report: UnderwaterRiskReport, days: int = REPORT_STALE_DAYS) -> bool:
+    """리포트가 기준 일수를 초과했는지 여부."""
+    return is_report_stale(report.created_at, days)
+
+
+async def save_risk_report(
     db: AsyncSession,
     *,
     nest_id: uuid.UUID,
@@ -86,10 +92,8 @@ async def save_report(
     gap_ratio: float,
     risk_level: RiskLevelEnum,
     risk_description: str | None,
-    insurance_eligible: bool | None,
-    insurance_ineligible_reasons: dict | None,
 ) -> UnderwaterRiskReport:
-    """새 리포트 row를 append한다 (upsert 아님, append-only)."""
+    """새 깡통전세 리포트 row를 append한다 (upsert 아님, append-only)."""
     report = UnderwaterRiskReport(
         nest_id=nest_id,
         housing_type=housing_type,
@@ -103,8 +107,6 @@ async def save_report(
         gap_ratio=gap_ratio,
         risk_level=risk_level,
         risk_description=risk_description,
-        insurance_eligible=insurance_eligible,
-        insurance_ineligible_reasons=insurance_ineligible_reasons,
     )
     db.add(report)
     await db.flush()

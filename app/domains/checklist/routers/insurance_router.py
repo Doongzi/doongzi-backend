@@ -91,8 +91,8 @@ async def get_insurance_report(
     """저장된 보증보험 판정 결과(최신 1건)를 조회한다.
 
     Output:
-        BaseResponse[InsuranceReportData | None]: 저장된 결과. 판정 이력이 없거나
-        깡통 분석만 수행한 경우 data=null.
+        BaseResponse[InsuranceReportData | None]: 저장된 결과. 판정 이력이 없으면
+        data=null.
 
     Exception:
         NestNotFoundException(404): 대상 둥지를 찾을 수 없는 경우

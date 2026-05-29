@@ -472,18 +472,10 @@ class RiskAnalysisData(BaseModel):
     )
     risk_description: str = Field(..., description="판정 근거 설명")
 
-    # 보증보험 (미확인 시 NULL)
-    insurance_eligible: bool | None = Field(
-        None, description="보증보험 가입 요건 충족 여부 (NULL=미확인 또는 7일 경과)"
-    )
-    insurance_ineligible_reasons: list[str] | None = Field(
-        None, description="보증보험 미충족 사유"
-    )
-
-    # 경고 / 주의사항 (보증보험 stale 안내 등)
+    # 경고 / 주의사항
     warnings: list[str] = Field(
         default_factory=list,
-        description="주의사항 (예: '보증보험 판정 결과가 7일 경과. 재확인 필요')",
+        description="주의사항",
     )
 
     # 선순위채권 미입력 시 역산 결과 (다가구만)
@@ -592,12 +584,6 @@ class RiskReportData(BaseModel):
         ..., description="위험 등급: SAFE, CAUTION, DANGER, CRITICAL"
     )
     risk_description: str | None = Field(None, description="판정 근거 설명")
-    insurance_eligible: bool | None = Field(
-        None, description="보증보험 가입 요건 충족 여부 (NULL=미확인)"
-    )
-    insurance_ineligible_reasons: list[str] | None = Field(
-        None, description="보증보험 미충족 사유"
-    )
     is_stale: bool = Field(..., description="리포트가 7일 경과했는지 여부")
     created_at: datetime = Field(..., description="분석 시각 (UTC)")
 
@@ -605,13 +591,24 @@ class RiskReportData(BaseModel):
 class InsuranceReportData(BaseModel):
     """저장된 보증보험 분석 결과(GET 응답).
 
-    UnderwaterRiskReport row의 insurance 컬럼만 노출한다. 보증보험 분석을
-    한 번도 수행하지 않은 경우(insurance_eligible IS NULL)에는 null을 반환한다.
+    InsuranceAnalysisReport row를 그대로 매핑한 DTO. POST 응답과 같은 상태 체계를
+    사용하며, 저장된 상세 분석 스냅샷을 함께 반환한다.
     """
 
-    eligible: bool = Field(..., description="보증보험 가입 가능 여부")
+    status: InsuranceStatusEnum = Field(
+        ...,
+        description="판정 상태: ELIGIBLE(가입가능), INELIGIBLE(불가), PENDING(보류)",
+    )
+    eligible: bool | None = Field(
+        None, description="보증보험 가입 가능 여부 (PENDING 시 None)"
+    )
     ineligible_reasons: list[IneligibleReasonData] = Field(
         default_factory=list, description="미충족 사유 목록"
     )
+    warnings: list[str] = Field(
+        default_factory=list,
+        description="판정 시 주의사항 (시세 미조회, OCR 부재 등)",
+    )
+    analysis: InsuranceAnalysisDetail = Field(..., description="상세 분석 데이터")
     is_stale: bool = Field(..., description="리포트가 7일 경과했는지 여부")
     created_at: datetime = Field(..., description="분석 시각 (UTC)")

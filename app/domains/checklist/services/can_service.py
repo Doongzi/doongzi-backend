@@ -39,7 +39,7 @@ get_latest_risk_analysis()를 쓴다.
 경계값 30/20/0은 공식 규정값이 아니라 내부 기준이다. 집품 등 공개 시세
 서비스·전세가율 자료를 참고해 팀이 설정했다(고정 법령 근거 아님 — 변경 시
 report_storage.calculate_risk_level과 함께 조정). 등급 판정은 단일 소스로
-report_storage.calculate_risk_level(gap_ratio)를 사용한다(보증보험과 공유).
+report_storage.calculate_risk_level(gap_ratio)를 사용한다.
 
 ══════════════════════════════════════════════════════════════════
 ■ 결합비율 역산 가이드 (다가구 + 선순위 미입력 시에만)
@@ -106,18 +106,15 @@ report_storage.calculate_risk_level(gap_ratio)를 사용한다(보증보험과 �
     6-4. gap_ratio / risk_ratio 계산, 등급 판정, 설명 문구 생성.
          estimated_price<=0 방어: risk_ratio=1.0, gap_ratio=0.0.
     6-5. 다가구 & 선순위 미입력 시 역산 가이드(threshold) 생성.
-    6-6. 최신 InsuranceReport 연동(아래) 후 UnderwaterRiskReport append-only 저장.
+    6-6. UnderwaterRiskReport append-only 저장.
 
 rate limit(30분/10회)의 의도: ① 대량·자동 요청 방지 ② 외부 API(주소·시세)
 과다 호출 방지 ③ 시세 변동이 느려 단기 재조회 실익이 적음.
 
 ══════════════════════════════════════════════════════════════════
-■ 보증보험 결과 연동 / 저장
+■ 결과 저장 / 조회
 ══════════════════════════════════════════════════════════════════
-깡통전세 분석은 보증보험 판정을 새로 수행하지 않고, 최신 리포트에 저장된
-insurance_eligible/사유를 가져와 함께 노출한다. 단 최신 리포트가
-REPORT_STALE_DAYS(7일)를 넘겼으면 값을 끌어오지 않고 "재확인 필요" 경고만
-warnings에 남긴다. ineligible 사유는 JSON(dict)의 reasons[].message에서 추출.
+깡통전세 분석은 보증보험 판정을 참조하지 않고 risk 결과만 저장한다.
 
 UnderwaterRiskReport는 nest당 unique 제약 없이 append-only로 쌓이며,
 get_latest_risk_analysis()는 분석을 새로 돌리지 않고 최신 1건만 반환한다
@@ -144,11 +141,10 @@ from app.domains.checklist.schemas import (
 )
 from app.domains.checklist.services.ocr_parser import parse_ocr_for_insurance
 from app.domains.checklist.services.report_storage import (
-    REPORT_STALE_DAYS,
     calculate_risk_level as _calculate_risk_level,
-    get_latest_report,
-    is_stale,
-    save_report,
+    get_latest_risk_report,
+    is_report_stale,
+    save_risk_report,
 )
 from app.domains.price.clients.juso_client import JusoClient
 from app.domains.price.enums import HousingType
@@ -525,10 +521,8 @@ async def _do_analysis(
     if is_dagagu and senior_claim_amount is None:
         threshold = _calculate_thresholds(estimated_price, deposit)
 
-    # 6. 최신 InsuranceReport 조회 → insurance_eligible/reasons 연동
+    # 6. 경고 사항 수집
     warnings_list: list[str] = []
-    insurance_eligible: bool | None = None
-    insurance_ineligible_reasons: list[str] | None = None
 
     # 등기부등본 미분석 시: 선순위 0 가정으로 risk_ratio(참고 지표)가 부정확할
     # 수 있음을 사용자에게 안내한다. 메인 등급(gap_ratio)에는 영향이 없다.
@@ -538,21 +532,6 @@ async def _do_analysis(
             "선순위채권을 반영한 참고 지표가 정확하지 않을 수 있으니, "
             "등기부등본을 분석한 뒤 다시 확인해 주세요."
         )
-
-    latest_report = await get_latest_report(db, nest_id)
-    if latest_report is not None and latest_report.insurance_eligible is not None:
-        if is_stale(latest_report):
-            warnings_list.append(
-                f"보증보험 판정 결과가 {REPORT_STALE_DAYS}일 경과했습니다. 재확인이 필요합니다."
-            )
-        else:
-            insurance_eligible = latest_report.insurance_eligible
-            raw_reasons = latest_report.insurance_ineligible_reasons
-            if raw_reasons and isinstance(raw_reasons, dict):
-                reasons_list = raw_reasons.get("reasons", [])
-                insurance_ineligible_reasons = [
-                    r.get("message", "") for r in reasons_list if r.get("message")
-                ]
 
     # 7. 결과 생성
     inputs = RiskInputsData(
@@ -573,7 +552,7 @@ async def _do_analysis(
     )
 
     # 8. UnderwaterRiskReport 저장 (append-only)
-    await save_report(
+    await save_risk_report(
         db,
         nest_id=nest_id,
         housing_type=property_type,
@@ -587,12 +566,6 @@ async def _do_analysis(
         gap_ratio=round(gap_ratio, 2),
         risk_level=risk_level,
         risk_description=risk_description,
-        insurance_eligible=insurance_eligible,
-        insurance_ineligible_reasons=(
-            latest_report.insurance_ineligible_reasons
-            if latest_report is not None and insurance_eligible is not None
-            else None
-        ),
     )
 
     return RiskAnalysisData(
@@ -601,8 +574,6 @@ async def _do_analysis(
         gap_ratio=round(gap_ratio, 2),
         risk_level=risk_level,
         risk_description=risk_description,
-        insurance_eligible=insurance_eligible,
-        insurance_ineligible_reasons=insurance_ineligible_reasons,
         warnings=warnings_list,
         threshold=threshold,
         formula="(선순위채권 + 보증금) / 시세",
@@ -631,17 +602,9 @@ async def get_latest_risk_analysis(
     if nest.user_id != user_id:
         raise NestPermissionException()
 
-    report = await get_latest_report(db, nest_id)
+    report = await get_latest_risk_report(db, nest_id)
     if report is None:
         return None
-
-    raw_reasons = report.insurance_ineligible_reasons
-    insurance_ineligible_reasons: list[str] | None = None
-    if raw_reasons and isinstance(raw_reasons, dict):
-        reasons_list = raw_reasons.get("reasons", [])
-        insurance_ineligible_reasons = [
-            r.get("message", "") for r in reasons_list if r.get("message")
-        ]
 
     return RiskReportData(
         deposit=report.deposit,
@@ -651,8 +614,6 @@ async def get_latest_risk_analysis(
         gap_ratio=report.gap_ratio,
         risk_level=report.risk_level,
         risk_description=report.risk_description,
-        insurance_eligible=report.insurance_eligible,
-        insurance_ineligible_reasons=insurance_ineligible_reasons,
-        is_stale=is_stale(report),
+        is_stale=is_report_stale(report.created_at),
         created_at=report.created_at,
     )
